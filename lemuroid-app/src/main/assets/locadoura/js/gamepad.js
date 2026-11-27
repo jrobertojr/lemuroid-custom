@@ -115,19 +115,23 @@ function readStandardGamepadActions(gp, settings) {
   const btns = gp.buttons || [];
   const pressed = (idx) => Boolean(btns[idx] && (btns[idx].pressed || btns[idx].value > 0.5));
 
-  if (pressed(12)) active.add("up");
-  if (pressed(13)) active.add("down");
-  if (pressed(14)) active.add("left");
-  if (pressed(15)) active.add("right");
+  const nativeKeyBridge =
+    typeof window !== "undefined" && Boolean(window.__lemuroidNativeKeyBridge);
+  if (!nativeKeyBridge) {
+    if (pressed(12)) active.add("up");
+    if (pressed(13)) active.add("down");
+    if (pressed(14)) active.add("left");
+    if (pressed(15)) active.add("right");
 
-  if (pressed(0)) active.add("confirm");
-  if (pressed(1)) active.add("back");
-  if (pressed(2) || pressed(9)) active.add("menu");
-  if (pressed(3)) active.add("search");
-  if (pressed(4)) active.add("prevTab");
-  if (pressed(5)) active.add("nextTab");
-  if (pressed(6)) active.add("library");
-  if (pressed(7)) active.add("downloads");
+    if (pressed(0)) active.add("confirm");
+    if (pressed(1)) active.add("back");
+    if (pressed(2) || pressed(9)) active.add("menu");
+    if (pressed(3)) active.add("search");
+    if (pressed(4)) active.add("prevTab");
+    if (pressed(5)) active.add("nextTab");
+    if (pressed(6)) active.add("library");
+    if (pressed(7)) active.add("downloads");
+  }
 
   if (settings.analogAsDpad && Array.isArray(gp.axes) && gp.axes.length >= 2) {
     const dz = typeof settings.deadzone === "number" ? settings.deadzone : 0.25;
@@ -362,9 +366,36 @@ function shoulderSvg(text) {
 /**
  * Returns standardized physical controller button glyphs matching VideoGame's native HUD.
  */
-export function getButtonLabels() {
+export function getButtonLabels(style = "xbox") {
+  const effectiveStyle = style || getSettings().gamepadStyle || "xbox";
+  if (effectiveStyle === "playstation") {
+    return {
+      style: "playstation",
+      confirm: { glyph: "✕", label: "Confirmar", svg: pillSvg("✕", "#2979FF", "#A6D4FF") },
+      back: { glyph: "○", label: "Voltar", svg: pillSvg("○", "#E03131", "#FFB4B4") },
+      menu: { glyph: "□", label: "Menu", svg: pillSvg("□", "#D63384", "#F7A8D0") },
+      search: { glyph: "△", label: "Buscar", svg: pillSvg("△", "#28A745", "#9BF5B0") },
+      prevTab: { glyph: "L1", label: "Anterior", svg: shoulderSvg("L1") },
+      nextTab: { glyph: "R1", label: "Próximo", svg: shoulderSvg("R1") },
+      library: { glyph: "L2", label: "Biblioteca", svg: shoulderSvg("L2") },
+      downloads: { glyph: "R2", label: "Downloads", svg: shoulderSvg("R2") },
+    };
+  }
+  if (effectiveStyle === "nintendo") {
+    return {
+      style: "nintendo",
+      confirm: { glyph: "B", label: "Confirmar", svg: pillSvg("B", "#E6B400", "#FFE99A", "#1A1400") },
+      back: { glyph: "A", label: "Voltar", svg: pillSvg("A", "#E03131", "#FFB4B4") },
+      menu: { glyph: "Y", label: "Menu", svg: pillSvg("Y", "#28A745", "#9BF5B0") },
+      search: { glyph: "X", label: "Buscar", svg: pillSvg("X", "#2979FF", "#A6D4FF") },
+      prevTab: { glyph: "L", label: "Anterior", svg: shoulderSvg("L") },
+      nextTab: { glyph: "R", label: "Próximo", svg: shoulderSvg("R") },
+      library: { glyph: "ZL", label: "Biblioteca", svg: shoulderSvg("ZL") },
+      downloads: { glyph: "ZR", label: "Downloads", svg: shoulderSvg("ZR") },
+    };
+  }
   return {
-    style: "standard",
+    style: "xbox",
     confirm: { glyph: "A", label: "Confirmar", svg: pillSvg("A", "#28A745", "#9BF5B0") },
     back: { glyph: "B", label: "Voltar", svg: pillSvg("B", "#E03131", "#FFB4B4") },
     menu: { glyph: "X", label: "Menu", svg: pillSvg("X", "#2979FF", "#A6D4FF") },

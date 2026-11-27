@@ -2,7 +2,9 @@ package com.swordfish.lemuroid.app.shared.hub
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.core.content.FileProvider
 import com.swordfish.lemuroid.BuildConfig
 import kotlinx.coroutines.Dispatchers
@@ -23,6 +25,7 @@ data class GitHubReleaseInfo(
     val downloadUrl: String,
     val assetSizeBytes: Long,
     val isNewer: Boolean,
+    val hasIncompatibleAssets: Boolean = false,
 )
 
 object GitHubReleaseUpdater {
@@ -37,6 +40,24 @@ object GitHubReleaseUpdater {
 
     fun currentInstalledVersion(): String =
         BuildConfig.VERSION_NAME.substringBefore('-').trim()
+
+    fun canInstallPackages(context: Context): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            context.packageManager.canRequestPackageInstalls()
+        } else {
+            true
+        }
+
+    fun createUnknownSourcesSettingsIntent(context: Context): Intent =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:${context.packageName}"),
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        } else {
+            Intent(Settings.ACTION_SECURITY_SETTINGS)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
 
     suspend fun checkLatestRelease(context: Context): Result<GitHubReleaseInfo> =
         withContext(Dispatchers.IO) {
@@ -93,6 +114,7 @@ object GitHubReleaseUpdater {
                         downloadUrl = bestAsset?.second.orEmpty(),
                         assetSizeBytes = bestAsset?.third ?: 0L,
                         isNewer = isNewer && bestAsset != null,
+                        hasIncompatibleAssets = isNewer && bestAsset == null && apkAssets.isNotEmpty(),
                     )
                 cachedRelease = info
                 Timber.i(
@@ -114,13 +136,29 @@ object GitHubReleaseUpdater {
         withContext(Dispatchers.IO) {
             runCatching {
                 if (release.downloadUrl.isBlank()) {
-                    throw IllegalStateException("Nenhum APK compatível encontrado neste release.")
+                    throw IllegalStateException("Nenhum APK compatível encontrado para a arquitetura deste dispositivo.")
+                }
+                if (!canInstallPackages(context)) {
+                    withContext(Dispatchers.Main) {
+                        runCatching { context.startActivity(createUnknownSourcesSettingsIntent(context)) }
+                    }
+                    throw IllegalStateException(
+                        "Autorize 'Instalar apps desconhecidos' nas configurações e tente atualizar novamente.",
+                    )
                 }
                 val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
                 // Clean old cached APKs to protect 2 GB TV storage
                 updatesDir.listFiles()?.forEach { runCatching { it.delete() } }
 
-                val safeName = release.assetName.ifBlank { "VideoGame-${release.tagName}.apk" }
+                val rawName = release.assetName.ifBlank { "VideoGame-${release.tagName}.apk" }
+                val strippedName = rawName.substringAfterLast('/').substringAfterLast('\\').replace("..", "_")
+                val sanitized = strippedName.replace(Regex("[^a-zA-Z0-9._-]"), "_").trimStart('.')
+                val safeName =
+                    when {
+                        sanitized.isBlank() -> "VideoGame-update.apk"
+                        sanitized.endsWith(".apk", ignoreCase = true) -> sanitized
+                        else -> "$sanitized.apk"
+                    }
                 val outFile = File(updatesDir, safeName)
 
                 withContext(Dispatchers.Main) {
@@ -134,6 +172,7 @@ object GitHubReleaseUpdater {
                         readTimeout = 30000
                         setRequestProperty("User-Agent", "VideoGame-Updater/${BuildConfig.VERSION_NAME}")
                     }
+                var downloadSucceeded = false
                 try {
                     if (conn.responseCode !in 200..299) {
                         throw IllegalStateException("Falha ao baixar APK (HTTP ${conn.responseCode})")
@@ -164,8 +203,15 @@ object GitHubReleaseUpdater {
                             }
                         }
                     }
+                    downloadSucceeded = true
+                } catch (t: Throwable) {
+                    runCatching { outFile.delete() }
+                    throw t
                 } finally {
                     conn.disconnect()
+                    if (!downloadSucceeded) {
+                        runCatching { outFile.delete() }
+                    }
                 }
 
                 val apkUri =
@@ -191,23 +237,34 @@ object GitHubReleaseUpdater {
     ): Triple<String, String, Long>? {
         if (assets.isEmpty()) return null
         val abis = Build.SUPPORTED_ABIS.map { it.lowercase(Locale.ROOT) }
-        val prefersArm64 = abis.any { it.contains("arm64") }
-        val prefersArm32 = !prefersArm64 && abis.any { it.contains("armeabi-v7a") }
-
-        if (prefersArm64) {
-            assets.firstOrNull {
-                val n = it.first.lowercase(Locale.ROOT)
-                "arm64" in n || "64bit" in n
-            }?.let { return it }
-        }
-        if (prefersArm32) {
-            assets.firstOrNull {
-                val n = it.first.lowercase(Locale.ROOT)
-                "armeabi-v7a" in n || "armv7" in n || "32bit" in n
-            }?.let { return it }
+        for (abi in abis) {
+            val match =
+                when {
+                    abi.contains("arm64") ->
+                        assets.firstOrNull {
+                            val n = it.first.lowercase(Locale.ROOT)
+                            "arm64" in n || "64bit" in n
+                        }
+                    abi.contains("armeabi-v7a") ->
+                        assets.firstOrNull {
+                            val n = it.first.lowercase(Locale.ROOT)
+                            "armeabi-v7a" in n || "armv7" in n || "32bit" in n
+                        }
+                    abi.contains("x86_64") ->
+                        assets.firstOrNull {
+                            val n = it.first.lowercase(Locale.ROOT)
+                            "x86_64" in n || "x64" in n
+                        }
+                    abi == "x86" ->
+                        assets.firstOrNull {
+                            val n = it.first.lowercase(Locale.ROOT)
+                            ("x86" in n) && ("x86_64" !in n)
+                        }
+                    else -> null
+                }
+            if (match != null) return match
         }
         return assets.firstOrNull { "universal" in it.first.lowercase(Locale.ROOT) }
-            ?: assets.firstOrNull()
     }
 
     fun isRemoteVersionNewer(

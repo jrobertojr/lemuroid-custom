@@ -185,6 +185,30 @@ object GameMenuHelper {
                 setResultAndFinish(activity, resultIntent)
                 true
             }
+            "pref_mp_resync" -> {
+                val resultIntent =
+                    Intent().apply {
+                        putExtra(GameMenuContract.RESULT_MP_RESYNC, true)
+                    }
+                setResultAndFinish(activity, resultIntent)
+                true
+            }
+            "pref_mp_toggle_spectator" -> {
+                val resultIntent =
+                    Intent().apply {
+                        putExtra(GameMenuContract.RESULT_MP_TOGGLE_SPECTATOR, true)
+                    }
+                setResultAndFinish(activity, resultIntent)
+                true
+            }
+            "pref_mp_disconnect" -> {
+                val resultIntent =
+                    Intent().apply {
+                        putExtra(GameMenuContract.RESULT_MP_DISCONNECT, true)
+                    }
+                setResultAndFinish(activity, resultIntent)
+                true
+            }
             else -> false
         }
     }

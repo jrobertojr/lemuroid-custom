@@ -118,6 +118,7 @@ data class GameSystem(
                             controllerConfigs =
                                 hashMapOf(
                                     0 to arrayListOf(ControllerConfigs.NES),
+                                    1 to arrayListOf(ControllerConfigs.NES),
                                 ),
                         ),
                     ),
@@ -135,6 +136,8 @@ data class GameSystem(
                                 hashMapOf(
                                     0 to arrayListOf(ControllerConfigs.SNES),
                                     1 to arrayListOf(ControllerConfigs.SNES),
+                                    2 to arrayListOf(ControllerConfigs.SNES),
+                                    3 to arrayListOf(ControllerConfigs.SNES),
                                 ),
                         ),
                     ),
@@ -209,6 +212,7 @@ data class GameSystem(
                             controllerConfigs =
                                 hashMapOf(
                                     0 to arrayListOf(ControllerConfigs.SMS),
+                                    1 to arrayListOf(ControllerConfigs.SMS),
                                 ),
                         ),
                     ),
@@ -721,7 +725,7 @@ data class GameSystem(
                                 buildList {
                                     add(CoreVariable("mupen64plus-43screensize", "320x240"))
                                     add(CoreVariable("mupen64plus-FrameDuping", "True"))
-                                    if (Build.SUPPORTED_64_BIT_ABIS.isEmpty()) {
+                                    if (Build.SUPPORTED_64_BIT_ABIS.orEmpty().isEmpty()) {
                                         add(CoreVariable("mupen64plus-cpucore", "cached_interpreter"))
                                         add(CoreVariable("mupen64plus-EnableFBEmulation", "False"))
                                         add(CoreVariable("mupen64plus-EnableCopyColorToRDRAM", "Off"))
@@ -732,6 +736,9 @@ data class GameSystem(
                             controllerConfigs =
                                 hashMapOf(
                                     0 to arrayListOf(ControllerConfigs.N64),
+                                    1 to arrayListOf(ControllerConfigs.N64),
+                                    2 to arrayListOf(ControllerConfigs.N64),
+                                    3 to arrayListOf(ControllerConfigs.N64),
                                 ),
                             rumbleSupported = true,
                             skipDuplicateFrames = false,
@@ -889,13 +896,38 @@ data class GameSystem(
                                 ),
                             controllerConfigs =
                                 hashMapOf(
-                                    0 to arrayListOf(
-                                        ControllerConfigs.FB_NEO_4,
-                                        ControllerConfigs.FB_NEO_6,
-                                        ControllerConfigs.FB_NEO_ANALOG_4,
-                                        ControllerConfigs.FB_NEO_ANALOG_6,
-                                        ControllerConfigs.FB_NEO_RACING,
-                                    ),
+                                    0 to
+                                        arrayListOf(
+                                            ControllerConfigs.FB_NEO_4,
+                                            ControllerConfigs.FB_NEO_6,
+                                            ControllerConfigs.FB_NEO_ANALOG_4,
+                                            ControllerConfigs.FB_NEO_ANALOG_6,
+                                            ControllerConfigs.FB_NEO_RACING,
+                                        ),
+                                    1 to
+                                        arrayListOf(
+                                            ControllerConfigs.FB_NEO_4,
+                                            ControllerConfigs.FB_NEO_6,
+                                            ControllerConfigs.FB_NEO_ANALOG_4,
+                                            ControllerConfigs.FB_NEO_ANALOG_6,
+                                            ControllerConfigs.FB_NEO_RACING,
+                                        ),
+                                    2 to
+                                        arrayListOf(
+                                            ControllerConfigs.FB_NEO_4,
+                                            ControllerConfigs.FB_NEO_6,
+                                            ControllerConfigs.FB_NEO_ANALOG_4,
+                                            ControllerConfigs.FB_NEO_ANALOG_6,
+                                            ControllerConfigs.FB_NEO_RACING,
+                                        ),
+                                    3 to
+                                        arrayListOf(
+                                            ControllerConfigs.FB_NEO_4,
+                                            ControllerConfigs.FB_NEO_6,
+                                            ControllerConfigs.FB_NEO_ANALOG_4,
+                                            ControllerConfigs.FB_NEO_ANALOG_6,
+                                            ControllerConfigs.FB_NEO_RACING,
+                                        ),
                                 ),
                         ),
                     ),
@@ -921,6 +953,30 @@ data class GameSystem(
                             controllerConfigs =
                                 hashMapOf(
                                     0 to
+                                        arrayListOf(
+                                            ControllerConfigs.MAME_2003_4,
+                                            ControllerConfigs.MAME_2003_6,
+                                            ControllerConfigs.MAME_2003_ANALOG_4,
+                                            ControllerConfigs.MAME_2003_ANALOG_6,
+                                            ControllerConfigs.MAME_2003_RACING,
+                                        ),
+                                    1 to
+                                        arrayListOf(
+                                            ControllerConfigs.MAME_2003_4,
+                                            ControllerConfigs.MAME_2003_6,
+                                            ControllerConfigs.MAME_2003_ANALOG_4,
+                                            ControllerConfigs.MAME_2003_ANALOG_6,
+                                            ControllerConfigs.MAME_2003_RACING,
+                                        ),
+                                    2 to
+                                        arrayListOf(
+                                            ControllerConfigs.MAME_2003_4,
+                                            ControllerConfigs.MAME_2003_6,
+                                            ControllerConfigs.MAME_2003_ANALOG_4,
+                                            ControllerConfigs.MAME_2003_ANALOG_6,
+                                            ControllerConfigs.MAME_2003_RACING,
+                                        ),
+                                    3 to
                                         arrayListOf(
                                             ControllerConfigs.MAME_2003_4,
                                             ControllerConfigs.MAME_2003_6,
@@ -1180,6 +1236,7 @@ data class GameSystem(
                             controllerConfigs =
                                 hashMapOf(
                                     0 to arrayListOf(ControllerConfigs.PCE),
+                                    1 to arrayListOf(ControllerConfigs.PCE),
                                 ),
                         ),
                     ),

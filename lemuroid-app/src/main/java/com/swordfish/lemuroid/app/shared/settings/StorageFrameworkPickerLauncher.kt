@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import com.swordfish.lemuroid.R
+import com.swordfish.lemuroid.app.shared.hub.HubConfigManager
 import com.swordfish.lemuroid.app.shared.library.LibraryIndexScheduler
 import com.swordfish.lemuroid.app.utils.android.displayErrorDialog
 import com.swordfish.lemuroid.lib.android.RetrogradeActivity
@@ -25,12 +26,14 @@ class StorageFrameworkPickerLauncher : RetrogradeActivity() {
         super.onCreate(savedInstanceState)
 
         if (savedInstanceState == null) {
+            val romsKey = getString(com.swordfish.lemuroid.lib.R.string.pref_key_extenral_folder)
             val cacheKey = getString(com.swordfish.lemuroid.lib.R.string.pref_key_custom_cache_folder)
-            val preferenceKey = intent.getStringExtra(EXTRA_PREFERENCE_KEY)
+            val preferenceKey = intent.getStringExtra(EXTRA_PREFERENCE_KEY) ?: romsKey
+            val needsWrite = preferenceKey == cacheKey || preferenceKey == romsKey
             val intent =
                 Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
                     this.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    if (preferenceKey == cacheKey) {
+                    if (needsWrite) {
                         this.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
                     }
                     this.addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
@@ -112,6 +115,9 @@ class StorageFrameworkPickerLauncher : RetrogradeActivity() {
                         }
                     }
                     .forEach { add(it) }
+                HubConfigManager.getAllConsoleFolderUris(this@StorageFrameworkPickerLauncher)
+                    .mapNotNull { runCatching { Uri.parse(it) }.getOrNull() }
+                    .forEach { add(it) }
             }
 
         contentResolver.persistedUriPermissions
@@ -131,8 +137,9 @@ class StorageFrameworkPickerLauncher : RetrogradeActivity() {
                 }
             }
 
+        val requestWrite = updatedPreferenceKey == cacheKey || updatedPreferenceKey == romsKey
         val takeFlags =
-            if (updatedPreferenceKey == cacheKey) {
+            if (requestWrite) {
                 Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
             } else {
                 Intent.FLAG_GRANT_READ_URI_PERMISSION
@@ -140,7 +147,7 @@ class StorageFrameworkPickerLauncher : RetrogradeActivity() {
         runCatching {
             contentResolver.takePersistableUriPermission(uri, takeFlags)
         }.onFailure {
-            if (updatedPreferenceKey == cacheKey) {
+            if (requestWrite) {
                 runCatching {
                     contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }

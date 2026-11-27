@@ -25,6 +25,7 @@ import com.swordfish.lemuroid.app.shared.settings.ControllerConfigsManager
 import com.swordfish.lemuroid.app.shared.settings.HapticFeedbackMode
 import com.swordfish.lemuroid.common.longAnimationDuration
 import com.swordfish.lemuroid.lib.controller.ControllerConfig
+import com.swordfish.lemuroid.lib.core.CoreVariable
 import com.swordfish.lemuroid.lib.core.CoreVariablesManager
 import com.swordfish.lemuroid.lib.game.GameLoader
 import com.swordfish.lemuroid.lib.library.GameSystem
@@ -198,9 +199,17 @@ class BaseGameScreenViewModel(
         systemCoreConfig: SystemCoreConfig,
         gameLoader: GameLoader,
         requestLoadSave: Boolean,
+        sessionCoreVariables: List<CoreVariable> = emptyList(),
     ) {
         Timber.i("Calling load game: $game")
-        retroGameView.initialize(applicationContext, game, systemCoreConfig, gameLoader, requestLoadSave)
+        retroGameView.initialize(
+            applicationContext,
+            game,
+            systemCoreConfig,
+            gameLoader,
+            requestLoadSave,
+            sessionCoreVariables,
+        )
     }
 
     fun showEditControls(show: Boolean) {

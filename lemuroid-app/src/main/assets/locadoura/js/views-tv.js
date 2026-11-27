@@ -188,18 +188,44 @@ export function updateTvHero(game) {
       }
       if (heroCover) {
         if (art.boxUrl) {
+          if (art.boxFallbackUrl) {
+            heroCover.dataset.fallbackSrc = art.boxFallbackUrl;
+          } else {
+            heroCover.removeAttribute("data-fallback-src");
+          }
           if (heroCover.getAttribute("src") !== art.boxUrl) heroCover.src = art.boxUrl;
           heroCover.classList.remove("hidden");
-          heroCover.onerror = () => heroCover.classList.add("hidden");
+          heroCover.onerror = () => {
+            if (heroCover.dataset.fallbackSrc) {
+              const f = heroCover.dataset.fallbackSrc;
+              heroCover.removeAttribute("data-fallback-src");
+              heroCover.src = f;
+            } else {
+              heroCover.classList.add("hidden");
+            }
+          };
         } else {
           heroCover.classList.add("hidden");
         }
       }
       if (heroPrint) {
         if (art.snapUrl) {
+          if (art.snapFallbackUrl) {
+            heroPrint.dataset.fallbackSrc = art.snapFallbackUrl;
+          } else {
+            heroPrint.removeAttribute("data-fallback-src");
+          }
           if (heroPrint.getAttribute("src") !== art.snapUrl) heroPrint.src = art.snapUrl;
           heroPrint.classList.remove("hidden");
-          heroPrint.onerror = () => heroPrint.classList.add("hidden");
+          heroPrint.onerror = () => {
+            if (heroPrint.dataset.fallbackSrc) {
+              const f = heroPrint.dataset.fallbackSrc;
+              heroPrint.removeAttribute("data-fallback-src");
+              heroPrint.src = f;
+            } else {
+              heroPrint.classList.add("hidden");
+            }
+          };
         } else {
           heroPrint.classList.add("hidden");
         }
@@ -215,6 +241,12 @@ export function updateTvHero(game) {
       badges.push(`<span class="badge ${isMod ? "badge-warn" : "badge-accent"}">${isMod ? "✓ Mod / PT-BR" : "✓ Baixado"}</span>`);
     }
     if (consoleMeta) badges.push(`<span class="badge badge-accent">${escapeHtml(consoleMeta.shortName || consoleMeta.name)}</span>`);
+    if (activeConsoleId === "3ds" || consoleMeta?.archNote) {
+      badges.push(`<span class="badge badge-arch-64">${escapeHtml(consoleMeta?.archNote || "64-bit")}</span>`);
+    }
+    if (game._sourceId && game._sourceId !== "bundled") {
+      badges.push(`<span class="badge badge-source">${escapeHtml(game._sourceLabel || game._sourceId)}</span>`);
+    }
     if (game.region) badges.push(`<span class="badge">${escapeHtml(game.region)}</span>`);
     if (game.year) badges.push(`<span class="badge">${escapeHtml(game.year)}</span>`);
     if (game.size) badges.push(`<span class="badge">${formatBytes(game.size)}</span>`);
@@ -271,12 +303,31 @@ export function renderTvConsoleRail() {
             data-tv-console-id="${escapeHtml(c.id)}"
           >
             <span>${escapeHtml(c.shortName || c.name)}</span>
-            <span class="badge">${Number(c.count || 0).toLocaleString("pt-BR")}</span>
+            <span class="badge">${Number(c.count || 0) === 0 && c.isRemoteOnly && !c._loaded ? "Online" : Number(c.count || 0).toLocaleString("pt-BR")}</span>
           </button>
         `;
       })
       .join("") +
     `<span class="tv-rail-hint" aria-hidden="true">${labels.nextTab.svg}</span>`;
+
+  // Auto-scroll the horizontal console rail so the active console is always centered and visible on TV.
+  const activeCard = consoleRail.querySelector(".tv-console-card.is-active");
+  if (activeCard) {
+    requestAnimationFrame(() => {
+      const targetLeft = Math.max(
+        0,
+        activeCard.offsetLeft - (consoleRail.clientWidth - activeCard.offsetWidth) / 2
+      );
+      consoleRail.scrollLeft = targetLeft;
+      if (typeof activeCard.scrollIntoView === "function") {
+        activeCard.scrollIntoView({ behavior: "auto", inline: "center", block: "nearest" });
+      }
+    });
+  }
+  const tvStage = document.getElementById("tv-stage");
+  if (tvStage) tvStage.scrollTop = 0;
+  const tvGrid = document.getElementById("tv-game-grid");
+  if (tvGrid) tvGrid.scrollTop = 0;
 }
 
 export function renderTvGameGrid() {
@@ -310,16 +361,24 @@ export function renderTvGameGrid() {
 
   // CRITICAL: Only the .tv-game-card button itself has data-focusable="true".
   // Inner badges, titles, and images MUST NOT have data-focusable="true".
+  const consoleMeta = consolesList.find((c) => c.id === activeConsoleId);
   const cardsHtml = pageItems
     .map((game, i) => {
       const globalIdx = startIdx + i;
       const key = getGameKey(activeConsoleId, game);
       const art = getArtUrls(activeConsoleId, game);
       const thumbUrl = art.boxUrl || art.snapUrl;
+      const thumbFallback = art.boxFallbackUrl || art.snapFallbackUrl;
       const tag = game.region || game.year || formatBytes(game.size || 0);
       const localMatch = matchLocalRom(activeConsoleId, game);
       const localPill = localMatch
         ? `<span class="badge ${localMatch.kind === "mod" || localMatch.kind === "variant" ? "badge-warn" : "badge-accent"}">✓</span>`
+        : "";
+      const sourceBadge = (game._sourceId && game._sourceId !== "bundled")
+        ? `<span class="badge badge-source">${escapeHtml(game._sourceLabel || game._sourceId)}</span>`
+        : "";
+      const archBadge = (activeConsoleId === "3ds" || consoleMeta?.archNote)
+        ? `<span class="badge badge-arch-64">${escapeHtml(consoleMeta?.archNote || "64-bit")}</span>`
         : "";
 
       return `
@@ -333,7 +392,7 @@ export function renderTvGameGrid() {
           <div class="tv-game-thumb-wrap">
             ${
               thumbUrl
-                ? `<img class="tv-game-thumb" style="object-fit:contain;" src="${escapeHtml(thumbUrl)}" alt="" loading="lazy" decoding="async" onerror="this.style.display='none'" />`
+                ? `<img class="tv-game-thumb" style="object-fit:contain;" src="${escapeHtml(thumbUrl)}" ${thumbFallback ? `data-fallback-src="${escapeHtml(thumbFallback)}"` : ""} alt="" loading="lazy" decoding="async" onerror="if(this.dataset.fallbackSrc){var f=this.dataset.fallbackSrc;this.removeAttribute('data-fallback-src');this.src=f;}else{this.style.display='none';}" />`
                 : `<div class="tv-game-thumb-placeholder" aria-hidden="true">🎮</div>`
             }
           </div>
@@ -341,6 +400,8 @@ export function renderTvGameGrid() {
             <h3 class="tv-game-title">${escapeHtml(game.title || key)}</h3>
             <div class="tv-game-meta">
               ${localPill}
+              ${sourceBadge}
+              ${archBadge}
               <span class="badge">${escapeHtml(tag)}</span>
               ${game.size ? `<span class="badge">${formatBytes(game.size)}</span>` : ""}
             </div>
@@ -465,6 +526,9 @@ function bindEvents() {
         playSwitch();
         currentPage += pageBtn.dataset.tvPage === "next" ? 1 : -1;
         renderTvGameGrid();
+        gameGrid.scrollTop = 0;
+        const tvStage = document.getElementById("tv-stage");
+        if (tvStage) tvStage.scrollTop = 0;
         focusFirst(gameGrid, { silent: true });
         return;
       }

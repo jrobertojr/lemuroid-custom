@@ -11,6 +11,7 @@ import {
   resolveEffectiveMode,
   isFavorite,
   toggleFavorite,
+  reloadSettingsFromStorage,
 } from "./state.js";
 import {
   loadConsoles,
@@ -20,7 +21,9 @@ import {
   getDownloadUrl,
   getArtUrls,
   formatBytes,
+  invalidateCatalogCache,
 } from "./catalog.js";
+import { fetchEnrichedMetadata, verifyLocalRomHash } from "./metadata-api.js";
 import {
   syncLocalLibrary,
   subscribeLibrarySync,
@@ -86,6 +89,7 @@ let currentEffectiveMode = "mobile";
 let lastLayerDismissedAt = -Infinity;
 
 let searchModalRegion = "all";
+let searchModalSource = "all";
 let searchModalResults = [];
 let activeGameModal = null;
 
@@ -208,6 +212,7 @@ function renderSearchModalResults() {
   for (let i = 0; i < currentGames.length; i++) {
     const g = currentGames[i];
     if (searchModalRegion !== "all" && g.region !== searchModalRegion) continue;
+    if (searchModalSource !== "all" && (g._sourceId || "bundled") !== searchModalSource) continue;
     if (q) {
       const hay = `${g.title || ""} ${g.rom || ""} ${g.file || ""} ${g.maker || ""}`.toLowerCase();
       if (!hay.includes(q)) continue;
@@ -258,6 +263,7 @@ function openSearchModal(initialQuery = "") {
   modal.setAttribute("data-focus-scope", "modal");
   modal.classList.remove("hidden");
   searchModalRegion = "all";
+  searchModalSource = "all";
 
   if (titleEl) {
     const meta = consoles.find((c) => c.id === currentConsoleId);
@@ -268,11 +274,15 @@ function openSearchModal(initialQuery = "") {
 
   if (filtersEl) {
     const regions = new Set();
+    const sourcesMap = new Map();
     for (const g of currentGames) {
       if (g.region) regions.add(g.region);
+      const sId = g._sourceId || "bundled";
+      const sLabel = g._sourceLabel || (sId === "bundled" ? "Oficial" : sId);
+      sourcesMap.set(sId, sLabel);
     }
     const regionList = ["all", ...Array.from(regions).sort().slice(0, 8)];
-    filtersEl.innerHTML = regionList
+    let filterPills = regionList
       .map(
         (r) => `
         <button
@@ -281,10 +291,37 @@ function openSearchModal(initialQuery = "") {
           data-search-region="${escapeHtml(r)}"
           data-focusable="true"
           data-focus-group="modal-search"
-        >${r === "all" ? "Todas" : escapeHtml(r)}</button>
+        >${r === "all" ? "Todas Regiões" : escapeHtml(r)}</button>
       `
       )
       .join("");
+
+    if (sourcesMap.size > 1) {
+      filterPills += `
+        <span style="border-left:1px solid var(--border-color);margin:0 4px;height:24px;display:inline-block;vertical-align:middle;"></span>
+        <button
+          type="button"
+          class="sb-pill-btn ${searchModalSource === "all" ? "is-active" : ""}"
+          data-search-source="all"
+          data-focusable="true"
+          data-focus-group="modal-search"
+        >Todas Fontes</button>
+      ` + Array.from(sourcesMap.entries())
+        .map(
+          ([sId, sLabel]) => `
+          <button
+            type="button"
+            class="sb-pill-btn ${sId === searchModalSource ? "is-active" : ""}"
+            data-search-source="${escapeHtml(sId)}"
+            data-focusable="true"
+            data-focus-group="modal-search"
+          >${escapeHtml(sLabel)}</button>
+        `
+        )
+        .join("");
+    }
+
+    filtersEl.innerHTML = filterPills;
   }
 
   if (input) {
@@ -303,8 +340,9 @@ function closeSearchModal() {
 }
 
 function findMameClones(game) {
-  if (currentConsoleId !== "mame" || !game) return [];
-  const parentRom = game.cloneof || game.rom;
+  const meta = consoles.find((c) => c.id === currentConsoleId);
+  if (!meta?.isMame && currentConsoleId !== "mame") return [];
+  const parentRom = game?.cloneof || game?.rom;
   if (!parentRom) return [];
   return currentGames.filter(
     (g) => g.rom !== game.rom && (g.cloneof === parentRom || g.rom === parentRom)
@@ -325,22 +363,31 @@ export function openGameModal(consoleId, game) {
   const fav = isFavorite(consoleId, key);
   const art = getArtUrls(consoleId, game);
   const dlUrl = getDownloadUrl(consoleId, game);
-  const clones = consoleId === "mame" ? findMameClones(game) : [];
+  const consoleMeta = consoles.find((c) => c.id === consoleId);
+  const clones = (consoleMeta?.isMame || consoleId === "mame") ? findMameClones(game) : [];
 
   if (titleEl) {
     titleEl.textContent = game.title || key;
   }
 
-  const metaItems = [
-    game.rom ? `ROM: ${game.rom}` : null,
-    game.file ? `Arquivo: ${game.file}` : null,
-    game.region ? `Região: ${game.region}` : null,
-    game.year ? `Ano: ${game.year}` : null,
-    game.maker ? `Fabricante: ${game.maker}` : null,
-    game.players ? `Jogadores: ${game.players}` : null,
-    game.status ? `Status: ${game.status}` : null,
-    game.size ? `Tamanho: ${formatBytes(game.size)}` : null,
-  ].filter(Boolean);
+  const metaBadges = [];
+  if (game._sourceId && game._sourceId !== "bundled") {
+    metaBadges.push(`<span class="badge badge-source">${escapeHtml(game._sourceLabel || game._sourceId)}</span>`);
+  }
+  if (game._license) {
+    metaBadges.push(`<span class="badge">${escapeHtml(game._license)}</span>`);
+  }
+  if (consoleId === "3ds" || consoleMeta?.archNote) {
+    metaBadges.push(`<span class="badge badge-arch-64">${escapeHtml(consoleMeta?.archNote || "64-bit")}</span>`);
+  }
+  if (game.rom) metaBadges.push(`<span class="badge">ROM: ${escapeHtml(game.rom)}</span>`);
+  if (game.file) metaBadges.push(`<span class="badge">Arquivo: ${escapeHtml(game.file)}</span>`);
+  if (game.region) metaBadges.push(`<span class="badge">Região: ${escapeHtml(game.region)}</span>`);
+  if (game.year) metaBadges.push(`<span class="badge">Ano: ${escapeHtml(game.year)}</span>`);
+  if (game.maker) metaBadges.push(`<span class="badge">Fabricante: ${escapeHtml(game.maker)}</span>`);
+  if (game.players) metaBadges.push(`<span class="badge">Jogadores: ${escapeHtml(game.players)}</span>`);
+  if (game.status) metaBadges.push(`<span class="badge">Status: ${escapeHtml(game.status)}</span>`);
+  if (game.size) metaBadges.push(`<span class="badge">${formatBytes(game.size)}</span>`);
 
   const localMatch = matchLocalRom(consoleId, game);
   const localBanner = localMatch
@@ -351,22 +398,28 @@ export function openGameModal(consoleId, game) {
       }: <code>${escapeHtml(localMatch.localName)}</code></p>`
     : "";
 
+  const boxFallback = art.boxFallbackUrl ? `data-fallback-src="${escapeHtml(art.boxFallbackUrl)}"` : "";
+  const snapFallback = art.snapFallbackUrl ? `data-fallback-src="${escapeHtml(art.snapFallbackUrl)}"` : "";
+
   bodyEl.innerHTML = `
     <div class="game-modal-hero">
       ${
         art.boxUrl || art.snapUrl
           ? `<div class="game-modal-art-pair">
-              ${art.boxUrl ? `<img style="object-fit:contain;" src="${escapeHtml(art.boxUrl)}" alt="Capa" onerror="this.style.display='none'" />` : ""}
-              ${art.snapUrl ? `<img style="object-fit:contain;" src="${escapeHtml(art.snapUrl)}" alt="Print" onerror="this.style.display='none'" />` : ""}
+              ${art.boxUrl ? `<img style="object-fit:contain;" src="${escapeHtml(art.boxUrl)}" ${boxFallback} alt="Capa" onerror="if(this.dataset.fallbackSrc){var f=this.dataset.fallbackSrc;this.removeAttribute('data-fallback-src');this.src=f;}else{this.style.display='none';}" />` : ""}
+              ${art.snapUrl ? `<img style="object-fit:contain;" src="${escapeHtml(art.snapUrl)}" ${snapFallback} alt="Print" onerror="if(this.dataset.fallbackSrc){var f=this.dataset.fallbackSrc;this.removeAttribute('data-fallback-src');this.src=f;}else{this.style.display='none';}" />` : ""}
             </div>`
           : ""
       }
       <div style="flex:1;min-width:220px;">
         ${localBanner}
         <div class="mobile-game-meta" style="margin-bottom:10px;">
-          ${metaItems.map((m) => `<span class="badge">${escapeHtml(m)}</span>`).join("")}
+          ${metaBadges.join("")}
         </div>
         <p class="sb-desc" style="word-break:break-all;">Destino: <code>${escapeHtml(getSettings().consoleFolders?.[consoleId] || `${getSettings().folders.games}/${consoleId}`)}</code></p>
+        <div id="game-modal-metadata" class="game-modal-metadata">
+          <span class="sb-desc">Carregando sinopse e metadados...</span>
+        </div>
       </div>
     </div>
 
@@ -397,6 +450,13 @@ export function openGameModal(consoleId, game) {
           ? `<button
               type="button"
               class="tv-secondary-btn"
+              data-modal-action="hash"
+              data-focusable="true"
+              data-focus-group="modal-game"
+            >🔍 Verificar Hash</button>
+            <button
+              type="button"
+              class="tv-secondary-btn"
               data-modal-action="delete"
               data-focusable="true"
               data-focus-group="modal-game"
@@ -405,6 +465,8 @@ export function openGameModal(consoleId, game) {
           : ""
       }
     </div>
+
+    <div id="game-modal-hash-result" class="game-modal-hash-result hidden"></div>
 
     ${
       clones.length > 0
@@ -436,6 +498,51 @@ export function openGameModal(consoleId, game) {
     }
   `;
 
+  // Fetch enriched metadata asynchronously
+  fetchEnrichedMetadata(consoleId, game, localMatch)
+    .then((meta) => {
+      if (activeGameModal?.game !== game || activeGameModal?.consoleId !== consoleId) return;
+      const metaContainer = document.getElementById("game-modal-metadata");
+      if (!metaContainer) return;
+
+      if (!meta || !meta.ok) {
+        metaContainer.innerHTML = `<span class="sb-desc">Sinopse indisponível no momento.</span>`;
+        return;
+      }
+
+      const parts = [];
+      if (meta.synopsis) {
+        parts.push(`<div class="game-modal-synopsis">${escapeHtml(meta.synopsis)}</div>`);
+      }
+      const subParts = [];
+      if (meta.synopsisSource) {
+        subParts.push(`Fonte: ${escapeHtml(meta.synopsisSource)}${meta.synopsisLang ? ` (${escapeHtml(meta.synopsisLang.toUpperCase())})` : ""}`);
+      }
+      if (meta.developer) subParts.push(`Dev: ${escapeHtml(meta.developer)}`);
+      if (meta.publisher) subParts.push(`Pub: ${escapeHtml(meta.publisher)}`);
+      if (meta.genre) subParts.push(`Gênero: ${escapeHtml(meta.genre)}`);
+      if (meta.year && !game.year) subParts.push(`Ano: ${escapeHtml(meta.year)}`);
+      if (meta.players && !game.players) subParts.push(`Jogadores: ${escapeHtml(meta.players)}`);
+      if (meta.rating) subParts.push(`Classificação: ${escapeHtml(meta.rating)}`);
+
+      if (subParts.length > 0) {
+        parts.push(`<div class="game-modal-synopsis-meta">${subParts.map((s) => `<span>${escapeHtml(s)}</span>`).join(" • ")}</div>`);
+      }
+
+      if (meta.hashMatch) {
+        parts.push(`<div class="badge badge-accent" style="margin-top:6px;">✓ ROM Oficial / Verificada</div>`);
+      }
+
+      metaContainer.innerHTML = parts.length > 0 ? parts.join("") : `<span class="sb-desc">Sem sinopse adicional.</span>`;
+    })
+    .catch(() => {
+      if (activeGameModal?.game !== game || activeGameModal?.consoleId !== consoleId) return;
+      const metaContainer = document.getElementById("game-modal-metadata");
+      if (metaContainer) {
+        metaContainer.innerHTML = `<span class="sb-desc">Sinopse indisponível offline.</span>`;
+      }
+    });
+
   if (currentEffectiveMode === "tv") {
     focusFirst(modal, { silent: true });
   }
@@ -447,10 +554,14 @@ function closeGameModal() {
   modal.classList.add("hidden");
   modal.removeAttribute("data-focus-scope");
   activeGameModal = null;
-  if (currentEffectiveMode === "tv") refreshFocus({ silent: true });
+  if (currentEffectiveMode === "tv") {
+    renderTvGameGrid();
+    refreshFocus({ silent: true });
+  }
 }
 
 let activeUtilityTab = null; // "library" | "downloads" | null
+let utilityModalSeq = 0;
 let tvLibraryCache = [];
 let pendingDeleteAction = null;
 
@@ -570,9 +681,13 @@ async function openUtilityModal(tab) {
     return;
   }
 
+  const reqSeq = ++utilityModalSeq;
   if (titleEl) titleEl.textContent = "Minha Biblioteca (Todos os Consoles)";
   bodyEl.innerHTML = `<p class="sb-desc">Sincronizando biblioteca local...</p>`;
   const res = await getUnifiedLibrary(consoles, loadConsoleGames, loadConsoleArt);
+  if (reqSeq !== utilityModalSeq || activeUtilityTab !== "library" || modal.classList.contains("hidden")) {
+    return;
+  }
   tvLibraryCache = res.items || [];
 
   if (tvLibraryCache.length === 0) {
@@ -636,14 +751,25 @@ function bindModalEvents() {
   }
   if (searchFilters) {
     searchFilters.addEventListener("click", (e) => {
-      const btn = e.target.closest("[data-search-region]");
-      if (!btn) return;
-      playSwitch();
-      searchModalRegion = btn.dataset.searchRegion;
-      for (const pill of searchFilters.querySelectorAll("[data-search-region]")) {
-        pill.classList.toggle("is-active", pill === btn);
+      const regBtn = e.target.closest("[data-search-region]");
+      if (regBtn) {
+        playSwitch();
+        searchModalRegion = regBtn.dataset.searchRegion;
+        for (const pill of searchFilters.querySelectorAll("[data-search-region]")) {
+          pill.classList.toggle("is-active", pill === regBtn);
+        }
+        renderSearchModalResults();
+        return;
       }
-      renderSearchModalResults();
+      const srcBtn = e.target.closest("[data-search-source]");
+      if (srcBtn) {
+        playSwitch();
+        searchModalSource = srcBtn.dataset.searchSource;
+        for (const pill of searchFilters.querySelectorAll("[data-search-source]")) {
+          pill.classList.toggle("is-active", pill === srcBtn);
+        }
+        renderSearchModalResults();
+      }
     });
   }
   if (searchResults) {
@@ -714,6 +840,38 @@ function bindModalEvents() {
         showToast(nowFav ? "Adicionado aos favoritos!" : "Removido dos favoritos.");
         openGameModal(consoleId, game);
         renderMobileGames();
+      } else if (act === "hash") {
+        playConfirm();
+        const localMatch = matchLocalRom(consoleId, game);
+        const hashResultEl = document.getElementById("game-modal-hash-result");
+        if (hashResultEl) {
+          hashResultEl.classList.remove("hidden");
+          hashResultEl.innerHTML = `<span class="sb-desc">Calculando hashes (CRC32, MD5, SHA-1)...</span>`;
+        }
+        try {
+          const res = await verifyLocalRomHash(consoleId, localMatch);
+          if (activeGameModal?.game !== game || activeGameModal?.consoleId !== consoleId) return;
+          if (!hashResultEl) return;
+          if (!res || !res.ok) {
+            hashResultEl.innerHTML = `<span style="color:#f87171;">Falha ao calcular hash: ${escapeHtml(res?.error || "arquivo inacessível ou > 64 MB")}</span>`;
+            return;
+          }
+          const matchNotice = res.hashMatch
+            ? `<div style="color:var(--accent);font-weight:700;margin-top:4px;">✓ Correspondência verificada no banco Hasheous</div>`
+            : `<div class="sb-desc" style="margin-top:4px;">Sem correspondência exata no banco Hasheous.</div>`;
+
+          hashResultEl.innerHTML = `
+            <div><strong>Tamanho:</strong> ${formatBytes(res.size || localMatch?.localSize || 0)} (${(res.size || 0).toLocaleString("pt-BR")} bytes)</div>
+            <div><strong>CRC32:</strong> ${escapeHtml(res.crc32 || "-")}</div>
+            <div><strong>MD5:</strong> ${escapeHtml(res.md5 || "-")}</div>
+            <div><strong>SHA-1:</strong> ${escapeHtml(res.sha1 || "-")}</div>
+            ${matchNotice}
+          `;
+        } catch (err) {
+          if (hashResultEl) {
+            hashResultEl.innerHTML = `<span style="color:#f87171;">Erro: ${escapeHtml(err?.message || "falha na verificação")}</span>`;
+          }
+        }
       } else if (act === "delete") {
         const localMatch = matchLocalRom(consoleId, game);
         if (localMatch) {
@@ -829,6 +987,26 @@ function handleInputAction(action) {
     case "down":
     case "left":
     case "right": {
+      const cur = document.activeElement;
+      if (
+        (action === "left" || action === "right") &&
+        cur &&
+        cur.tagName === "INPUT" &&
+        cur.type === "range"
+      ) {
+        const step = Number(cur.step) || 0.05;
+        const min = cur.min !== "" ? Number(cur.min) : 0;
+        const max = cur.max !== "" ? Number(cur.max) : 1;
+        const val = Number(cur.value) || 0;
+        const next = Math.min(max, Math.max(min, Number((val + (action === "right" ? step : -step)).toFixed(4))));
+        if (next !== val) {
+          cur.value = String(next);
+          cur.dispatchEvent(new Event("input", { bubbles: true }));
+          cur.dispatchEvent(new Event("change", { bubbles: true }));
+          playMove();
+        }
+        break;
+      }
       const moved = focusMove(action);
       if (moved) playMove();
       break;
@@ -865,7 +1043,7 @@ function handleInputAction(action) {
       break;
     }
     case "search": {
-      if (!sidebarOpen && !isGameModalOpen()) {
+      if (!sidebarOpen && !isGameModalOpen() && !isConfirmModalOpen()) {
         playSwitch();
         if (isSearchModalOpen()) closeSearchModal();
         else openSearchModal();
@@ -873,7 +1051,7 @@ function handleInputAction(action) {
       break;
     }
     case "menu": {
-      if (!modalOpen) {
+      if (!modalOpen && !isConfirmModalOpen()) {
         playSwitch();
         if (sidebarOpen) closeSidebar();
         else openSidebar();
@@ -891,7 +1069,7 @@ function handleInputAction(action) {
       break;
     }
     case "library": {
-      if (!sidebarOpen && !isGameModalOpen()) {
+      if (!sidebarOpen && !isGameModalOpen() && !isConfirmModalOpen()) {
         playSwitch();
         if (isUtilityModalOpen() && activeUtilityTab === "library") closeUtilityModal();
         else openUtilityModal("library");
@@ -899,7 +1077,7 @@ function handleInputAction(action) {
       break;
     }
     case "downloads": {
-      if (!sidebarOpen && !isGameModalOpen()) {
+      if (!sidebarOpen && !isGameModalOpen() && !isConfirmModalOpen()) {
         playSwitch();
         if (isUtilityModalOpen() && activeUtilityTab === "downloads") closeUtilityModal();
         else openUtilityModal("downloads");
@@ -917,6 +1095,8 @@ function handleInputAction(action) {
 
 async function bootstrap() {
   window.__lemuroidDispatchAction = (action) => handleInputAction(action);
+  window.__lemuroidReloadSettings = () => reloadSettingsFromStorage();
+  window.__lemuroidSyncLibrary = () => syncLocalLibrary().catch(() => {});
   // Android Back must dismiss the active layer before leaving the dashboard.
   window.__lemuroidHandleBack = () => {
     if (!isAnyModalOpen() && !isSidebarOpen()) {
@@ -948,6 +1128,13 @@ async function bootstrap() {
     onToast: showToast,
     onClose: () => {
       if (currentEffectiveMode === "tv") refreshFocus({ silent: true });
+    },
+    onSourcesChanged: async () => {
+      invalidateCatalogCache();
+      consoles = await loadConsoles();
+      const nextConsole =
+        consoles.find((c) => c.id === currentConsoleId)?.id || consoles[0]?.id || "snes";
+      await selectConsole(nextConsole);
     },
   });
 

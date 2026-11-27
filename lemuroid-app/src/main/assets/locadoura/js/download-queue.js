@@ -5,7 +5,7 @@
  */
 
 import { getSettings } from "./state.js";
-import { getDownloadUrl } from "./catalog.js";
+import { getDownloadUrl, resolveDownloadTarget } from "./catalog.js";
 import { registerLocalFile } from "./library-sync.js";
 
 const queue = []; // newest first
@@ -65,18 +65,22 @@ export async function enqueueDownload(consoleId, game, { onToast } = {}) {
   if (!game) return;
   initDownloadQueueBridge();
 
-  const url = getDownloadUrl(consoleId, game);
+  const target = await resolveDownloadTarget(consoleId, game);
+  const url = target?.url || getDownloadUrl(consoleId, game);
   if (!url) {
     onToast?.("Link de download indisponível.");
     return;
   }
 
-  const filename = game.file
-    ? String(game.file).split("/").pop()
-    : game.rom
-    ? `${game.rom}.zip`
-    : "rom.zip";
+  const filename =
+    target?.filename ||
+    (game.file
+      ? String(game.file).split("/").pop()
+      : game.rom
+      ? `${game.rom}.zip`
+      : "rom.zip");
 
+  const sourceId = target?.sourceId || game._sourceId || "";
   const id = `dl_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
   const entry = {
     id,
@@ -84,6 +88,7 @@ export async function enqueueDownload(consoleId, game, { onToast } = {}) {
     title: game.title || filename,
     filename,
     url,
+    sourceId,
     status: "queued",
     bytesDownloaded: 0,
     totalBytes: Number(game.size || 0),
@@ -110,6 +115,8 @@ export async function enqueueDownload(consoleId, game, { onToast } = {}) {
         url,
         filename,
         treeUri,
+        consoleId,
+        sourceId,
       });
       if (res?.cancelled) {
         entry.status = "cancelled";
@@ -124,7 +131,13 @@ export async function enqueueDownload(consoleId, game, { onToast } = {}) {
       } else {
         entry.bytesDownloaded = entry.totalBytes;
       }
-      registerLocalFile(consoleId, filename, entry.bytesDownloaded || entry.totalBytes || 0);
+      registerLocalFile(
+        consoleId,
+        filename,
+        entry.bytesDownloaded || entry.totalBytes || 0,
+        res?.docUri || res?.uri || "",
+        treeUri
+      );
       notify();
       onToast?.(`Concluído: ${filename}`);
     } catch (err) {

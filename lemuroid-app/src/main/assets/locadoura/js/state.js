@@ -331,6 +331,26 @@ export function updateConsoleFolderSetting(consoleId, pathValue, uriValue) {
   });
 }
 
+export function clearAllConsoleFolderSettings() {
+  return saveSettings({
+    consoleFolders: {},
+    consoleFolderUris: {},
+  });
+}
+
+export function reloadSettingsFromStorage() {
+  currentSettings = loadSettings();
+  applyThemeAndMode(currentSettings);
+  for (const cb of listeners) {
+    try {
+      cb(currentSettings);
+    } catch {
+      // Ignore
+    }
+  }
+  return currentSettings;
+}
+
 /**
  * Resets all settings to defaults (preserving nothing).
  */

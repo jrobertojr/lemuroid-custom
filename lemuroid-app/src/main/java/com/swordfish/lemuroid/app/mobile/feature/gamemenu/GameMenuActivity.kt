@@ -82,6 +82,13 @@ class GameMenuActivity : RetrogradeComponentActivity() {
         val currentDisk: Int,
         val currentTiltConfiguration: TiltConfiguration,
         val allTiltConfigurations: List<TiltConfiguration>,
+        val multiplayerActive: Boolean = false,
+        val multiplayerIsHost: Boolean = false,
+        val multiplayerIsPlaying: Boolean = true,
+        val multiplayerStatus: String = "",
+        val multiplayerAddress: String = "",
+        val multiplayerPingMs: Int = -1,
+        val multiplayerCanResync: Boolean = false,
     )
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -127,6 +134,20 @@ class GameMenuActivity : RetrogradeComponentActivity() {
                     intent.serializable<Array<TiltConfiguration>>(GameMenuContract.EXTRA_TILT_ALL_CONFIGS)
                         ?.toList()
                         ?: emptyList(),
+                multiplayerActive =
+                    extras?.getBoolean(GameMenuContract.EXTRA_MULTIPLAYER_ACTIVE, false) ?: false,
+                multiplayerIsHost =
+                    extras?.getBoolean(GameMenuContract.EXTRA_MULTIPLAYER_IS_HOST, false) ?: false,
+                multiplayerIsPlaying =
+                    extras?.getBoolean(GameMenuContract.EXTRA_MULTIPLAYER_IS_PLAYING, true) ?: true,
+                multiplayerStatus =
+                    extras?.getString(GameMenuContract.EXTRA_MULTIPLAYER_STATUS).orEmpty(),
+                multiplayerAddress =
+                    extras?.getString(GameMenuContract.EXTRA_MULTIPLAYER_ADDRESS).orEmpty(),
+                multiplayerPingMs =
+                    extras?.getInt(GameMenuContract.EXTRA_MULTIPLAYER_PING_MS, -1) ?: -1,
+                multiplayerCanResync =
+                    extras?.getBoolean(GameMenuContract.EXTRA_MULTIPLAYER_CAN_RESYNC, false) ?: false,
             )
 
         setContent {

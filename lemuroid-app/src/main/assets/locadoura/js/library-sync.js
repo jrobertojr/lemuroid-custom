@@ -10,6 +10,7 @@
  */
 
 import { getSettings } from "./state.js";
+import { isMameConsole } from "./sources.js";
 
 const BRACKET_TAG_RE = /\s*[\(\[][^\)\]]*[\)\]]/g;
 const LEADING_NUM_RE = /^\d{4}\s*-\s*/;
@@ -229,16 +230,24 @@ export function getSyncStatus() {
 /**
  * Registers a newly downloaded file immediately in memory so UI updates without rescan.
  */
-export function registerLocalFile(consoleId, filename, size = 0) {
+export function registerLocalFile(consoleId, filename, size = 0, docId = "", treeUri = "") {
   if (!consoleId || !filename) return;
   const idx = consoleIndexes.get(consoleId) || buildFolderIndex([]);
   const lowerName = String(filename).toLowerCase();
   const stem = stripExtension(lowerName);
-  const entry = { name: filename, size: Number(size || 0), isMod: MOD_MARKER_RE.test(filename) };
+  const entry = {
+    name: filename,
+    size: Number(size || 0),
+    isMod: MOD_MARKER_RE.test(filename),
+    docId: docId || "",
+    treeUri: treeUri || "",
+  };
   idx.exactNames.set(lowerName, entry);
   idx.stems.set(stem, entry);
   const bk = normalizeBaseTitle(filename);
   if (bk) idx.baseKeys.set(bk, entry);
+  const tk = tokenizeStrict(filename);
+  if (tk) idx.tokenKeys.set(tk, entry);
   idx.count = idx.exactNames.size;
   consoleIndexes.set(consoleId, idx);
   lastTotalFiles += 1;
@@ -377,10 +386,10 @@ export function matchLocalRom(consoleId, game) {
   const expectedFilename = rawFile.toLowerCase();
   const expectedStem = stripExtension(expectedFilename);
 
-  // For MAME, do NOT match by generic base title across unrelated games unless stem matches;
+  // For MAME / Arcade, do NOT match by generic base title across unrelated games unless stem matches;
   // for consoles, match by strict normalized base title & Lemuroid token key.
-  const baseTitleKey = consoleId === "mame" ? "" : normalizeBaseTitle(game.title || expectedStem);
-  const tokenKey = consoleId === "mame" ? "" : tokenizeStrict(game.title || expectedStem);
+  const baseTitleKey = isMameConsole(consoleId) ? "" : normalizeBaseTitle(game.title || expectedStem);
+  const tokenKey = isMameConsole(consoleId) ? "" : tokenizeStrict(game.title || expectedStem);
 
   return (
     lookupInIndex(cIdx, expectedFilename, expectedStem, baseTitleKey, tokenKey) ||
@@ -401,8 +410,26 @@ const EXT_TO_CONSOLE = {
   md: "megadrive",
   gen: "megadrive",
   sms: "mastersystem",
+  gg: "gg",
   a26: "atari2600",
+  a78: "atari7800",
+  lnx: "lynx",
   nds: "nds",
+  "3ds": "3ds",
+  "3dsx": "3ds",
+  cci: "3ds",
+  psx: "psx",
+  chd: "psx",
+  cue: "psx",
+  iso: "psp",
+  cso: "psp",
+  pbp: "psp",
+  pce: "pce",
+  ngp: "ngp",
+  ngc: "ngc",
+  ws: "ws",
+  wsc: "wsc",
+  dosz: "dos",
 };
 
 function guessConsoleByExt(filename) {
@@ -458,8 +485,8 @@ export async function getUnifiedLibrary(consolesList, loadGamesFn, loadArtFn) {
           : "";
         const expectedFilename = rawFile.toLowerCase();
         const expectedStem = stripExtension(expectedFilename);
-        const baseTitleKey = c.id === "mame" ? "" : normalizeBaseTitle(game.title || expectedStem);
-        const tokenKey = c.id === "mame" ? "" : tokenizeStrict(game.title || expectedStem);
+        const baseTitleKey = isMameConsole(c.id) ? "" : normalizeBaseTitle(game.title || expectedStem);
+        const tokenKey = isMameConsole(c.id) ? "" : tokenizeStrict(game.title || expectedStem);
         const match = lookupInIndex(combinedIdx, expectedFilename, expectedStem, baseTitleKey, tokenKey);
         if (!match) continue;
 
@@ -487,9 +514,9 @@ export async function getUnifiedLibrary(consolesList, loadGamesFn, loadArtFn) {
       }
     }
 
-    if (remainingEntries.length > 0 && loadedGames.length > 0) {
+    if (remainingEntries.length > 0 && loadedGames.length > 0 && loadedGames.length <= 5000) {
       const candidatesSource =
-        c.id === "mame"
+        isMameConsole(c.id)
           ? loadedGames.filter((g) => !g.type || g.type === "game")
           : loadedGames;
       const catalogPrepared = candidatesSource.map((game) => {
@@ -500,7 +527,7 @@ export async function getUnifiedLibrary(consolesList, loadGamesFn, loadArtFn) {
           title: t,
           set: new Set(toks),
           nums: toks.filter((x) => /^\d+$/.test(x)).sort(),
-          isParent: c.id === "mame" && !game.cloneof,
+          isParent: isMameConsole(c.id) && !game.cloneof,
         };
       });
 
@@ -647,6 +674,8 @@ export async function deleteLocalRom(consoleId, match) {
     idx.stems.delete(stem);
     const bk = normalizeBaseTitle(match.localName);
     if (bk) idx.baseKeys.delete(bk);
+    const tk = tokenizeStrict(match.localName);
+    if (tk && idx.tokenKeys) idx.tokenKeys.delete(tk);
     idx.count = idx.exactNames.size;
   };
   removeFromIdx(consoleIndexes.get(consoleId));

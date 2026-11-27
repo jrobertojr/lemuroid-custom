@@ -13,16 +13,18 @@ import {
   updateSetting,
   updateFolderSetting,
   updateConsoleFolderSetting,
+  clearAllConsoleFolderSettings,
   resetSettings,
   resolveEffectiveMode,
 } from "./state.js";
-import { loadConsoles } from "./catalog.js";
+import { loadConsoles, formatBytes } from "./catalog.js";
+import { ALL_SYSTEMS, getBuiltInSourceMeta, getRepoConfigSafe, probeAndIdentifyRepository } from "./sources.js";
 import { syncLocalLibrary, getSyncStatus } from "./library-sync.js";
 import { playConfirm, playBack, playSwitch, testSound } from "./sound.js";
 import { getConnectedGamepads, triggerRumble, getButtonLabels } from "./gamepad.js";
 import { focusFirst, refreshFocus } from "./focus-engine.js";
 
-const TAB_ORDER = ["pastas", "som", "controle"];
+const TAB_ORDER = ["pastas", "fontes", "som", "controle"];
 
 const THEME_SWATCHES = {
   clean: ["#f8fafc", "#2563eb", "#0f172a"],
@@ -62,6 +64,20 @@ let cachedConsoles = [];
 let testerRafId = null;
 let onToastCb = null;
 let onCloseCb = null;
+let onSourcesChangedCb = null;
+let cachedRepoConfig = null;
+let isAddingCustomSource = false;
+let screenscraperFormOpen = false;
+let steamgriddbFormOpen = false;
+
+async function refreshRepoConfig() {
+  try {
+    const res = await getRepoConfigSafe();
+    if (res) cachedRepoConfig = res;
+  } catch {
+    // Keep fallback
+  }
+}
 
 function escapeHtml(str) {
   return String(str ?? "")
@@ -426,6 +442,351 @@ function resolveFolderPlanForConsole(consoleId, settings) {
   return { folder: fallback, fullPath: `${rootPath}/${fallback}`, source: "suggested" };
 }
 
+function renderFontesTab(settings) {
+  const config = cachedRepoConfig || {
+    enabledBuiltIns: {
+      bundled: true,
+      "homebrew-hub": true,
+      "universal-db": true,
+      "pspdev-homebrew": true,
+      "ppsspp-store": true,
+      "libretro-buildbot": true,
+      "ia-dos-shareware": true,
+      "freedos-games": true,
+      "pouet-dos": false,
+    },
+    customSources: [],
+    apiConfig: {
+      wikipediaEnabled: true,
+      hasheousEnabled: true,
+      screenscraperEnabled: false,
+      screenscraperHasAuth: false,
+      screenscraperUser: "",
+      steamgriddbEnabled: false,
+      steamgriddbHasKey: false,
+    },
+  };
+
+  const builtIns = typeof getBuiltInSourceMeta === "function" ? getBuiltInSourceMeta() : [];
+  const enabledBuiltIns = config.enabledBuiltIns || {};
+  const customSources = Array.isArray(config.customSources) ? config.customSources : [];
+  const apiConfig = config.apiConfig || {};
+  const allSystems = Array.isArray(ALL_SYSTEMS) && ALL_SYSTEMS.length > 0 ? ALL_SYSTEMS : cachedConsoles;
+
+  return `
+    <div class="sb-section">
+      <!-- Seção 1: Meus Repositórios (Cadastro, Auto-Identificação e Remoção) -->
+      <div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+          <div>
+            <h3 class="sb-group-title">Meus Repositórios (${customSources.length})</h3>
+            <p class="sb-desc">Adicione URLs de diretórios HTTP (com ou sem subpastas), RomM, WebDAV ou manifestos JSON. Eles somam automaticamente na Locadora.</p>
+          </div>
+          <button
+            type="button"
+            class="sb-btn"
+            data-action="toggle-add-custom-source"
+            data-focusable="true"
+            data-focus-group="sidebar"
+          >${isAddingCustomSource ? "✕ Cancelar" : "+ Adicionar Repositório"}</button>
+        </div>
+
+        ${
+          isAddingCustomSource
+            ? `
+          <div class="sb-form-card" style="margin-top:10px;">
+            <strong>Cadastrar e Identificar Repositório</strong>
+            <div class="sb-form-group">
+              <label class="sb-form-label" for="cs-url">URL do Repositório (http:// ou https://)</label>
+              <input id="cs-url" class="sb-input" type="url" placeholder="http://192.168.1.100:8080/roms/" data-focusable="true" data-focus-group="sidebar" />
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button
+                type="button"
+                class="sb-btn-secondary"
+                data-action="probe-custom-source"
+                data-focusable="true"
+                data-focus-group="sidebar"
+                style="width:100%;"
+              >🔍 Ler e Identificar URL Automaticamente</button>
+            </div>
+            <div id="cs-probe-status" class="sb-desc" style="display:none;padding:8px 10px;border-radius:8px;background:rgba(255,255,255,0.06);border:1px solid var(--border-color);"></div>
+            <div class="sb-form-group">
+              <label class="sb-form-label" for="cs-type">Tipo de Repositório</label>
+              <select id="cs-type" class="sb-select" data-focusable="true" data-focus-group="sidebar">
+                <option value="http_autoindex">HTTP Diretório / Pastas (Nginx, Caddy, Apache, HTML)</option>
+                <option value="repo_json">Catálogo JSON (Manifesto Locadora / URL)</option>
+                <option value="romm">RomM (Servidor Self-Hosted API REST)</option>
+                <option value="webdav">WebDAV (Nextcloud / NAS / RetroNAS)</option>
+              </select>
+            </div>
+            <div class="sb-form-group">
+              <label class="sb-form-label" for="cs-name">Nome do Repositório</label>
+              <input id="cs-name" class="sb-input" type="text" placeholder="Ex: Meu NAS / Servidor LAN" data-focusable="true" data-focus-group="sidebar" />
+            </div>
+            <div class="sb-form-group">
+              <label class="sb-form-label" for="cs-console">Sistema / Console</label>
+              <select id="cs-console" class="sb-select" data-focusable="true" data-focus-group="sidebar">
+                <option value="">Detectar automaticamente (Multi-sistema / Pastas)</option>
+                ${allSystems.map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name || c.shortName || c.id)}</option>`).join("")}
+              </select>
+            </div>
+            <div class="sb-form-group">
+              <label class="sb-form-label" for="cs-user">Usuário (Opcional / HTTP Basic)</label>
+              <input id="cs-user" class="sb-input" type="text" placeholder="Opcional" data-focusable="true" data-focus-group="sidebar" />
+            </div>
+            <div class="sb-form-group">
+              <label class="sb-form-label" for="cs-secret">Senha ou Token (Salvo apenas no aparelho)</label>
+              <input id="cs-secret" class="sb-input" type="password" placeholder="Opcional" data-focusable="true" data-focus-group="sidebar" />
+            </div>
+            <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:6px;">
+              <button
+                type="button"
+                class="sb-btn"
+                data-action="save-custom-source"
+                data-focusable="true"
+                data-focus-group="sidebar"
+              >✓ Salvar e Somar na Locadora</button>
+            </div>
+          </div>
+        `
+            : ""
+        }
+
+        <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px;">
+          ${
+            customSources.length === 0
+              ? `
+            <p class="sb-desc" style="font-style:italic;">Nenhum repositório próprio cadastrado ainda. Toque em "+ Adicionar Repositório" para cadastrar.</p>
+          `
+              : customSources
+                  .map(
+                    (cs) => `
+            <div class="sb-row" style="align-items:flex-start;">
+              <div style="flex:1;min-width:0;">
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                  <strong>${escapeHtml(cs.name)}</strong>
+                  <span class="badge badge-accent">${escapeHtml(cs.type)}</span>
+                  <span class="badge">${cs.consoleId ? escapeHtml(cs.consoleId.toUpperCase()) : "MULTI-SISTEMA"}</span>
+                  ${cs.hasAuth ? `<span class="badge">🔒 Auth (${escapeHtml(cs.username || "Ativa")})</span>` : ""}
+                </div>
+                <p class="sb-desc" style="margin-top:4px;word-break:break-all;font-family:monospace;font-size:0.78rem;">${escapeHtml(cs.baseUrl)}</p>
+              </div>
+              <button
+                type="button"
+                class="sb-btn-secondary"
+                data-action="delete-custom-source"
+                data-source-id="${escapeHtml(cs.id)}"
+                data-focusable="true"
+                data-focus-group="sidebar"
+                style="color:#f87171;border-color:rgba(248,113,113,0.4);"
+              >🗑️ Remover</button>
+            </div>
+          `
+                  )
+                  .join("")
+          }
+        </div>
+      </div>
+
+      <!-- Seção 2: Repositórios Integrados -->
+      <div style="margin-top:10px;">
+        <h3 class="sb-group-title">Repositórios Integrados</h3>
+        <p class="sb-desc">Coleções de software livre, homebrew e domínio público integradas diretamente.</p>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        ${builtIns
+          .map((src) => {
+            const isEnabled =
+              enabledBuiltIns[src.id] !== false &&
+              (enabledBuiltIns[src.id] === true || src.defaultEnabled !== false);
+            const systemsStr = Array.isArray(src.systems)
+              ? src.systems.join(", ").toUpperCase()
+              : src.systems || "Vários";
+            return `
+            <div class="sb-row" style="align-items:flex-start;">
+              <div style="flex:1;min-width:0;">
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                  <strong>${escapeHtml(src.name)}</strong>
+                  ${src.license ? `<span class="badge">${escapeHtml(src.license)}</span>` : ""}
+                  <span class="badge badge-accent">${escapeHtml(systemsStr)}</span>
+                </div>
+                <p class="sb-desc" style="margin-top:4px;">${escapeHtml(src.description)}</p>
+              </div>
+              <input
+                type="checkbox"
+                class="sb-toggle"
+                data-action="toggle-builtin-source"
+                data-source-id="${escapeHtml(src.id)}"
+                ${isEnabled ? "checked" : ""}
+                data-focusable="true"
+                data-focus-group="sidebar"
+              />
+            </div>
+          `;
+          })
+          .join("")}
+      </div>
+
+      <!-- Seção 3: APIs de Capas, Sinopses & Hashes -->
+      <div style="margin-top:10px;">
+        <h3 class="sb-group-title">APIs de Capas, Sinopses &amp; Hashes</h3>
+        <p class="sb-desc">Enriquecimento online de informações e verificação de integridade.</p>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        <!-- Wikipedia -->
+        <div class="sb-row">
+          <div>
+            <strong>Wikipedia (PT → EN Fallback)</strong>
+            <p class="sb-desc">Sinopses em português com validação e fallback rigoroso para inglês.</p>
+          </div>
+          <input
+            type="checkbox"
+            class="sb-toggle"
+            data-action="toggle-api"
+            data-provider="wikipedia"
+            ${apiConfig.wikipediaEnabled !== false ? "checked" : ""}
+            data-focusable="true"
+            data-focus-group="sidebar"
+          />
+        </div>
+
+        <!-- Hasheous -->
+        <div class="sb-row">
+          <div>
+            <strong>Hasheous Database (CRC32 / MD5 / SHA-1)</strong>
+            <p class="sb-desc">Identificação de ROMs verificadas (No-Intro / Redump / TOSEC).</p>
+          </div>
+          <input
+            type="checkbox"
+            class="sb-toggle"
+            data-action="toggle-api"
+            data-provider="hasheous"
+            ${apiConfig.hasheousEnabled !== false ? "checked" : ""}
+            data-focusable="true"
+            data-focus-group="sidebar"
+          />
+        </div>
+
+        <!-- Libretro CDN -->
+        <div class="sb-row" style="background:transparent;border:1px dashed var(--border-color);">
+          <div>
+            <strong>Libretro Thumbnails CDN</strong>
+            <p class="sb-desc">Capas e screenshots oficiais (Cloudflare CDN com fallback GitHub raw).</p>
+          </div>
+          <span class="badge badge-accent">Automático</span>
+        </div>
+
+        <!-- ScreenScraper -->
+        <div class="sb-form-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+            <div>
+              <strong>ScreenScraper.fr</strong>
+              <p class="sb-desc">${apiConfig.screenscraperHasAuth ? `Conectado como: ${escapeHtml(apiConfig.screenscraperUser || "Usuário")}` : "Metadados avançados de jogos e capas comunitárias."}</p>
+            </div>
+            <button
+              type="button"
+              class="sb-btn-secondary"
+              data-action="toggle-screenscraper-form"
+              data-focusable="true"
+              data-focus-group="sidebar"
+            >${screenscraperFormOpen ? "Fechar" : "Configurar"}</button>
+          </div>
+
+          ${
+            screenscraperFormOpen
+              ? `
+            <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px;">
+              <div class="sb-form-group">
+                <label class="sb-form-label" for="ss-user">Usuário ScreenScraper</label>
+                <input id="ss-user" class="sb-input" type="text" value="${escapeHtml(apiConfig.screenscraperUser || "")}" placeholder="Seu login no screenscraper.fr" data-focusable="true" data-focus-group="sidebar" />
+              </div>
+              <div class="sb-form-group">
+                <label class="sb-form-label" for="ss-pass">Senha (Persistida apenas no aparelho)</label>
+                <input id="ss-pass" class="sb-input" type="password" placeholder="••••••••" data-focusable="true" data-focus-group="sidebar" />
+              </div>
+              <div class="sb-row" style="padding:6px 0;background:transparent;border:none;">
+                <label for="ss-enable" class="sb-desc" style="font-weight:700;">Ativar ScreenScraper</label>
+                <input id="ss-enable" type="checkbox" class="sb-toggle" ${apiConfig.screenscraperEnabled ? "checked" : ""} data-focusable="true" data-focus-group="sidebar" />
+              </div>
+              <button
+                type="button"
+                class="sb-btn"
+                data-action="save-screenscraper"
+                data-focusable="true"
+                data-focus-group="sidebar"
+              >Salvar Credenciais</button>
+            </div>
+          `
+              : ""
+          }
+        </div>
+
+        <!-- SteamGridDB -->
+        <div class="sb-form-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+            <div>
+              <strong>SteamGridDB</strong>
+              <p class="sb-desc">${apiConfig.steamgriddbHasKey ? "API Key configurada" : "Grids, heróis e logos de alta resolução."}</p>
+            </div>
+            <button
+              type="button"
+              class="sb-btn-secondary"
+              data-action="toggle-steamgriddb-form"
+              data-focusable="true"
+              data-focus-group="sidebar"
+            >${steamgriddbFormOpen ? "Fechar" : "Configurar"}</button>
+          </div>
+
+          ${
+            steamgriddbFormOpen
+              ? `
+            <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px;">
+              <div class="sb-form-group">
+                <label class="sb-form-label" for="sg-key">API Key do SteamGridDB</label>
+                <input id="sg-key" class="sb-input" type="password" placeholder="••••••••" data-focusable="true" data-focus-group="sidebar" />
+              </div>
+              <div class="sb-row" style="padding:6px 0;background:transparent;border:none;">
+                <label for="sg-enable" class="sb-desc" style="font-weight:700;">Ativar SteamGridDB</label>
+                <input id="sg-enable" type="checkbox" class="sb-toggle" ${apiConfig.steamgriddbEnabled ? "checked" : ""} data-focusable="true" data-focus-group="sidebar" />
+              </div>
+              <button
+                type="button"
+                class="sb-btn"
+                data-action="save-steamgriddb"
+                data-focusable="true"
+                data-focus-group="sidebar"
+              >Salvar API Key</button>
+            </div>
+          `
+              : ""
+          }
+        </div>
+      </div>
+
+      <!-- Seção 4: Botões de Ação -->
+      <div style="display:flex;flex-direction:column;gap:8px;margin-top:12px;">
+        <button
+          type="button"
+          class="sb-btn"
+          data-action="reload-catalogs"
+          data-focusable="true"
+          data-focus-group="sidebar"
+        >🔄 Recarregar Catálogos</button>
+
+        <button
+          type="button"
+          class="sb-btn-secondary"
+          data-action="clear-http-cache"
+          data-focusable="true"
+          data-focus-group="sidebar"
+        >🧹 Limpar Cache HTTP</button>
+      </div>
+    </div>
+  `;
+}
+
 function renderPastasTab(settings) {
   const rootPath = (window.__lemuroidGlobalRomPath || settings.folders?.games || "Nenhuma pasta configurada").replace(/\/+$/, "");
   const planEntries = cachedConsoles.map((c) => ({
@@ -600,6 +961,9 @@ export function renderSidebarContent() {
     case "pastas":
       html = renderPastasTab(settings);
       break;
+    case "fontes":
+      html = renderFontesTab(settings);
+      break;
     case "som":
       html = renderSomTab(settings);
       break;
@@ -625,6 +989,14 @@ export function setSidebarTab(tabId) {
   if (tabId !== "pastas") {
     consoleFoldersSubmenuOpen = false;
   }
+  if (tabId === "fontes") {
+    refreshRepoConfig().then(() => {
+      if (activeTab === "fontes" && isOpen) {
+        renderSidebarContent();
+        refreshFocus({ silent: true });
+      }
+    });
+  }
   renderSidebarContent();
   if (isOpen) {
     refreshFocus({ silent: true });
@@ -645,6 +1017,13 @@ export function openSidebar(initialTab) {
   if (initialTab && TAB_ORDER.includes(initialTab)) {
     activeTab = initialTab;
   }
+
+  refreshRepoConfig().then(() => {
+    if (activeTab === "fontes" && isOpen) {
+      renderSidebarContent();
+      refreshFocus({ silent: true });
+    }
+  });
 
   isOpen = true;
   sidebar.setAttribute("data-focus-scope", "sidebar");
@@ -855,7 +1234,7 @@ function bindEvents() {
           break;
         case "clear-all-console-folders":
           playSwitch();
-          cachedConsoles.forEach((c) => updateConsoleFolderSetting(c.id, "", ""));
+          clearAllConsoleFolderSettings();
           window.Capacitor?.Plugins?.LocadouraNative?.setConsoleFolderOverride?.("__ALL__", "")
             .then((res) => {
               if (res?.folderPlan) window.__lemuroidFolderPlan = res.folderPlan;
@@ -868,6 +1247,212 @@ function bindEvents() {
         case "soon-tool":
           playSwitch();
           showNotice(`${target.dataset.toolName}: disponível em breve na Fase 2 (APK Nativo).`);
+          break;
+        case "toggle-add-custom-source":
+          playSwitch();
+          isAddingCustomSource = !isAddingCustomSource;
+          renderSidebarContent();
+          if (isOpen) refreshFocus({ silent: true });
+          break;
+        case "probe-custom-source": {
+          playConfirm();
+          const urlEl = document.getElementById("cs-url");
+          const typeEl = document.getElementById("cs-type");
+          const nameEl = document.getElementById("cs-name");
+          const consoleEl = document.getElementById("cs-console");
+          const statusEl = document.getElementById("cs-probe-status");
+          const url = urlEl?.value?.trim() || "";
+
+          if (!url.startsWith("http://") && !url.startsWith("https://")) {
+            showNotice("Informe uma URL começando com http:// ou https://");
+            break;
+          }
+          if (statusEl) {
+            statusEl.style.display = "block";
+            statusEl.style.color = "var(--text-secondary)";
+            statusEl.textContent = "Analisando URL, pastas e arquivos...";
+          }
+          probeAndIdentifyRepository(url, { hintType: typeEl?.value })
+            .then((res) => {
+              if (!res || !res.ok) {
+                if (statusEl) {
+                  statusEl.style.color = "#f87171";
+                  statusEl.textContent = `✕ ${res?.error || "Não foi possível identificar o repositório."}`;
+                }
+                showNotice(res?.error || "Não foi possível identificar o repositório.");
+                return;
+              }
+              if (typeEl && res.detectedType) typeEl.value = res.detectedType;
+              if (nameEl && !nameEl.value.trim() && res.suggestedName) nameEl.value = res.suggestedName;
+              if (consoleEl && res.suggestedConsoleId !== undefined) consoleEl.value = res.suggestedConsoleId;
+              if (statusEl) {
+                statusEl.style.color = "var(--accent)";
+                statusEl.textContent = `✓ ${res.summary}`;
+              }
+              showNotice(`Repositório identificado: ${res.summary}`);
+            })
+            .catch(() => {
+              if (statusEl) {
+                statusEl.style.color = "#f87171";
+                statusEl.textContent = "✕ Falha ao ler a URL.";
+              }
+            });
+          break;
+        }
+        case "save-custom-source": {
+          playConfirm();
+          const typeEl = document.getElementById("cs-type");
+          const nameEl = document.getElementById("cs-name");
+          const urlEl = document.getElementById("cs-url");
+          const consoleEl = document.getElementById("cs-console");
+          const userEl = document.getElementById("cs-user");
+          const secretEl = document.getElementById("cs-secret");
+
+          const type = typeEl?.value || "romm";
+          const name = nameEl?.value?.trim() || "";
+          const baseUrl = urlEl?.value?.trim() || "";
+          const consoleId = consoleEl?.value || "";
+          const username = userEl?.value?.trim() || "";
+          const secret = secretEl?.value || "";
+
+          if (!name) {
+            showNotice("Informe um nome para a fonte.");
+            break;
+          }
+          if (!baseUrl.startsWith("http://") && !baseUrl.startsWith("https://")) {
+            showNotice("URL deve começar com http:// ou https://");
+            break;
+          }
+
+          const native = window.Capacitor?.Plugins?.LocadouraNative;
+          if (native && typeof native.saveCustomSource === "function") {
+            native
+              .saveCustomSource({
+                type,
+                name,
+                baseUrl,
+                consoleId: consoleId || undefined,
+                authType: username ? "basic" : undefined,
+                username: username || undefined,
+                secret: secret || undefined,
+              })
+              .then(async (res) => {
+                if (res && res.ok) {
+                  showNotice(`Fonte "${name}" salva com sucesso!`);
+                  isAddingCustomSource = false;
+                  await refreshRepoConfig();
+                  renderSidebarContent();
+                  if (typeof onSourcesChangedCb === "function") onSourcesChangedCb();
+                } else {
+                  showNotice(`Erro: ${res?.error || "falha ao salvar"}`);
+                }
+              })
+              .catch((err) => {
+                showNotice(`Erro ao salvar fonte: ${err?.message || "falha nativa"}`);
+              });
+          } else {
+            showNotice("Ponte nativa indisponível no navegador.");
+          }
+          break;
+        }
+        case "delete-custom-source": {
+          playConfirm();
+          const id = target.dataset.sourceId;
+          const native = window.Capacitor?.Plugins?.LocadouraNative;
+          if (native && typeof native.deleteCustomSource === "function") {
+            native
+              .deleteCustomSource({ id })
+              .then(async () => {
+                showNotice("Fonte removida.");
+                await refreshRepoConfig();
+                renderSidebarContent();
+                if (typeof onSourcesChangedCb === "function") onSourcesChangedCb();
+              })
+              .catch(() => {
+                showNotice("Erro ao excluir fonte.");
+              });
+          }
+          break;
+        }
+        case "toggle-screenscraper-form":
+          playSwitch();
+          screenscraperFormOpen = !screenscraperFormOpen;
+          renderSidebarContent();
+          if (isOpen) refreshFocus({ silent: true });
+          break;
+        case "save-screenscraper": {
+          playConfirm();
+          const u = document.getElementById("ss-user")?.value?.trim() || "";
+          const p = document.getElementById("ss-pass")?.value || "";
+          const en = document.getElementById("ss-enable")?.checked ?? false;
+          const native = window.Capacitor?.Plugins?.LocadouraNative;
+          if (native && typeof native.saveApiCredentials === "function") {
+            native
+              .saveApiCredentials({
+                provider: "screenscraper",
+                username: u,
+                password: p,
+                enabled: en,
+              })
+              .then(async () => {
+                showNotice("Credenciais do ScreenScraper salvas!");
+                screenscraperFormOpen = false;
+                await refreshRepoConfig();
+                renderSidebarContent();
+              })
+              .catch(() => {
+                showNotice("Erro ao salvar ScreenScraper.");
+              });
+          }
+          break;
+        }
+        case "toggle-steamgriddb-form":
+          playSwitch();
+          steamgriddbFormOpen = !steamgriddbFormOpen;
+          renderSidebarContent();
+          if (isOpen) refreshFocus({ silent: true });
+          break;
+        case "save-steamgriddb": {
+          playConfirm();
+          const k = document.getElementById("sg-key")?.value?.trim() || "";
+          const en = document.getElementById("sg-enable")?.checked ?? false;
+          const native = window.Capacitor?.Plugins?.LocadouraNative;
+          if (native && typeof native.saveApiCredentials === "function") {
+            native
+              .saveApiCredentials({
+                provider: "steamgriddb",
+                apiKey: k,
+                enabled: en,
+              })
+              .then(async () => {
+                showNotice("API Key do SteamGridDB salva!");
+                steamgriddbFormOpen = false;
+                await refreshRepoConfig();
+                renderSidebarContent();
+              })
+              .catch(() => {
+                showNotice("Erro ao salvar SteamGridDB.");
+              });
+          }
+          break;
+        }
+        case "reload-catalogs":
+          playConfirm();
+          showNotice("Recarregando catálogos...");
+          if (typeof onSourcesChangedCb === "function") onSourcesChangedCb();
+          break;
+        case "clear-http-cache":
+          playConfirm();
+          showNotice("Limpando cache HTTP...");
+          window.Capacitor?.Plugins?.LocadouraNative?.clearHttpCache?.({})
+            .then((res) => {
+              showNotice(
+                res?.clearedBytes
+                  ? `Cache limpo (${formatBytes(res.clearedBytes)} liberados).`
+                  : "Cache HTTP limpo com sucesso!"
+              );
+            })
+            .catch(() => showNotice("Cache HTTP limpo."));
           break;
         case "reset-settings":
           playConfirm();
@@ -886,6 +1471,50 @@ function bindEvents() {
       const action = target.dataset.action;
 
       switch (action) {
+        case "toggle-builtin-source": {
+          const sId = target.dataset.sourceId;
+          const isEn = Boolean(target.checked);
+          if (isEn) playConfirm();
+          else playSwitch();
+          const native = window.Capacitor?.Plugins?.LocadouraNative;
+          if (native && typeof native.toggleRepoSource === "function") {
+            native
+              .toggleRepoSource({ sourceId: sId, enabled: isEn })
+              .then(async (newCfg) => {
+                cachedRepoConfig = newCfg?.enabledBuiltIns
+                  ? newCfg
+                  : await getRepoConfigSafe();
+                showNotice(`Fonte ${isEn ? "ativada" : "desativada"}. Recarregando...`);
+                if (typeof onSourcesChangedCb === "function") onSourcesChangedCb();
+                renderSidebarContent();
+              })
+              .catch(() => {});
+          } else {
+            if (!cachedRepoConfig) cachedRepoConfig = { enabledBuiltIns: {} };
+            if (!cachedRepoConfig.enabledBuiltIns) cachedRepoConfig.enabledBuiltIns = {};
+            cachedRepoConfig.enabledBuiltIns[sId] = isEn;
+            showNotice(`Fonte ${isEn ? "ativada" : "desativada"}.`);
+            if (typeof onSourcesChangedCb === "function") onSourcesChangedCb();
+          }
+          break;
+        }
+        case "toggle-api": {
+          const prov = target.dataset.provider;
+          const isEn = Boolean(target.checked);
+          if (isEn) playConfirm();
+          else playSwitch();
+          const native = window.Capacitor?.Plugins?.LocadouraNative;
+          if (native && typeof native.saveApiCredentials === "function") {
+            native
+              .saveApiCredentials({ provider: prov, enabled: isEn })
+              .then(async () => {
+                await refreshRepoConfig();
+                showNotice(`API ${prov} ${isEn ? "ativada" : "desativada"}.`);
+              })
+              .catch(() => {});
+          }
+          break;
+        }
         case "toggle-sound":
           updateSetting("soundEnabled", Boolean(target.checked));
           if (target.checked) playConfirm();
@@ -931,15 +1560,17 @@ function bindEvents() {
   }
 }
 
-export function initSidebar({ onToast, onClose } = {}) {
+export function initSidebar({ onToast, onClose, onSourcesChanged } = {}) {
   onToastCb = onToast || null;
   onCloseCb = onClose || null;
+  onSourcesChangedCb = onSourcesChanged || null;
   bindEvents();
+  refreshRepoConfig().catch(() => {});
   renderSidebarContent();
   loadConsoles()
     .then((list) => {
       cachedConsoles = Array.isArray(list) ? list : [];
-      if (activeTab === "pastas") renderSidebarContent();
+      if (activeTab === "pastas" || activeTab === "fontes") renderSidebarContent();
     })
     .catch(() => {});
 }

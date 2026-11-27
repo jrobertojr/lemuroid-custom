@@ -45,10 +45,13 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 class LocadoraWebActivity : ComponentActivity() {
     private var webView: WebView? = null
-    private val ioExecutor = Executors.newFixedThreadPool(2)
+    private val ioExecutor = Executors.newFixedThreadPool(4)
     private val cancelFlags = ConcurrentHashMap<String, AtomicBoolean>()
+    private val activeConnections = ConcurrentHashMap<String, HttpURLConnection>()
     private var pendingPickCallbackId: String? = null
     private var backDownInActivity = false
+    private lateinit var repoStore: LocadoraRepoStore
+    private lateinit var httpBridge: LocadoraHttpBridge
 
     private val pickFolderLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -77,6 +80,9 @@ class LocadoraWebActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         applyImmersiveFullScreen()
+
+        repoStore = LocadoraRepoStore(this)
+        httpBridge = LocadoraHttpBridge(this, repoStore)
 
         val activeTheme = HubConfigManager.getActiveTheme(this)
         val visuals = HubConfigManager.visualsFor(activeTheme)
@@ -253,12 +259,12 @@ class LocadoraWebActivity : ComponentActivity() {
                   'html[data-mode="tv"] .tv-primary-btn { padding: 6px 13px !important; font-size: 11.5px !important; gap: 6px !important; display: inline-flex !important; align-items: center !important; }' +
                   'html[data-mode="tv"] .tv-hero-cover { width: 102px !important; height: 82px !important; }' +
                   'html[data-mode="tv"] .tv-hero-print { width: 92px !important; height: 126px !important; }' +
-                  'html[data-mode="tv"] .tv-console-section { padding: 6px 18px 2px !important; }' +
+                  'html[data-mode="tv"] .tv-rail-section { padding: 6px 18px 2px !important; }' +
                   'html[data-mode="tv"] .tv-console-rail { gap: 7px !important; padding: 3px 0 !important; }' +
                   'html[data-mode="tv"] .tv-console-card { padding: 6px 12px !important; font-size: 11.5px !important; border-radius: 10px !important; }' +
                   'html[data-mode="tv"] .tv-shelf-section { padding: 6px 18px 14px !important; }' +
-                  'html[data-mode="tv"] .tv-shelf-header { margin-bottom: 8px !important; }' +
-                  'html[data-mode="tv"] .tv-shelf-title { font-size: 13.5px !important; }' +
+                  'html[data-mode="tv"] .tv-section-header { margin-bottom: 8px !important; }' +
+                  'html[data-mode="tv"] .tv-section-title { font-size: 13.5px !important; }' +
                   'html[data-mode="tv"] .tv-game-grid { grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)) !important; gap: 10px !important; }' +
                   'html[data-mode="tv"] .tv-game-card { border-radius: 10px !important; }' +
                   'html[data-mode="tv"] .tv-game-thumb-wrap { aspect-ratio: 4 / 3 !important; padding: 6px !important; }' +
@@ -266,7 +272,7 @@ class LocadoraWebActivity : ComponentActivity() {
                   'html[data-mode="tv"] .tv-game-title { font-size: 11px !important; line-height: 1.2 !important; min-height: 2.4em !important; }' +
                   'html[data-mode="tv"] .tv-game-meta { gap: 4px !important; }' +
                   'html[data-mode="tv"] .tv-game-meta .badge { font-size: 9px !important; padding: 1px 5px !important; }' +
-                  'html[data-mode="tv"] .tv-prompts-bar { padding: 5px 14px !important; min-height: 34px !important; }' +
+                  'html[data-mode="tv"] .tv-prompt-bar { padding: 5px 14px !important; min-height: 34px !important; }' +
                   'html[data-mode="tv"] .tv-prompts-list { gap: 12px !important; font-size: 11px !important; }' +
                   'html[data-mode="tv"] .tv-rail-hint { display: inline-flex !important; align-items: center !important; flex-shrink: 0 !important; opacity: 0.9 !important; }' +
                   'html[data-mode="tv"] *, html[data-mode="tv"] *::before, html[data-mode="tv"] *::after { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }' +
@@ -286,6 +292,7 @@ class LocadoraWebActivity : ComponentActivity() {
 
               if (!window.__lemuroidBridgeReady) {
                 window.__lemuroidBridgeReady = true;
+                window.__lemuroidNativeKeyBridge = true;
                 window.__lemuroidCbs = {};
                 window.__lemuroidListeners = {};
                 window.__lemuroidCbSeq = 1;
@@ -319,6 +326,18 @@ class LocadoraWebActivity : ComponentActivity() {
                   cancelDownload: function(opts) { return callNative('cancelDownload', opts); },
                   scanFolders: function(opts) { return callNative('scanFolders', opts); },
                   deleteLocalFile: function(opts) { return callNative('deleteLocalFile', opts); },
+                  closeLocadora: function() { return callNative('closeLocadora'); },
+                  httpRequest: function(opts) { return callNative('httpRequest', opts); },
+                  getRepoConfig: function(opts) { return callNative('getRepoConfig', opts); },
+                  toggleRepoSource: function(opts) { return callNative('toggleRepoSource', opts); },
+                  saveCustomSource: function(opts) { return callNative('saveCustomSource', opts); },
+                  deleteCustomSource: function(opts) { return callNative('deleteCustomSource', opts); },
+                  saveApiCredentials: function(opts) { return callNative('saveApiCredentials', opts); },
+                  clearHttpCache: function(opts) { return callNative('clearHttpCache', opts); },
+                  fetchWebDavDir: function(opts) { return callNative('fetchWebDavDir', opts); },
+                  fetchGamelistXml: function(opts) { return callNative('fetchGamelistXml', opts); },
+                  hashLocalFile: function(opts) { return callNative('hashLocalFile', opts); },
+                  fetchGameMetadata: function(opts) { return callNative('fetchGameMetadata', opts); },
                   addListener: function(eventName, fn) {
                     window.__lemuroidListeners[eventName] = window.__lemuroidListeners[eventName] || [];
                     window.__lemuroidListeners[eventName].push(fn);
@@ -343,6 +362,9 @@ class LocadoraWebActivity : ComponentActivity() {
                   if ($escapedUri) cfg.folderUris.games = $escapedUri;
                   cfg.consoleFolders = Object.assign({}, cfg.consoleFolders || {}, window.__lemuroidDiscoveredFolders || {});
                   localStorage.setItem('locadoura_settings_v1', JSON.stringify(cfg));
+                  if (typeof window.__lemuroidReloadSettings === 'function') {
+                    window.__lemuroidReloadSettings();
+                  }
                 } catch (e) {}
                 if (typeof window.__lemuroidSyncLibrary === 'function') {
                   window.__lemuroidSyncLibrary();
@@ -372,6 +394,9 @@ class LocadoraWebActivity : ComponentActivity() {
 
                 "pickFolder" -> {
                     runOnUiThread {
+                        pendingPickCallbackId?.let { prevCb ->
+                            resolveJsPromise(prevCb, JSONObject().put("cancelled", true))
+                        }
                         pendingPickCallbackId = cbId
                         val intent =
                             Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
@@ -382,7 +407,15 @@ class LocadoraWebActivity : ComponentActivity() {
                                         Intent.FLAG_GRANT_PREFIX_URI_PERMISSION,
                                 )
                             }
-                        pickFolderLauncher.launch(intent)
+                        try {
+                            pickFolderLauncher.launch(intent)
+                        } catch (e: Exception) {
+                            pendingPickCallbackId = null
+                            rejectJsPromise(
+                                cbId,
+                                "Seletor de pastas indisponível neste dispositivo (${e.javaClass.simpleName}).",
+                            )
+                        }
                     }
                 }
 
@@ -410,6 +443,7 @@ class LocadoraWebActivity : ComponentActivity() {
                 "cancelDownload" -> {
                     val id = args.optString("id", "")
                     cancelFlags[id]?.set(true)
+                    runCatching { activeConnections.remove(id)?.disconnect() }
                     resolveJsPromise(cbId, JSONObject().put("cancelled", true))
                 }
 
@@ -423,6 +457,7 @@ class LocadoraWebActivity : ComponentActivity() {
                             HubConfigManager.getGlobalRomFolderUri(this@LocadoraWebActivity).orEmpty()
                         }
                     val consoleId = args.optString("consoleId", "arcade")
+                    val sourceId = args.optString("sourceId", "").takeIf { it.isNotBlank() }
 
                     if (urlStr.isBlank()) {
                         rejectJsPromise(cbId, "URL inválida.")
@@ -437,7 +472,7 @@ class LocadoraWebActivity : ComponentActivity() {
                     cancelFlags[id] = flag
                     emitDownloadProgress(id, filename, "queued", 0L, 0L, null)
                     ioExecutor.execute {
-                        downloadIntoSaf(cbId, id, urlStr, filename, treeUriStr, consoleId, flag)
+                        downloadIntoSaf(cbId, id, urlStr, filename, treeUriStr, consoleId, flag, sourceId)
                     }
                 }
 
@@ -454,7 +489,6 @@ class LocadoraWebActivity : ComponentActivity() {
                         HubConfigManager.getConsoleFolderPlan(this@LocadoraWebActivity).forEach { (k, v) ->
                             folderPlan.put(k, JSONObject(v))
                         }
-                        result.put("folderPlan", folderPlan)
 
                         fun addEntry(
                             consoleId: String,
@@ -474,7 +508,6 @@ class LocadoraWebActivity : ComponentActivity() {
                                     .put("docId", uri)
                             val arr = result.optJSONArray(consoleId) ?: JSONArray().also { result.put(consoleId, it) }
                             arr.put(item)
-                            defaultFiles.put(item)
                             totalScanned += 1
                         }
 
@@ -509,26 +542,160 @@ class LocadoraWebActivity : ComponentActivity() {
                             JSONObject()
                                 .put("filesByConsole", result)
                                 .put("defaultFiles", defaultFiles)
+                                .put("folderPlan", folderPlan)
                                 .put("totalScanned", totalScanned),
                         )
                     }
                 }
 
                 "deleteLocalFile" -> {
-                    val docUriStr = args.optString("docUri", args.optString("uri", ""))
+                    val docUriStr =
+                        args.optString("docUri", "").ifBlank {
+                            args.optString("uri", "").ifBlank {
+                                args.optString("docId", "")
+                            }
+                        }
+                    val treeUriStr = args.optString("treeUri", "")
+                    val filename = args.optString("filename", "")
                     ioExecutor.execute {
                         val deleted =
                             runCatching {
-                                if (docUriStr.isNotBlank()) {
-                                    DocumentsContract.deleteDocument(contentResolver, Uri.parse(docUriStr))
-                                } else {
-                                    false
+                                when {
+                                    docUriStr.startsWith("content://") -> {
+                                        DocumentsContract.deleteDocument(contentResolver, Uri.parse(docUriStr))
+                                    }
+                                    treeUriStr.isNotBlank() && docUriStr.isNotBlank() -> {
+                                        val built =
+                                            DocumentsContract.buildDocumentUriUsingTree(
+                                                Uri.parse(treeUriStr),
+                                                docUriStr,
+                                            )
+                                        DocumentsContract.deleteDocument(contentResolver, built)
+                                    }
+                                    treeUriStr.isNotBlank() && filename.isNotBlank() -> {
+                                        DocumentFile.fromTreeUri(this@LocadoraWebActivity, Uri.parse(treeUriStr))
+                                            ?.findFile(filename)
+                                            ?.delete()
+                                            ?: false
+                                    }
+                                    else -> false
                                 }
                             }.getOrDefault(false)
                         if (deleted) {
                             LibraryIndexScheduler.scheduleLibrarySync(applicationContext)
                         }
                         resolveJsPromise(cbId, JSONObject().put("deleted", deleted))
+                    }
+                }
+
+                "httpRequest" -> {
+                    val url = args.optString("url", "")
+                    val method = args.optString("method", "GET")
+                    val headers = args.optJSONObject("headers")
+                    val sourceId = args.optString("sourceId", "").takeIf { it.isNotBlank() }
+                    val cacheTtl = args.optInt("cacheTtlSec", 3600)
+                    val maxBytes = args.optLong("maxBytes", 8L * 1024L * 1024L)
+                    ioExecutor.execute {
+                        val res = httpBridge.httpRequest(url, method, headers, sourceId, cacheTtl, maxBytes)
+                        resolveJsPromise(cbId, res)
+                    }
+                }
+
+                "getRepoConfig" -> {
+                    ioExecutor.execute {
+                        val config = repoStore.getRepoConfig()
+                        resolveJsPromise(cbId, config)
+                    }
+                }
+
+                "toggleRepoSource" -> {
+                    val sourceId = args.optString("sourceId", "")
+                    val enabled = args.optBoolean("enabled", true)
+                    ioExecutor.execute {
+                        val config = repoStore.toggleRepoSource(sourceId, enabled)
+                        resolveJsPromise(cbId, config)
+                    }
+                }
+
+                "saveCustomSource" -> {
+                    val id = args.optString("id", "").takeIf { it.isNotBlank() }
+                    val type = args.optString("type", "")
+                    val name = args.optString("name", "")
+                    val baseUrl = args.optString("baseUrl", "")
+                    val consoleId = args.optString("consoleId", "").takeIf { it.isNotBlank() }
+                    val authType = args.optString("authType", "").takeIf { it.isNotBlank() }
+                    val username = args.optString("username", "").takeIf { it.isNotBlank() }
+                    val secret = args.optString("secret", "").takeIf { it.isNotBlank() }
+                    ioExecutor.execute {
+                        val res = repoStore.saveCustomSource(id, type, name, baseUrl, consoleId, authType, username, secret)
+                        resolveJsPromise(cbId, res)
+                    }
+                }
+
+                "deleteCustomSource" -> {
+                    val id = args.optString("id", "")
+                    ioExecutor.execute {
+                        val res = repoStore.deleteCustomSource(id)
+                        resolveJsPromise(cbId, res)
+                    }
+                }
+
+                "saveApiCredentials" -> {
+                    val provider = args.optString("provider", "")
+                    val enabled = if (args.has("enabled")) args.optBoolean("enabled") else null
+                    val username = if (args.has("username")) args.optString("username") else null
+                    val password = if (args.has("password")) args.optString("password") else null
+                    val apiKey = if (args.has("apiKey")) args.optString("apiKey") else null
+                    ioExecutor.execute {
+                        val res = repoStore.saveApiCredentials(provider, enabled, username, password, apiKey)
+                        resolveJsPromise(cbId, res)
+                    }
+                }
+
+                "clearHttpCache" -> {
+                    ioExecutor.execute {
+                        val res = httpBridge.clearHttpCache()
+                        resolveJsPromise(cbId, res)
+                    }
+                }
+
+                "fetchWebDavDir" -> {
+                    val sourceId = args.optString("sourceId", "").takeIf { it.isNotBlank() }
+                    val path = args.optString("path", "").takeIf { it.isNotBlank() }
+                    ioExecutor.execute {
+                        val res = httpBridge.fetchWebDavDir(sourceId, path)
+                        resolveJsPromise(cbId, res)
+                    }
+                }
+
+                "fetchGamelistXml" -> {
+                    val url = args.optString("url", "")
+                    val sourceId = args.optString("sourceId", "").takeIf { it.isNotBlank() }
+                    ioExecutor.execute {
+                        val res = httpBridge.fetchGamelistXml(url, sourceId)
+                        resolveJsPromise(cbId, res)
+                    }
+                }
+
+                "hashLocalFile" -> {
+                    val docUri = args.optString("docUri", "").takeIf { it.isNotBlank() }
+                    val treeUri = args.optString("treeUri", "").takeIf { it.isNotBlank() }
+                    val filename = args.optString("filename", "").takeIf { it.isNotBlank() }
+                    ioExecutor.execute {
+                        val res = httpBridge.hashLocalFile(docUri, treeUri, filename)
+                        resolveJsPromise(cbId, res)
+                    }
+                }
+
+                "fetchGameMetadata" -> {
+                    val consoleId = args.optString("consoleId", "").takeIf { it.isNotBlank() }
+                    val title = args.optString("title", "")
+                    val rom = args.optString("rom", "").takeIf { it.isNotBlank() }
+                    val file = args.optString("file", "").takeIf { it.isNotBlank() }
+                    val hash = args.optJSONObject("hash")
+                    ioExecutor.execute {
+                        val res = httpBridge.fetchGameMetadata(consoleId, title, rom, file, hash)
+                        resolveJsPromise(cbId, res)
                     }
                 }
 
@@ -545,6 +712,7 @@ class LocadoraWebActivity : ComponentActivity() {
         treeUriStr: String,
         consoleId: String,
         cancelFlag: AtomicBoolean,
+        sourceId: String? = null,
     ) {
         var conn: HttpURLConnection? = null
         var target: DocumentFile? = null
@@ -562,6 +730,28 @@ class LocadoraWebActivity : ComponentActivity() {
                 return
             }
 
+            conn =
+                (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = true
+                    connectTimeout = 20_000
+                    readTimeout = 30_000
+                    setRequestProperty("User-Agent", "LemuroidHub/1.0")
+                }
+            val authHeaders = repoStore.resolveAuthHeaders(sourceId)
+            authHeaders.forEach { (k, v) -> conn.setRequestProperty(k, v) }
+            activeConnections[id] = conn
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                emitDownloadProgress(id, filename, "failed", 0L, 0L, "HTTP $code")
+                rejectJsPromise(cbId, "Erro HTTP $code ao baixar ROM.")
+                return
+            }
+            if (cancelFlag.get()) {
+                emitDownloadProgress(id, filename, "cancelled", 0L, 0L, null)
+                resolveJsPromise(cbId, JSONObject().put("cancelled", true).put("id", id))
+                return
+            }
+
             targetDir.findFile(filename)?.delete()
             target = targetDir.createFile("application/octet-stream", filename)
             if (target == null) {
@@ -570,34 +760,22 @@ class LocadoraWebActivity : ComponentActivity() {
                 return
             }
 
-            conn =
-                (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                    instanceFollowRedirects = true
-                    connectTimeout = 20_000
-                    readTimeout = 30_000
-                    setRequestProperty("User-Agent", "LemuroidHub/1.0")
-                }
-            val code = conn.responseCode
-            if (code !in 200..299) {
-                target.delete()
-                emitDownloadProgress(id, filename, "failed", 0L, 0L, "HTTP $code")
-                rejectJsPromise(cbId, "Erro HTTP $code ao baixar ROM.")
-                return
-            }
-
             val totalBytes = conn.contentLengthLong.coerceAtLeast(0L)
             var downloaded = 0L
             var lastEmitMs = 0L
+            var wasCancelled = false
+
+            val outStream =
+                contentResolver.openOutputStream(target.uri)
+                    ?: throw java.io.IOException("Não foi possível abrir fluxo de escrita SAF para $filename.")
 
             conn.inputStream.use { input ->
-                contentResolver.openOutputStream(target.uri)?.use { output ->
+                outStream.use { output ->
                     val buffer = ByteArray(32 * 1024)
                     while (true) {
                         if (cancelFlag.get()) {
-                            target.delete()
-                            emitDownloadProgress(id, filename, "cancelled", downloaded, totalBytes, null)
-                            resolveJsPromise(cbId, JSONObject().put("cancelled", true).put("id", id))
-                            return
+                            wasCancelled = true
+                            break
                         }
                         val read = input.read(buffer)
                         if (read <= 0) break
@@ -609,8 +787,17 @@ class LocadoraWebActivity : ComponentActivity() {
                             emitDownloadProgress(id, filename, "downloading", downloaded, totalBytes, null)
                         }
                     }
-                    output.flush()
+                    if (!wasCancelled) {
+                        output.flush()
+                    }
                 }
+            }
+
+            if (wasCancelled) {
+                runCatching { target.delete() }
+                emitDownloadProgress(id, filename, "cancelled", downloaded, totalBytes, null)
+                resolveJsPromise(cbId, JSONObject().put("cancelled", true).put("id", id))
+                return
             }
 
             emitDownloadProgress(id, filename, "completed", downloaded, totalBytes, null)
@@ -621,15 +808,22 @@ class LocadoraWebActivity : ComponentActivity() {
                     .put("ok", true)
                     .put("id", id)
                     .put("filename", filename)
+                    .put("docUri", target.uri.toString())
                     .put("bytesDownloaded", downloaded),
             )
         } catch (e: Exception) {
             runCatching { target?.delete() }
-            val msg = e.message ?: "Erro de download"
-            emitDownloadProgress(id, filename, "failed", 0L, 0L, msg)
-            rejectJsPromise(cbId, msg)
+            if (cancelFlag.get()) {
+                emitDownloadProgress(id, filename, "cancelled", 0L, 0L, null)
+                resolveJsPromise(cbId, JSONObject().put("cancelled", true).put("id", id))
+            } else {
+                val msg = e.message ?: "Erro de download"
+                emitDownloadProgress(id, filename, "failed", 0L, 0L, msg)
+                rejectJsPromise(cbId, msg)
+            }
         } finally {
             cancelFlags.remove(id)
+            activeConnections.remove(id)
             runCatching { conn?.disconnect() }
         }
     }
@@ -709,6 +903,7 @@ class LocadoraWebActivity : ComponentActivity() {
             "fbneo", "mame2003plus", "arcade" -> "mame"
             "md", "genesis" -> "megadrive"
             "sms" -> "mastersystem"
+            "scd", "segacd", "megacd" -> "segacd"
             else -> systemId.lowercase()
         }
 
@@ -754,15 +949,12 @@ class LocadoraWebActivity : ComponentActivity() {
                 KeyEvent.KEYCODE_DPAD_RIGHT -> "right"
                 else -> null
             }
+        val textInputGuard =
+            "var a=document.activeElement;var isText=a&&(a.tagName==='TEXTAREA'||(a.tagName==='INPUT'&&a.type!=='checkbox'&&a.type!=='radio'&&a.type!=='range'&&a.type!=='button'));if(isText)return;"
         if (dpadAction != null) {
             if (event.action == KeyEvent.ACTION_DOWN) {
                 val allowFromInput = dpadAction == "up" || dpadAction == "down"
-                val guard =
-                    if (allowFromInput) {
-                        ""
-                    } else {
-                        "var a=document.activeElement;if(a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA'))return;"
-                    }
+                val guard = if (allowFromInput) "" else textInputGuard
                 webView?.evaluateJavascript(
                     "(function(){${guard}if(window.__lemuroidDispatchAction)window.__lemuroidDispatchAction('$dpadAction');})();",
                     null,
@@ -785,7 +977,7 @@ class LocadoraWebActivity : ComponentActivity() {
         if (mappedAction != null) {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
                 webView?.evaluateJavascript(
-                    "(function(){var a=document.activeElement;if(a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA'))return;if(window.__lemuroidDispatchAction)window.__lemuroidDispatchAction('$mappedAction');})();",
+                    "(function(){${textInputGuard}if(window.__lemuroidDispatchAction)window.__lemuroidDispatchAction('$mappedAction');})();",
                     null,
                 )
             }
@@ -821,10 +1013,14 @@ class LocadoraWebActivity : ComponentActivity() {
     override fun onDestroy() {
         cancelFlags.values.forEach { it.set(true) }
         cancelFlags.clear()
+        activeConnections.values.forEach { runCatching { it.disconnect() } }
+        activeConnections.clear()
+        runCatching { httpBridge.shutdown() }
         ioExecutor.shutdownNow()
         webView?.apply {
             (parent as? ViewGroup)?.removeView(this)
             stopLoading()
+            loadUrl("about:blank")
             removeJavascriptInterface("LemuroidLocadoraNative")
             clearHistory()
             destroy()

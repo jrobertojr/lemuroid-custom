@@ -1,0 +1,642 @@
+package com.swordfish.lemuroid.app.shared.hub
+
+import android.view.KeyEvent
+import com.swordfish.libretrodroid.GLRetroView
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.File
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.abs
+
+class RetroArchNetplayLoopbackTest {
+    private fun awaitUntil(
+        timeoutMs: Long = 6_000L,
+        pollMs: Long = 15L,
+        predicate: () -> Boolean,
+    ): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            if (predicate()) return true
+            Thread.sleep(pollMs)
+        }
+        return predicate()
+    }
+
+    private fun hostConfig(
+        consoleId: String = "snes",
+        coreName: String = "Snes9x",
+        roomPassword: String = "",
+        maxPlayers: Int = 4,
+        supportsSavestateSync: Boolean = true,
+    ): MultiplayerSessionConfig =
+        MultiplayerSessionConfig(
+            isHost = true,
+            protocol = MultiplayerProtocol.RETROARCH,
+            hostIp = "127.0.0.1",
+            port = 0,
+            relayHost = "",
+            hostDisplayName = "HostP1",
+            gameTitle = "Super Test Bros",
+            romFileName = "Super Test Bros (USA).sfc",
+            gameCrcHex = "DEADBEEF",
+            consoleId = consoleId,
+            coreName = coreName,
+            localCoreName = coreName,
+            roomPassword = roomPassword,
+            maxPlayers = maxPlayers,
+            supportsSavestateSync = supportsSavestateSync,
+        )
+
+    private fun clientConfig(
+        port: Int,
+        displayName: String = "ClientP2",
+        consoleId: String = "snes",
+        coreName: String = "Snes9x",
+        roomPassword: String = "",
+    ): MultiplayerSessionConfig =
+        MultiplayerSessionConfig(
+            isHost = false,
+            protocol = MultiplayerProtocol.RETROARCH,
+            hostIp = "127.0.0.1",
+            port = port,
+            relayHost = "",
+            hostDisplayName = displayName,
+            gameTitle = "Super Test Bros",
+            romFileName = "Super Test Bros (USA).sfc",
+            gameCrcHex = "DEADBEEF",
+            consoleId = consoleId,
+            coreName = coreName,
+            localCoreName = coreName,
+            roomPassword = roomPassword,
+        )
+
+    @Test
+    fun handshakeV8TransfersZlibNetplaySavestateToClient() {
+        val expectedState = ByteArray(4096) { idx -> ((idx * 31 + 7) and 0xFF).toByte() }
+        val receivedState = AtomicReference<ByteArray?>(null)
+        val stateAppliedLatch = CountDownLatch(1)
+
+        val host =
+            MultiplayerNetplaySession(
+                config = hostConfig(supportsSavestateSync = true),
+                onStatusNotice = {},
+                onRemoteKeyEvent = { _, _, _ -> },
+                onRemoteMotionEvent = { _, _, _, _ -> },
+                onRequestSerializeState = { expectedState },
+                onApplyRemoteState = {},
+            )
+        var client: MultiplayerNetplaySession? = null
+        try {
+            host.start()
+            assertTrue("Host failed to bind ephemeral TCP port", awaitUntil { host.boundPort > 0 })
+
+            client =
+                MultiplayerNetplaySession(
+                    config = clientConfig(port = host.boundPort),
+                    onStatusNotice = {},
+                    onRemoteKeyEvent = { _, _, _ -> },
+                    onRemoteMotionEvent = { _, _, _, _ -> },
+                    onRequestSerializeState = { null },
+                    onApplyRemoteState = { bytes ->
+                        receivedState.set(bytes)
+                        stateAppliedLatch.countDown()
+                    },
+                )
+            client.start()
+
+            assertTrue("Client did not connect and enter playing state", awaitUntil { client.isPeerConnected && client.isPlayingLocally })
+            assertTrue("Host did not report connected peer", awaitUntil { host.isPeerConnected && host.hudState.value.connectedPlayers == 2 })
+            assertTrue("Client did not receive initial zlib+NETPLAY savestate", stateAppliedLatch.await(5, TimeUnit.SECONDS))
+            assertArrayEquals(expectedState, receivedState.get())
+            assertEquals(0, host.localPortIndex)
+            assertEquals(1, client.localPortIndex)
+        } finally {
+            client?.close()
+            host.close()
+        }
+    }
+
+    @Test
+    fun roomPasswordAcceptsValidPasswordAndRejectsWrongPassword() {
+        val host =
+            MultiplayerNetplaySession(
+                config = hostConfig(roomPassword = "secret-123", supportsSavestateSync = false),
+                onStatusNotice = {},
+                onRemoteKeyEvent = { _, _, _ -> },
+                onRemoteMotionEvent = { _, _, _, _ -> },
+                onRequestSerializeState = { null },
+                onApplyRemoteState = {},
+            )
+        var wrongClient: MultiplayerNetplaySession? = null
+        var validClient: MultiplayerNetplaySession? = null
+        try {
+            host.start()
+            assertTrue("Host failed to bind port", awaitUntil { host.boundPort > 0 })
+
+            wrongClient =
+                MultiplayerNetplaySession(
+                    config = clientConfig(port = host.boundPort, displayName = "Intruder", roomPassword = "wrong-password"),
+                    onStatusNotice = {},
+                    onRemoteKeyEvent = { _, _, _ -> },
+                    onRemoteMotionEvent = { _, _, _, _ -> },
+                    onRequestSerializeState = { null },
+                    onApplyRemoteState = {},
+                )
+            wrongClient.start()
+            assertTrue("Wrong-password client did not finish connecting attempt", awaitUntil { !wrongClient.isConnecting })
+            assertFalse("Wrong password must be rejected", wrongClient.isPeerConnected)
+            assertFalse("Wrong password must not enter playing state", wrongClient.isPlayingLocally)
+            assertFalse("Host should not report connected peer after rejected attempt", host.isPeerConnected)
+
+            validClient =
+                MultiplayerNetplaySession(
+                    config = clientConfig(port = host.boundPort, displayName = "Friend", roomPassword = "secret-123"),
+                    onStatusNotice = {},
+                    onRemoteKeyEvent = { _, _, _ -> },
+                    onRemoteMotionEvent = { _, _, _, _ -> },
+                    onRequestSerializeState = { null },
+                    onApplyRemoteState = {},
+                )
+            validClient.start()
+            assertTrue("Valid-password client should connect and play", awaitUntil { validClient.isPeerConnected && validClient.isPlayingLocally })
+            assertTrue("Host should see valid client", awaitUntil { host.isPeerConnected && host.hudState.value.connectedPlayers == 2 })
+        } finally {
+            wrongClient?.close()
+            validClient?.close()
+            host.close()
+        }
+    }
+
+    @Test
+    fun multiPeerHostThreePlayersAndSpectatorToggleUpdatesHudState() {
+        val host =
+            MultiplayerNetplaySession(
+                config = hostConfig(maxPlayers = 3, supportsSavestateSync = false),
+                onStatusNotice = {},
+                onRemoteKeyEvent = { _, _, _ -> },
+                onRemoteMotionEvent = { _, _, _, _ -> },
+                onRequestSerializeState = { null },
+                onApplyRemoteState = {},
+            )
+        var clientP2: MultiplayerNetplaySession? = null
+        var clientP3: MultiplayerNetplaySession? = null
+        try {
+            host.start()
+            assertTrue("Host failed to bind port", awaitUntil { host.boundPort > 0 })
+
+            clientP2 =
+                MultiplayerNetplaySession(
+                    config = clientConfig(port = host.boundPort, displayName = "PlayerTwo"),
+                    onStatusNotice = {},
+                    onRemoteKeyEvent = { _, _, _ -> },
+                    onRemoteMotionEvent = { _, _, _, _ -> },
+                    onRequestSerializeState = { null },
+                    onApplyRemoteState = {},
+                )
+            clientP2.start()
+            assertTrue("P2 did not join as playing", awaitUntil { clientP2.isPeerConnected && clientP2.isPlayingLocally })
+
+            clientP3 =
+                MultiplayerNetplaySession(
+                    config = clientConfig(port = host.boundPort, displayName = "PlayerThree"),
+                    onStatusNotice = {},
+                    onRemoteKeyEvent = { _, _, _ -> },
+                    onRemoteMotionEvent = { _, _, _, _ -> },
+                    onRequestSerializeState = { null },
+                    onApplyRemoteState = {},
+                )
+            clientP3.start()
+            assertTrue("P3 did not join as playing", awaitUntil { clientP3.isPeerConnected && clientP3.isPlayingLocally })
+
+            assertTrue(
+                "Host HUD should show 3 players and 0 spectators",
+                awaitUntil {
+                    val hud = host.hudState.value
+                    hud.connectedPlayers == 3 && hud.spectatorCount == 0
+                },
+            )
+            assertEquals(setOf(1, 2), setOf(clientP2.localPortIndex, clientP3.localPortIndex))
+
+            // Toggle P3 from Player -> Spectator (CMD_SPECTATE)
+            clientP3.requestToggleSpectatorOrPlay()
+            assertTrue("P3 did not switch to spectator", awaitUntil { !clientP3.isPlayingLocally && clientP3.hudState.value.role == NetplayRole.SPECTATOR })
+            assertTrue(
+                "Host HUD should show 2 players and 1 spectator",
+                awaitUntil {
+                    val hud = host.hudState.value
+                    hud.connectedPlayers == 2 && hud.spectatorCount == 1
+                },
+            )
+
+            // Toggle P3 back from Spectator -> Player (CMD_PLAY)
+            clientP3.requestToggleSpectatorOrPlay()
+            assertTrue("P3 did not return to playing", awaitUntil { clientP3.isPlayingLocally && clientP3.hudState.value.role == NetplayRole.PLAYER })
+            assertTrue(
+                "Host HUD should show 3 players and 0 spectators again",
+                awaitUntil {
+                    val hud = host.hudState.value
+                    hud.connectedPlayers == 3 && hud.spectatorCount == 0
+                },
+            )
+        } finally {
+            clientP3?.close()
+            clientP2?.close()
+            host.close()
+        }
+    }
+
+    @Test
+    fun frameDrivenInputAndAnalogPackingDeliveryBetweenHostAndClient() {
+        val hostReceivedKeys = CopyOnWriteArrayList<Triple<Int, Int, Int>>()
+        val hostReceivedMotions = CopyOnWriteArrayList<Pair<Int, Pair<Float, Float>>>()
+        val clientReceivedKeys = CopyOnWriteArrayList<Triple<Int, Int, Int>>()
+        val clientReceivedMotions = CopyOnWriteArrayList<Pair<Int, Pair<Float, Float>>>()
+
+        // Use "psx" so isAnalogSystem() == true and hostInputWords == 3 (joypad + left/right analog)
+        val host =
+            MultiplayerNetplaySession(
+                config = hostConfig(consoleId = "psx", coreName = "PCSX-ReARMed", supportsSavestateSync = false),
+                onStatusNotice = {},
+                onRemoteKeyEvent = { action, keyCode, port -> hostReceivedKeys += Triple(action, keyCode, port) },
+                onRemoteMotionEvent = { source, x, y, _ -> hostReceivedMotions += source to (x to y) },
+                onRequestSerializeState = { null },
+                onApplyRemoteState = {},
+            )
+        var client: MultiplayerNetplaySession? = null
+        try {
+            host.start()
+            assertTrue("Host failed to bind port", awaitUntil { host.boundPort > 0 })
+
+            client =
+                MultiplayerNetplaySession(
+                    config = clientConfig(port = host.boundPort, consoleId = "psx", coreName = "PCSX-ReARMed"),
+                    onStatusNotice = {},
+                    onRemoteKeyEvent = { action, keyCode, port -> clientReceivedKeys += Triple(action, keyCode, port) },
+                    onRemoteMotionEvent = { source, x, y, _ -> clientReceivedMotions += source to (x to y) },
+                    onRequestSerializeState = { null },
+                    onApplyRemoteState = {},
+                )
+            client.start()
+            assertTrue("Client did not enter playing state", awaitUntil { client.isPeerConnected && client.isPlayingLocally })
+
+            // Host presses BUTTON_A + tilts left analog
+            host.sendLocalKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BUTTON_A)
+            host.sendLocalAnalog(GLRetroView.MOTION_SOURCE_ANALOG_LEFT, 0.75f, -0.5f)
+            // Client presses BUTTON_B + tilts right analog
+            client.sendLocalKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BUTTON_B)
+            client.sendLocalAnalog(GLRetroView.MOTION_SOURCE_ANALOG_RIGHT, -0.25f, 0.8f)
+
+            // Drive frames explicitly via onEmulatorFrameRendered()
+            repeat(5) {
+                host.onEmulatorFrameRendered()
+                client.onEmulatorFrameRendered()
+                Thread.sleep(20L)
+            }
+
+            assertTrue(
+                "Client should receive Host's BUTTON_A down on port 0",
+                awaitUntil {
+                    clientReceivedKeys.any { it.first == KeyEvent.ACTION_DOWN && it.second == KeyEvent.KEYCODE_BUTTON_A && it.third == 0 }
+                },
+            )
+            assertTrue(
+                "Client should receive Host's left analog unpacked accurately",
+                awaitUntil {
+                    clientReceivedMotions.any { (src, xy) ->
+                        src == GLRetroView.MOTION_SOURCE_ANALOG_LEFT &&
+                            abs(xy.first - 0.75f) < 0.01f &&
+                            abs(xy.second - (-0.5f)) < 0.01f
+                    }
+                },
+            )
+            assertTrue(
+                "Host should receive Client's BUTTON_B down on port 1",
+                awaitUntil {
+                    hostReceivedKeys.any { it.first == KeyEvent.ACTION_DOWN && it.second == KeyEvent.KEYCODE_BUTTON_B && it.third == 1 }
+                },
+            )
+            assertTrue(
+                "Host should receive Client's right analog unpacked accurately",
+                awaitUntil {
+                    hostReceivedMotions.any { (src, xy) ->
+                        src == GLRetroView.MOTION_SOURCE_ANALOG_RIGHT &&
+                            abs(xy.first - (-0.25f)) < 0.01f &&
+                            abs(xy.second - 0.8f) < 0.01f
+                    }
+                },
+            )
+        } finally {
+            client?.close()
+            host.close()
+        }
+    }
+
+    @Test
+    fun pingRttPopulatesHudStateAndHostSendResetTriggersOnRemoteReset() {
+        val resetCount = AtomicInteger(0)
+        val host =
+            MultiplayerNetplaySession(
+                config = hostConfig(supportsSavestateSync = false),
+                onStatusNotice = {},
+                onRemoteKeyEvent = { _, _, _ -> },
+                onRemoteMotionEvent = { _, _, _, _ -> },
+                onRequestSerializeState = { null },
+                onApplyRemoteState = {},
+            )
+        var client: MultiplayerNetplaySession? = null
+        try {
+            host.start()
+            assertTrue("Host failed to bind port", awaitUntil { host.boundPort > 0 })
+
+            client =
+                MultiplayerNetplaySession(
+                    config = clientConfig(port = host.boundPort),
+                    onStatusNotice = {},
+                    onRemoteKeyEvent = { _, _, _ -> },
+                    onRemoteMotionEvent = { _, _, _, _ -> },
+                    onRequestSerializeState = { null },
+                    onApplyRemoteState = {},
+                    onRemoteReset = { resetCount.incrementAndGet() },
+                )
+            client.start()
+            assertTrue("Client did not connect", awaitUntil { client.isPeerConnected && client.isPlayingLocally })
+
+            // CMD_RESET from Host -> triggers onRemoteReset on Client
+            host.sendReset()
+            assertTrue("Client onRemoteReset was not triggered", awaitUntil { resetCount.get() == 1 })
+
+            // CMD_PING_REQUEST / CMD_PING_RESPONSE runs every 2000ms -> verify hudState.pingMs is populated
+            assertTrue(
+                "Host HUD pingMs should be populated after RTT exchange",
+                awaitUntil(timeoutMs = 5_000L) { host.hudState.value.pingMs != null },
+            )
+            assertTrue(
+                "Client HUD pingMs should be populated after RTT exchange",
+                awaitUntil(timeoutMs = 5_000L) { client.hudState.value.pingMs != null },
+            )
+            assertNotNull(host.hudState.value.pingMs)
+            assertNotNull(client.hudState.value.pingMs)
+            assertTrue(host.hudState.value.pingMs!! in 0..2000)
+            assertTrue(client.hudState.value.pingMs!! in 0..2000)
+        } finally {
+            client?.close()
+            host.close()
+        }
+    }
+
+    @Test
+    fun lanRomTcpTransferValidTokenTransfersExactBytesAndInvalidTokenThrowsSecurityException() {
+        val tempFile = File.createTempFile("lemuroid_rom_sync_test_", ".sfc")
+        val romBytes = ByteArray(12_345) { i -> ((i * 17 + 3) and 0xFF).toByte() }
+        tempFile.writeBytes(romBytes)
+        val validToken = LanDiscoveryHelper.generateSessionToken()
+        val server = ServerSocket(0)
+        val serverClosed = AtomicBoolean(false)
+        val serverThread =
+            Thread {
+                while (!serverClosed.get()) {
+                    val sock =
+                        try {
+                            server.accept()
+                        } catch (_: Exception) {
+                            break
+                        }
+                    LanDiscoveryHelper.serveFileTcpConnection(
+                        file = tempFile,
+                        expectedToken = validToken,
+                        socket = sock,
+                        isClosed = { serverClosed.get() },
+                    )
+                }
+            }.apply {
+                isDaemon = true
+                start()
+            }
+
+        try {
+            // 1. Valid token -> exact bytes transferred
+            val out = ByteArrayOutputStream()
+            var lastProgress = 0L
+            val downloaded =
+                LanDiscoveryHelper.downloadRomOverTcp(
+                    host = "127.0.0.1",
+                    port = server.localPort,
+                    token = validToken,
+                    output = out,
+                    onProgress = { bytes, _ -> lastProgress = bytes },
+                    isActiveCheck = {},
+                )
+            assertEquals(romBytes.size.toLong(), downloaded)
+            assertEquals(romBytes.size.toLong(), lastProgress)
+            assertArrayEquals(romBytes, out.toByteArray())
+
+            // 2. Invalid token -> SecurityException
+            try {
+                LanDiscoveryHelper.downloadRomOverTcp(
+                    host = "127.0.0.1",
+                    port = server.localPort,
+                    token = "invalid-token-0000",
+                    output = ByteArrayOutputStream(),
+                    onProgress = { _, _ -> },
+                    isActiveCheck = {},
+                )
+                fail("Expected SecurityException for invalid ROM transfer token")
+            } catch (_: SecurityException) {
+                // expected
+            }
+        } finally {
+            serverClosed.set(true)
+            runCatching { server.close() }
+            serverThread.join(1_000L)
+            tempFile.delete()
+        }
+    }
+
+    @Test
+    fun clientEchoesCompatibleHostInfoAndStaysConnectedToExternalRetroArchHostWithoutUnsolicitedPing() {
+        val externalImplMagic = 0x00000001 // Non-VideoGame RetroArch host
+        val hostCrc = 0xCAFEBABE.toInt()
+        val hostCoreName = "Snes9x"
+        val hostCoreVersion = "1.62.3"
+
+        val observedClientCrc = AtomicInteger(0)
+        val observedClientCore = AtomicReference("")
+        val observedClientVersion = AtomicReference("")
+        val unsolicitedPingCount = AtomicInteger(0)
+        val stopServer = AtomicBoolean(false)
+
+        fun encodeFixedCString(
+            text: String,
+            len: Int,
+        ): ByteArray {
+            val out = ByteArray(len)
+            val bytes = text.toByteArray(Charsets.UTF_8)
+            System.arraycopy(bytes, 0, out, 0, bytes.size.coerceAtMost(len - 1))
+            return out
+        }
+
+        fun decodeCString(bytes: ByteArray): String {
+            val zero = bytes.indexOf(0.toByte())
+            return String(bytes, 0, if (zero >= 0) zero else bytes.size, Charsets.UTF_8).trim()
+        }
+
+        val server = ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"))
+        val serverThread =
+            Thread {
+                val sock =
+                    try {
+                        server.accept()
+                    } catch (_: Exception) {
+                        return@Thread
+                    }
+                try {
+                    sock.tcpNoDelay = true
+                    sock.soTimeout = 4_000
+                    val input = DataInputStream(BufferedInputStream(sock.getInputStream()))
+                    val output = DataOutputStream(BufferedOutputStream(sock.getOutputStream()))
+
+                    // 1. Read client 24-byte RANP pre-header & reply as external RetroArch v8 host
+                    val cHeader = IntArray(6) { input.readInt() }
+                    assertEquals(0x52414E50, cHeader[0])
+                    output.writeInt(0x52414E50) // RANP
+                    output.writeInt(cHeader[1]) // matching platform magic
+                    output.writeInt(1) // ZLIB
+                    output.writeInt(0) // no password salt
+                    output.writeInt(8) // protocol v8
+                    output.writeInt(externalImplMagic)
+                    output.flush()
+
+                    // 2. Read client NICK, reply host NICK
+                    assertEquals(0x0020, input.readInt())
+                    val cNickLen = input.readInt()
+                    input.readFully(ByteArray(cNickLen))
+                    output.writeInt(0x0020)
+                    output.writeInt(32)
+                    output.write(encodeFixedCString("RetroArchHost", 32))
+                    output.flush()
+
+                    // 3. Send host INFO, read client INFO
+                    output.writeInt(0x0022)
+                    output.writeInt(4 + 32 + 32)
+                    output.writeInt(hostCrc)
+                    output.write(encodeFixedCString(hostCoreName, 32))
+                    output.write(encodeFixedCString(hostCoreVersion, 32))
+                    output.flush()
+
+                    assertEquals(0x0022, input.readInt())
+                    val cInfoLen = input.readInt()
+                    val cInfo = ByteArray(cInfoLen)
+                    input.readFully(cInfo)
+                    val cInfoDis = DataInputStream(cInfo.inputStream())
+                    observedClientCrc.set(cInfoDis.readInt())
+                    val coreBytes = ByteArray(32).also { cInfoDis.readFully(it) }
+                    val verBytes = ByteArray(32).also { cInfoDis.readFully(it) }
+                    observedClientCore.set(decodeCString(coreBytes))
+                    observedClientVersion.set(decodeCString(verBytes))
+
+                    // 4. Send CMD_SYNC (clientNum = 1)
+                    val syncPayloadSize = 8 + (16 * 4) + 16 + (16 * 4) + 32
+                    output.writeInt(0x0023)
+                    output.writeInt(syncPayloadSize)
+                    output.writeInt(10) // startFrame
+                    output.writeInt(1) // clientNum = 1
+                    for (i in 0 until 16) output.writeInt(if (i < 2) 1 else 0)
+                    output.write(ByteArray(16))
+                    for (i in 0 until 16) output.writeInt(if (i == 0) 1 else 0)
+                    output.write(encodeFixedCString("ClientP2", 32))
+                    output.flush()
+
+                    // 5. Read client commands, grant CMD_PLAY with CMD_MODE, and watch for unsolicited CMD_PING_REQUEST
+                    while (!stopServer.get()) {
+                        val cmd =
+                            try {
+                                input.readInt()
+                            } catch (_: Exception) {
+                                break
+                            }
+                        val size = input.readInt()
+                        if (size > 0) input.readFully(ByteArray(size))
+                        when (cmd) {
+                            0x0025 -> { // CMD_PLAY -> grant port 1
+                                val modeBits = (1 shl 31) or (1 shl 30) or 1
+                                output.writeInt(0x0026) // CMD_MODE
+                                output.writeInt(12 + 16 + 32)
+                                output.writeInt(11) // modeFrame
+                                output.writeInt(modeBits)
+                                output.writeInt(1 shl 1) // port 1
+                                output.write(ByteArray(16))
+                                output.write(encodeFixedCString("ClientP2", 32))
+                                output.flush()
+                            }
+                            0x1100 -> { // CMD_PING_REQUEST — must NOT be sent to external RetroArch host
+                                unsolicitedPingCount.incrementAndGet()
+                            }
+                            0x0002 -> break // CMD_DISCONNECT
+                        }
+                    }
+                } finally {
+                    runCatching { sock.close() }
+                }
+            }.apply {
+                isDaemon = true
+                start()
+            }
+
+        val client =
+            MultiplayerNetplaySession(
+                config =
+                    clientConfig(
+                        port = server.localPort,
+                        displayName = "ClientP2",
+                        consoleId = "snes",
+                        coreName = "snes9x",
+                    ).copy(
+                        gameCrcHex = "", // 0 -> should adopt hostCrc
+                        coreVersion = "1.0", // differs -> should adopt hostCoreVersion since core matches
+                    ),
+                onStatusNotice = {},
+                onRemoteKeyEvent = { _, _, _ -> },
+                onRemoteMotionEvent = { _, _, _, _ -> },
+                onRequestSerializeState = { null },
+                onApplyRemoteState = {},
+            )
+
+        try {
+            client.start()
+            assertTrue("Client did not connect and enter playing state", awaitUntil { client.isPeerConnected && client.isPlayingLocally })
+
+            // Verify CMD_INFO compatibility echo
+            assertEquals("Client should adopt host CRC when local CRC is 0", hostCrc, observedClientCrc.get())
+            assertEquals("Client should echo compatible host core name", hostCoreName, observedClientCore.get())
+            assertEquals("Client should echo compatible host core version", hostCoreVersion, observedClientVersion.get())
+            assertNotNull("External host connect RTT should populate pingMs immediately", client.hudState.value.pingMs)
+
+            // Wait > 2.3s past PING_INTERVAL_MS (2000ms) and confirm client stays connected with zero unsolicited pings
+            Thread.sleep(2_300L)
+            assertTrue("Client should remain connected to external RetroArch host", client.isPeerConnected && client.isPlayingLocally)
+            assertEquals("Client must NOT send unsolicited CMD_PING_REQUEST to external RetroArch host", 0, unsolicitedPingCount.get())
+        } finally {
+            stopServer.set(true)
+            client.close()
+            runCatching { server.close() }
+            serverThread.join(1_000L)
+        }
+    }
+}

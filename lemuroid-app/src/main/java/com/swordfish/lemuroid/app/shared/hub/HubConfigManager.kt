@@ -2,13 +2,22 @@ package com.swordfish.lemuroid.app.shared.hub
 
 import android.content.Context
 import android.net.Uri
+import android.os.Looper
 import android.provider.DocumentsContract
 import androidx.compose.ui.graphics.Color
 import androidx.documentfile.provider.DocumentFile
 import com.swordfish.lemuroid.R
 import com.swordfish.lemuroid.app.mobile.shared.compose.ui.FrontendTheme
+import com.swordfish.lemuroid.lib.library.SystemID
+import com.swordfish.lemuroid.lib.library.db.RetrogradeDatabase
 import com.swordfish.lemuroid.lib.preferences.SharedPreferencesHelper
 import com.swordfish.lemuroid.lib.storage.local.StorageAccessFrameworkProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import java.security.SecureRandom
+import java.util.Locale
 
 /**
  * Unified server presets for the Multiplayer module.
@@ -26,8 +35,17 @@ enum class MultiplayerServerPreset(
 ) {
     DEFAULT_SAO_PAULO(
         id = "default_sao_paulo",
-        displayName = "Servidor Padrão — Brasil (São Paulo)",
-        subtitle = "Relay público oficial • América do Sul",
+        displayName = "Brasil — São Paulo",
+        subtitle = "Somente salas do relay Brasil / América do Sul",
+        lobbyListUrl = "http://lobby.libretro.com/list/",
+        relayHost = "southamerica-east1.relay.retroarch.com",
+        relayPort = 55435,
+        mitmHandle = "saopaulo",
+    ),
+    RETROARCH_SOUTH_AMERICA_ALL(
+        id = "retroarch_south_america_all",
+        displayName = "América Latina (RetroArch)",
+        subtitle = "Salas de toda a América do Sul e Central",
         lobbyListUrl = "http://lobby.libretro.com/list/",
         relayHost = "southamerica-east1.relay.retroarch.com",
         relayPort = 55435,
@@ -35,8 +53,8 @@ enum class MultiplayerServerPreset(
     ),
     SECONDARY_USA(
         id = "secondary_usa",
-        displayName = "Servidor Secundário — EUA",
-        subtitle = "Relay público oficial • América do Norte",
+        displayName = "EUA — Nova York",
+        subtitle = "Somente salas do relay EUA / América do Norte",
         lobbyListUrl = "http://lobby.libretro.com/list/",
         relayHost = "us-east1.relay.retroarch.com",
         relayPort = 55435,
@@ -44,17 +62,170 @@ enum class MultiplayerServerPreset(
     ),
     SECONDARY_EUROPE(
         id = "secondary_europe",
-        displayName = "Servidor Europa — Madrid",
-        subtitle = "Relay público oficial • Europa",
+        displayName = "Europa — Bélgica / Madrid",
+        subtitle = "Somente salas do relay Europa",
         lobbyListUrl = "http://lobby.libretro.com/list/",
-        relayHost = "europe-southwest1.relay.retroarch.com",
+        relayHost = "europe-west1.relay.retroarch.com",
         relayPort = 55435,
         mitmHandle = "madrid",
+    ),
+    SECONDARY_ASIA(
+        id = "secondary_asia",
+        displayName = "Ásia — Singapura",
+        subtitle = "Somente salas do relay Ásia / Oceania",
+        lobbyListUrl = "http://lobby.libretro.com/list/",
+        relayHost = "asia-southeast1.relay.retroarch.com",
+        relayPort = 55435,
+        mitmHandle = "singapore",
+    ),
+    GLOBAL_ALL(
+        id = "global_all",
+        displayName = "Global — Todos os Servidores",
+        subtitle = "Todas as salas públicas do RetroArch no mundo",
+        lobbyListUrl = "http://lobby.libretro.com/list/",
+        relayHost = "southamerica-east1.relay.retroarch.com",
+        relayPort = 55435,
+        mitmHandle = "saopaulo",
+    ),
+    KAILLERA_SOUTH_AMERICA(
+        id = "kaillera_south_america",
+        displayName = "Kaillera — Brasil & América do Sul",
+        subtitle = "Servidores UDP na América do Sul (menor ping)",
+        lobbyListUrl = "http://kaillera.com/raw_server_list2.php?version=0.9",
+        relayHost = "",
+        relayPort = 27888,
+        mitmHandle = "kaillera_sa",
+    ),
+    KAILLERA_PUBLIC(
+        id = "kaillera_public",
+        displayName = "Kaillera — América do Norte & Europa",
+        subtitle = "Servidores públicos UDP nas Américas e Europa",
+        lobbyListUrl = "http://kaillera.com/raw_server_list2.php?version=0.9",
+        relayHost = "",
+        relayPort = 27888,
+        mitmHandle = "kaillera_west",
+    ),
+    KAILLERA_EUROPE(
+        id = "kaillera_europe",
+        displayName = "Kaillera — Europa",
+        subtitle = "Servidores públicos UDP na Europa",
+        lobbyListUrl = "http://kaillera.com/raw_server_list2.php?version=0.9",
+        relayHost = "",
+        relayPort = 27888,
+        mitmHandle = "kaillera_eu",
+    ),
+    KAILLERA_ASIA(
+        id = "kaillera_asia",
+        displayName = "Kaillera — Ásia (Arcade & Luta)",
+        subtitle = "Coreia, China, Vietnã e Japão (salas de arcade)",
+        lobbyListUrl = "http://kaillera.com/raw_server_list2.php?version=0.9",
+        relayHost = "",
+        relayPort = 27888,
+        mitmHandle = "kaillera_asia",
+    ),
+    KAILLERA_ALL(
+        id = "kaillera_all",
+        displayName = "Kaillera — Global (Todos)",
+        subtitle = "Todos os servidores públicos Kaillera ativos",
+        lobbyListUrl = "http://kaillera.com/raw_server_list2.php?version=0.9",
+        relayHost = "",
+        relayPort = 27888,
+        mitmHandle = "kaillera_all",
+    ),
+    PPSSPP_EAHUB(
+        id = "ppsspp_eahub",
+        displayName = "EA Nation Hub (PSP Ad-Hoc)",
+        subtitle = "Salas públicas ao vivo de PSP (Monster Hunter, Tekken 6...)",
+        lobbyListUrl = "https://adhoc.eahub.eu/data.json",
+        relayHost = "eahub.eu",
+        relayPort = 27312,
+        mitmHandle = "eahub",
+    ),
+    PPSSPP_MGN(
+        id = "ppsspp_mgn",
+        displayName = "Madness Gaming Network (PSP Ad-Hoc)",
+        subtitle = "Salas públicas ao vivo de PSP na América do Norte",
+        lobbyListUrl = "http://psp.mgn.pub/status.xml",
+        relayHost = "psp.mgn.pub",
+        relayPort = 27312,
+        mitmHandle = "mgn",
+    ),
+    PPSSPP_BRASIL(
+        id = "ppsspp_brasil",
+        displayName = "PSP Brasil & Socom (Ad-Hoc)",
+        subtitle = "Relays públicos brasileiros e globais do registro PPSSPP",
+        lobbyListUrl = "",
+        relayHost = "brazil-01.sprawl-relay.link",
+        relayPort = 27312,
+        mitmHandle = "pspbr",
+    ),
+    PPSSPP_SPRAWL_BRASIL(
+        id = "ppsspp_sprawl_brasil",
+        displayName = "Sprawl Relay — Brasil (PSP Ad-Hoc)",
+        subtitle = "Relay brasileiro de baixíssima latência para PSP",
+        lobbyListUrl = "",
+        relayHost = "brazil-01.sprawl-relay.link",
+        relayPort = 27312,
+        mitmHandle = "sprawl_br",
+    ),
+    PPSSPP_NT_ARENA_BRASIL(
+        id = "ppsspp_nt_arena_brasil",
+        displayName = "NT Arena Brasil (PSP Ad-Hoc)",
+        subtitle = "Servidor brasileiro público de PSP Ad-Hoc",
+        lobbyListUrl = "",
+        relayHost = "ntarena.duckdns.org",
+        relayPort = 27312,
+        mitmHandle = "ntarena_br",
+    ),
+    PPSSPP_SOCOM(
+        id = "ppsspp_socom",
+        displayName = "Socom Ad-Hoc Oficial (PSP)",
+        subtitle = "Servidor padrão global oficial do PPSSPP",
+        lobbyListUrl = "",
+        relayHost = "socom.cc",
+        relayPort = 27312,
+        mitmHandle = "socom",
+    ),
+    PPSSPP_PSI_HATE(
+        id = "ppsspp_psi_hate",
+        displayName = "Psi-Hate EUA (PSP Ad-Hoc)",
+        subtitle = "Servidor público norte-americano (Minnesota)",
+        lobbyListUrl = "",
+        relayHost = "psi-hate.com",
+        relayPort = 27312,
+        mitmHandle = "psihate",
+    ),
+    PPSSPP_ARENA_ANYWHERE(
+        id = "ppsspp_arena_anywhere",
+        displayName = "ArenaAnywhere EUA (PSP Ad-Hoc)",
+        subtitle = "Relay público ArenaAnywhere América do Norte",
+        lobbyListUrl = "",
+        relayHost = "relay-usa.arenaanywhere.site",
+        relayPort = 27312,
+        mitmHandle = "arena_us",
+    ),
+    PPSSPP_GAMES_NEXUS(
+        id = "ppsspp_games_nexus",
+        displayName = "Games Nexus Europa (PSP Ad-Hoc)",
+        subtitle = "Servidor público europeu (Milão, Itália)",
+        lobbyListUrl = "",
+        relayHost = "adhoc.gamesnexus.ovh",
+        relayPort = 27312,
+        mitmHandle = "gamesnexus",
+    ),
+    DIRECT_IP(
+        id = "direct_ip",
+        displayName = "Conexão Direta (IP : Porta)",
+        subtitle = "Conecte por IP:Porta em um amigo ou servidor privado",
+        lobbyListUrl = "",
+        relayHost = "",
+        relayPort = 55435,
+        mitmHandle = "direct",
     ),
     LOCAL_LAN(
         id = "local_lan",
         displayName = "Rede Local (Wi-Fi / LAN)",
-        subtitle = "Descoberta direta na mesma rede Wi-Fi",
+        subtitle = "Salas na mesma rede Wi-Fi + download direto de ROM",
         lobbyListUrl = "",
         relayHost = "",
         relayPort = 55435,
@@ -92,15 +263,62 @@ data class HubThemeVisuals(
 object HubConfigManager {
     private const val PREF_KEY_MP_SERVER = "pref_key_multiplayer_server_preset"
     private const val PREF_KEY_CONSOLE_FOLDER_PREFIX = "pref_key_hub_console_folder_"
+    private const val PREF_KEY_MP_PLAYER_DISPLAY_NAME = "hub_mp_player_display_name"
+    private const val PREF_KEY_MP_PPSSPP_MAC_ADDRESS = "hub_mp_ppsspp_mac_address"
+    private const val PREF_KEY_MP_SHOW_HUD = "hub_mp_show_hud"
+    private val MAC_ADDRESS_REGEX = Regex("^[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}$")
 
     @Volatile
     private var indexedGamesSnapshot: List<com.swordfish.lemuroid.lib.library.db.entity.Game> = emptyList()
 
-    fun updateIndexedGamesSnapshot(games: List<com.swordfish.lemuroid.lib.library.db.entity.Game>) {
-        indexedGamesSnapshot = games
+    @Volatile
+    private var indexedGamesLoaded: Boolean = false
+
+    @Volatile
+    private var boundDatabase: RetrogradeDatabase? = null
+
+    fun bindDatabase(retrogradeDb: RetrogradeDatabase) {
+        boundDatabase = retrogradeDb
     }
 
-    fun getIndexedGamesSnapshot(): List<com.swordfish.lemuroid.lib.library.db.entity.Game> = indexedGamesSnapshot
+    fun updateIndexedGamesSnapshot(games: List<com.swordfish.lemuroid.lib.library.db.entity.Game>) {
+        indexedGamesSnapshot = games
+        indexedGamesLoaded = true
+    }
+
+    suspend fun ensureIndexedGamesLoaded(
+        retrogradeDb: RetrogradeDatabase,
+    ): List<com.swordfish.lemuroid.lib.library.db.entity.Game> {
+        boundDatabase = retrogradeDb
+        val current = indexedGamesSnapshot
+        if (current.isNotEmpty() || indexedGamesLoaded) return current
+        val allSystemIds = SystemID.entries.map { it.dbname }
+        val loaded =
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    retrogradeDb.gameDao().selectBySystemsList(allSystemIds).first()
+                }.getOrDefault(emptyList())
+            }
+        indexedGamesSnapshot = loaded
+        indexedGamesLoaded = true
+        return loaded
+    }
+
+    private fun refreshIndexedGamesIfNeeded() {
+        if (indexedGamesSnapshot.isNotEmpty() || indexedGamesLoaded) return
+        val db = boundDatabase ?: return
+        if (Looper.myLooper() == Looper.getMainLooper()) return
+        runCatching {
+            runBlocking(Dispatchers.IO) {
+                ensureIndexedGamesLoaded(db)
+            }
+        }
+    }
+
+    fun getIndexedGamesSnapshot(): List<com.swordfish.lemuroid.lib.library.db.entity.Game> {
+        refreshIndexedGamesIfNeeded()
+        return indexedGamesSnapshot
+    }
 
     fun getActiveTheme(context: Context): FrontendTheme {
         val prefs = SharedPreferencesHelper.getSharedPreferences(context)
@@ -133,6 +351,7 @@ object HubConfigManager {
         if (fromDefault != null) return fromDefault
 
         // Fallback: infer the exact SAF tree URI directly from Lemuroid's indexed games!
+        refreshIndexedGamesIfNeeded()
         for (game in indexedGamesSnapshot) {
             val raw = game.fileUri
             val docIdx = raw.indexOf("/document/")
@@ -151,14 +370,31 @@ object HubConfigManager {
         return "Nenhuma pasta configurada"
     }
 
+    fun getAllConsoleFolderUris(context: Context): Set<String> {
+        val prefs = SharedPreferencesHelper.getSharedPreferences(context)
+        return prefs.all.entries
+            .filter { it.key.startsWith(PREF_KEY_CONSOLE_FOLDER_PREFIX) }
+            .mapNotNull { it.value as? String }
+            .filter { it.isNotBlank() }
+            .toSet()
+    }
+
     fun getConsoleFolderUri(
         context: Context,
         consoleId: String,
     ): String? {
         val prefs = SharedPreferencesHelper.getSharedPreferences(context)
-        return prefs.getString("$PREF_KEY_CONSOLE_FOLDER_PREFIX${consoleId.lowercase()}", null)
-            ?.takeIf { it.isNotBlank() }
-            ?: getGlobalRomFolderUri(context)
+        val direct =
+            prefs.getString("$PREF_KEY_CONSOLE_FOLDER_PREFIX${consoleId.lowercase()}", null)
+                ?.takeIf { it.isNotBlank() }
+        if (direct != null) return direct
+        for (alias in canonicalConsoleKeys(consoleId)) {
+            val aliased =
+                prefs.getString("$PREF_KEY_CONSOLE_FOLDER_PREFIX$alias", null)
+                    ?.takeIf { it.isNotBlank() }
+            if (aliased != null) return aliased
+        }
+        return getGlobalRomFolderUri(context)
     }
 
     fun setConsoleFolderUri(
@@ -177,9 +413,12 @@ object HubConfigManager {
         consoleId: String,
     ) {
         val prefs = SharedPreferencesHelper.getSharedPreferences(context)
-        prefs.edit()
-            .remove("$PREF_KEY_CONSOLE_FOLDER_PREFIX${consoleId.lowercase()}")
-            .apply()
+        val editor = prefs.edit()
+        editor.remove("$PREF_KEY_CONSOLE_FOLDER_PREFIX${consoleId.lowercase()}")
+        for (alias in canonicalConsoleKeys(consoleId)) {
+            editor.remove("$PREF_KEY_CONSOLE_FOLDER_PREFIX$alias")
+        }
+        editor.apply()
     }
 
     fun hasCustomConsoleFolderUri(
@@ -187,8 +426,12 @@ object HubConfigManager {
         consoleId: String,
     ): Boolean {
         val prefs = SharedPreferencesHelper.getSharedPreferences(context)
-        return !prefs.getString("$PREF_KEY_CONSOLE_FOLDER_PREFIX${consoleId.lowercase()}", null)
-            .isNullOrBlank()
+        if (!prefs.getString("$PREF_KEY_CONSOLE_FOLDER_PREFIX${consoleId.lowercase()}", null).isNullOrBlank()) {
+            return true
+        }
+        return canonicalConsoleKeys(consoleId).any { alias ->
+            !prefs.getString("$PREF_KEY_CONSOLE_FOLDER_PREFIX$alias", null).isNullOrBlank()
+        }
     }
 
     /**
@@ -270,6 +513,13 @@ object HubConfigManager {
             "atari7800",
             "lynx",
             "dos",
+            "fbneo",
+            "mame2003plus",
+            "ngp",
+            "ngc",
+            "ws",
+            "wsc",
+            "3ds",
         )
 
     /**
@@ -292,6 +542,7 @@ object HubConfigManager {
             }
 
         val countsByConsole = HashMap<String, MutableMap<String, Int>>()
+        refreshIndexedGamesIfNeeded()
         for (game in indexedGamesSnapshot) {
             val relDir = extractConsoleFolderFromGameUri(game.fileUri, rootDocId, rootReadable)
             if (relDir.isNullOrBlank()) continue
@@ -358,6 +609,7 @@ object HubConfigManager {
             "fbneo", "mame2003plus", "arcade", "mame" -> listOf("mame", "fbneo", "mame2003plus", "arcade")
             "md", "genesis", "megadrive" -> listOf("megadrive", "md", "genesis")
             "sms", "mastersystem" -> listOf("mastersystem", "sms")
+            "scd", "segacd", "megacd" -> listOf("segacd", "scd", "megacd")
             "nds", "ds" -> listOf("nds", "ds")
             else -> listOf(systemId.lowercase())
         }
@@ -420,7 +672,8 @@ object HubConfigManager {
 
     fun mapConsoleToFolderName(consoleId: String): String =
         when (consoleId.lowercase()) {
-            "mame", "fbneo", "mame2003plus", "arcade", "cps1", "cps2", "neogeo" -> "ARCADE"
+            "fbneo" -> "FBNEO"
+            "mame", "mame2003plus", "arcade", "cps1", "cps2", "neogeo" -> "ARCADE"
             "nes", "fc" -> "NES"
             "snes", "sfc" -> "SNES"
             "n64" -> "N64"
@@ -433,12 +686,17 @@ object HubConfigManager {
             "md", "genesis", "megadrive" -> "MEGA"
             "sms", "mastersystem" -> "MASTER"
             "gg", "gamegear" -> "GG"
-            "segacd", "megacd" -> "SEGACD"
+            "scd", "segacd", "megacd" -> "SEGACD"
             "pce", "pcengine" -> "PCE"
             "atari2600" -> "ATARI2600"
             "atari7800" -> "ATARI7800"
             "lynx" -> "LYNX"
             "dos", "msdos" -> "DOS"
+            "ngp" -> "NGP"
+            "ngc" -> "NGC"
+            "ws" -> "WS"
+            "wsc" -> "WSC"
+            "3ds" -> "3DS"
             else -> consoleId.uppercase()
         }
 
@@ -625,6 +883,100 @@ object HubConfigManager {
                     webAccent2Hex = "#FBBF24",
                 )
         }
+
+    fun getCustomDirectHost(context: Context): String =
+        SharedPreferencesHelper.getSharedPreferences(context)
+            .getString("hub_mp_custom_direct_host", "")
+            ?.trim()
+            .orEmpty()
+
+    fun setCustomDirectHost(
+        context: Context,
+        host: String,
+    ) {
+        SharedPreferencesHelper.getSharedPreferences(context)
+            .edit()
+            .putString("hub_mp_custom_direct_host", host.trim())
+            .commit()
+    }
+
+    fun getCustomDirectPort(context: Context): Int =
+        SharedPreferencesHelper.getSharedPreferences(context)
+            .getInt("hub_mp_custom_direct_port", 55435)
+            .coerceIn(1, 65535)
+
+    fun setCustomDirectPort(
+        context: Context,
+        port: Int,
+    ) {
+        SharedPreferencesHelper.getSharedPreferences(context)
+            .edit()
+            .putInt("hub_mp_custom_direct_port", port.coerceIn(1, 65535))
+            .commit()
+    }
+
+    fun getPlayerDisplayName(
+        context: Context,
+        isTvMode: Boolean,
+    ): String {
+        val saved =
+            SharedPreferencesHelper.getSharedPreferences(context)
+                .getString(PREF_KEY_MP_PLAYER_DISPLAY_NAME, null)
+                ?.trim()
+                .orEmpty()
+        return saved.ifBlank { if (isTvMode) "Smart TV" else "Celular" }
+    }
+
+    fun setPlayerDisplayName(
+        context: Context,
+        name: String,
+    ) {
+        val cleaned = name.trim().take(24)
+        SharedPreferencesHelper.getSharedPreferences(context)
+            .edit()
+            .putString(PREF_KEY_MP_PLAYER_DISPLAY_NAME, cleaned)
+            .commit()
+    }
+
+    fun getOrCreatePpssppMacAddress(context: Context): String {
+        val prefs = SharedPreferencesHelper.getSharedPreferences(context)
+        val existing = prefs.getString(PREF_KEY_MP_PPSSPP_MAC_ADDRESS, null)?.trim().orEmpty()
+        if (existing.isNotBlank() && MAC_ADDRESS_REGEX.matches(existing)) {
+            return existing.lowercase(Locale.US)
+        }
+        val bytes = ByteArray(6)
+        SecureRandom().nextBytes(bytes)
+        bytes[0] = ((bytes[0].toInt() and 0xFE) or 0x02).toByte()
+        val generated =
+            String.format(
+                Locale.US,
+                "%02x:%02x:%02x:%02x:%02x:%02x",
+                bytes[0].toInt() and 0xFF,
+                bytes[1].toInt() and 0xFF,
+                bytes[2].toInt() and 0xFF,
+                bytes[3].toInt() and 0xFF,
+                bytes[4].toInt() and 0xFF,
+                bytes[5].toInt() and 0xFF,
+            )
+        prefs.edit()
+            .putString(PREF_KEY_MP_PPSSPP_MAC_ADDRESS, generated)
+            .commit()
+        return generated
+    }
+
+    fun getShowMultiplayerHud(context: Context): Boolean =
+        SharedPreferencesHelper.getSharedPreferences(context)
+            .getBoolean(PREF_KEY_MP_SHOW_HUD, true)
+
+    fun setShowMultiplayerHud(
+        context: Context,
+        show: Boolean,
+    ) {
+        SharedPreferencesHelper.getSharedPreferences(context)
+            .edit()
+            .putBoolean(PREF_KEY_MP_SHOW_HUD, show)
+            .commit()
+    }
 
     @Suppress("unused")
     fun hasStorageAccess(context: Context): Boolean {

@@ -5,6 +5,7 @@ import android.view.View
 import androidx.leanback.preference.LeanbackPreferenceFragmentCompat
 import androidx.lifecycle.Lifecycle
 import androidx.preference.Preference
+import androidx.preference.PreferenceCategory
 import androidx.preference.PreferenceScreen
 import com.swordfish.lemuroid.R
 import com.swordfish.lemuroid.app.shared.coreoptions.CoreOptionsPreferenceHelper
@@ -32,6 +33,13 @@ class TVGameMenuFragment(
     private val audioEnabled: Boolean,
     private val fastForwardEnabled: Boolean,
     private val fastForwardSupported: Boolean,
+    private val multiplayerActive: Boolean = false,
+    private val multiplayerIsHost: Boolean = false,
+    private val multiplayerIsPlaying: Boolean = true,
+    private val multiplayerStatus: String = "",
+    private val multiplayerAddress: String = "",
+    private val multiplayerPingMs: Int = -1,
+    private val multiplayerCanResync: Boolean = false,
 ) : LeanbackPreferenceFragmentCompat() {
     override fun onCreatePreferences(
         savedInstanceState: Bundle?,
@@ -48,6 +56,70 @@ class TVGameMenuFragment(
     ) {
         super.onViewCreated(view, savedInstanceState)
 
+        if (multiplayerActive) {
+            val mpCategory =
+                PreferenceCategory(requireContext()).apply {
+                    key = "pref_mp_category"
+                    title = "Multiplayer"
+                    order = -2
+                }
+            preferenceScreen.addPreference(mpCategory)
+
+            val infoSummary =
+                buildList {
+                    if (multiplayerAddress.isNotBlank()) {
+                        add(multiplayerAddress)
+                    }
+                    if (multiplayerPingMs >= 0) {
+                        add("Ping: $multiplayerPingMs ms")
+                    }
+                }.joinToString(" • ")
+
+            mpCategory.addPreference(
+                Preference(requireContext()).apply {
+                    key = "pref_mp_info"
+                    title =
+                        multiplayerStatus.ifBlank {
+                            if (multiplayerIsHost) "Anfitrião (Host)" else "Conectado à sala"
+                        }
+                    if (infoSummary.isNotBlank()) {
+                        summary = infoSummary
+                    }
+                    isSelectable = false
+                },
+            )
+
+            if (multiplayerCanResync) {
+                mpCategory.addPreference(
+                    Preference(requireContext()).apply {
+                        key = "pref_mp_resync"
+                        title = "Ressincronizar partida"
+                    },
+                )
+            }
+
+            if (!multiplayerIsHost) {
+                mpCategory.addPreference(
+                    Preference(requireContext()).apply {
+                        key = "pref_mp_toggle_spectator"
+                        title =
+                            if (multiplayerIsPlaying) {
+                                "Mudar para Espectador"
+                            } else {
+                                "Entrar como Jogador"
+                            }
+                    },
+                )
+            }
+
+            mpCategory.addPreference(
+                Preference(requireContext()).apply {
+                    key = "pref_mp_disconnect"
+                    title = "Desconectar da sala"
+                },
+            )
+        }
+
         preferenceScreen.addPreference(Preference(requireContext()).apply {
             key = "game_launch_preferences"
             title = "Núcleo e desempenho deste jogo"
@@ -59,8 +131,17 @@ class TVGameMenuFragment(
             }
         })
         GameMenuHelper.setupAudioOption(preferenceScreen, audioEnabled)
-        GameMenuHelper.setupFastForwardOption(preferenceScreen, fastForwardEnabled, fastForwardSupported)
+        GameMenuHelper.setupFastForwardOption(
+            preferenceScreen,
+            fastForwardEnabled,
+            fastForwardSupported && !multiplayerActive,
+        )
         GameMenuHelper.setupSaveOption(preferenceScreen, systemCoreConfig)
+
+        if (multiplayerActive && !multiplayerIsHost) {
+            preferenceScreen.findPreference<Preference>(GameMenuHelper.SECTION_LOAD_GAME)?.isVisible = false
+            preferenceScreen.findPreference<Preference>("pref_game_reset")?.isVisible = false
+        }
 
         if (numDisks > 1) {
             GameMenuHelper.setupChangeDiskOption(activity, preferenceScreen, currentDisk, numDisks)
@@ -108,7 +189,7 @@ class TVGameMenuFragment(
         val loadScreen = findPreference<PreferenceScreen>(GameMenuHelper.SECTION_LOAD_GAME)
 
         saveScreen?.isEnabled = systemCoreConfig.statesSupported
-        loadScreen?.isEnabled = systemCoreConfig.statesSupported
+        loadScreen?.isEnabled = systemCoreConfig.statesSupported && !(multiplayerActive && !multiplayerIsHost)
 
         val slotsInfo = statesManager.getSavedSlotsInfo(game, systemCoreConfig.coreID)
 

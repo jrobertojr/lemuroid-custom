@@ -28,14 +28,25 @@ class GameInteractor(
         if (ensureNotBusy()) com.swordfish.lemuroid.app.shared.gamepreferences.GamePreferencesActivity.open(activity.activity(), game)
     }
 
-    fun onGamePlay(game: Game) {
+    fun onGamePlay(
+        game: Game,
+        multiplayerSessionToken: String? = null,
+    ) {
         if (!ensureNotBusy()) {
+            GameLauncher.clearPendingMultiplayerSession(multiplayerSessionToken)
             return
         }
         if (!ensureNotificationsPermissionAvailable()) {
+            GameLauncher.clearPendingMultiplayerSession(multiplayerSessionToken)
             return
         }
-        gameLauncher.launchGameAsync(activity.activity(), game, true, useLeanback)
+        gameLauncher.launchGameAsync(
+            activity.activity(),
+            game,
+            true,
+            useLeanback,
+            multiplayerSessionToken = multiplayerSessionToken,
+        )
     }
 
     fun onGameRestart(game: Game) {

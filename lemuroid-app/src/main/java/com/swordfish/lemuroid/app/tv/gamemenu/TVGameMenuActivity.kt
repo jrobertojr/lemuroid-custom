@@ -68,6 +68,27 @@ class TVGameMenuActivity : TVBaseSettingsActivity() {
                 intent.extras?.getBoolean(GameMenuContract.EXTRA_FAST_FORWARD_SUPPORTED)
                     ?: throw InvalidParameterException("Missing EXTRA_FAST_FORWARD_SUPPORTED")
 
+            val multiplayerActive =
+                intent.extras?.getBoolean(GameMenuContract.EXTRA_MULTIPLAYER_ACTIVE, false) ?: false
+
+            val multiplayerIsHost =
+                intent.extras?.getBoolean(GameMenuContract.EXTRA_MULTIPLAYER_IS_HOST, false) ?: false
+
+            val multiplayerIsPlaying =
+                intent.extras?.getBoolean(GameMenuContract.EXTRA_MULTIPLAYER_IS_PLAYING, true) ?: true
+
+            val multiplayerStatus =
+                intent.extras?.getString(GameMenuContract.EXTRA_MULTIPLAYER_STATUS).orEmpty()
+
+            val multiplayerAddress =
+                intent.extras?.getString(GameMenuContract.EXTRA_MULTIPLAYER_ADDRESS).orEmpty()
+
+            val multiplayerPingMs =
+                intent.extras?.getInt(GameMenuContract.EXTRA_MULTIPLAYER_PING_MS, -1) ?: -1
+
+            val multiplayerCanResync =
+                intent.extras?.getBoolean(GameMenuContract.EXTRA_MULTIPLAYER_CAN_RESYNC, false) ?: false
+
             val fragment =
                 TVGameMenuFragmentWrapper(
                     statesManager,
@@ -82,6 +103,13 @@ class TVGameMenuActivity : TVBaseSettingsActivity() {
                     audioEnabled,
                     fastForwardEnabled,
                     fastForwardSupported,
+                    multiplayerActive,
+                    multiplayerIsHost,
+                    multiplayerIsPlaying,
+                    multiplayerStatus,
+                    multiplayerAddress,
+                    multiplayerPingMs,
+                    multiplayerCanResync,
                 )
             supportFragmentManager.beginTransaction().replace(android.R.id.content, fragment)
                 .commit()
@@ -106,6 +134,13 @@ class TVGameMenuActivity : TVBaseSettingsActivity() {
         private val audioEnabled: Boolean,
         private val fastForwardEnabled: Boolean,
         private val fastForwardSupported: Boolean,
+        private val multiplayerActive: Boolean = false,
+        private val multiplayerIsHost: Boolean = false,
+        private val multiplayerIsPlaying: Boolean = true,
+        private val multiplayerStatus: String = "",
+        private val multiplayerAddress: String = "",
+        private val multiplayerPingMs: Int = -1,
+        private val multiplayerCanResync: Boolean = false,
     ) : BaseSettingsFragmentWrapper() {
         override fun createFragment(): Fragment {
             return TVGameMenuFragment(
@@ -121,6 +156,13 @@ class TVGameMenuActivity : TVBaseSettingsActivity() {
                 audioEnabled,
                 fastForwardEnabled,
                 fastForwardSupported,
+                multiplayerActive,
+                multiplayerIsHost,
+                multiplayerIsPlaying,
+                multiplayerStatus,
+                multiplayerAddress,
+                multiplayerPingMs,
+                multiplayerCanResync,
             )
         }
     }

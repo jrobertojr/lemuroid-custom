@@ -24,6 +24,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -35,13 +37,21 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -56,15 +66,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -92,11 +107,68 @@ private enum class MultiplayerTab(val label: String, val icon: ImageVector) {
     SERVER_SETTINGS("Servidores", Icons.Default.Dns),
 }
 
+private enum class RoomQuickFilter(val label: String) {
+    ALL("Todas"),
+    READY("Prontas"),
+    NO_PASSWORD("Sem Senha"),
+}
+
+private data class BadgeSpec(
+    val text: String,
+    val bgColor: Color,
+    val textColor: Color,
+)
+
+private val NO_SAVESTATE_SYSTEMS = setOf("mame2003plus", "dos", "n3ds")
+
+private fun isNoSavestateSystem(systemId: String): Boolean =
+    systemId.lowercase(Locale.ROOT) in NO_SAVESTATE_SYSTEMS
+
+private fun MultiplayerServerPreset.isKailleraPreset(): Boolean =
+    when (this) {
+        MultiplayerServerPreset.KAILLERA_SOUTH_AMERICA,
+        MultiplayerServerPreset.KAILLERA_PUBLIC,
+        MultiplayerServerPreset.KAILLERA_EUROPE,
+        MultiplayerServerPreset.KAILLERA_ASIA,
+        MultiplayerServerPreset.KAILLERA_ALL,
+        -> true
+        else -> false
+    }
+
+private fun MultiplayerServerPreset.isPpssppPreset(): Boolean =
+    when (this) {
+        MultiplayerServerPreset.PPSSPP_EAHUB,
+        MultiplayerServerPreset.PPSSPP_MGN,
+        MultiplayerServerPreset.PPSSPP_BRASIL,
+        MultiplayerServerPreset.PPSSPP_SPRAWL_BRASIL,
+        MultiplayerServerPreset.PPSSPP_NT_ARENA_BRASIL,
+        MultiplayerServerPreset.PPSSPP_SOCOM,
+        MultiplayerServerPreset.PPSSPP_PSI_HATE,
+        MultiplayerServerPreset.PPSSPP_ARENA_ANYWHERE,
+        MultiplayerServerPreset.PPSSPP_GAMES_NEXUS,
+        -> true
+        else -> false
+    }
+
+private fun Modifier.nonFocusable(): Modifier = focusProperties { canFocus = false }
+
+private fun formatPingBadge(
+    pingMs: Int?,
+    isMeasuring: Boolean,
+): Pair<String, Color> =
+    when {
+        pingMs != null && pingMs < 60 -> "$pingMs ms" to Color(0xFF34D399)
+        pingMs != null && pingMs <= 140 -> "$pingMs ms" to Color(0xFFFBBF24)
+        pingMs != null -> "$pingMs ms" to Color(0xFFF87171)
+        isMeasuring -> "..." to Color(0xFF94A3B8)
+        else -> "--" to Color(0xFF94A3B8)
+    }
+
 @Composable
 fun MultiplayerHubScreen(
     activeTheme: FrontendTheme,
     localGames: List<Game>,
-    onLaunchGame: (Game) -> Unit,
+    onLaunchGame: (Game, String?) -> Unit,
     onBackToHub: () -> Unit,
     isTvMode: Boolean = true,
     modifier: Modifier = Modifier,
@@ -107,9 +179,17 @@ fun MultiplayerHubScreen(
 
     var activeTab by remember { mutableStateOf(MultiplayerTab.ROOMS) }
     var activeServer by remember { mutableStateOf(HubConfigManager.getSelectedMultiplayerServer(context)) }
+    var playerDisplayName by remember {
+        mutableStateOf(HubConfigManager.getPlayerDisplayName(context, isTvMode))
+    }
+    var directHost by remember { mutableStateOf(HubConfigManager.getCustomDirectHost(context)) }
+    var directPort by remember { mutableIntStateOf(HubConfigManager.getCustomDirectPort(context)) }
+
     var rooms by remember { mutableStateOf<List<MultiplayerRoom>>(emptyList()) }
     var matchingRoomIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-    LaunchedEffect(localGames, rooms) {
+    var recentlyDownloadedRoomIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var downloadSyncRevision by remember { mutableIntStateOf(0) }
+    LaunchedEffect(localGames, rooms, downloadSyncRevision) {
         matchingRoomIds =
             withContext(Dispatchers.Default) {
                 MultiplayerRomSyncManager.matchingRoomIds(localGames, rooms)
@@ -119,11 +199,130 @@ fun MultiplayerHubScreen(
     var roomError by remember { mutableStateOf<String?>(null) }
     var selectedRowIndex by remember { mutableIntStateOf(0) }
 
+    // Live ping probing state
+    var roomPings by remember { mutableStateOf<Map<String, Int?>>(emptyMap()) }
+    var isMeasuringRoomPings by remember { mutableStateOf(false) }
+    var presetPings by remember { mutableStateOf<Map<String, Int?>>(emptyMap()) }
+    var isMeasuringPresetPings by remember { mutableStateOf(false) }
+    var sortByLowestPing by remember { mutableStateOf(true) }
+
+    // Filters & search
+    var roomQuickFilter by remember { mutableStateOf(RoomQuickFilter.ALL) }
+    var roomConsoleFilter by remember { mutableStateOf<String?>(null) }
+    var roomSearchQuery by remember { mutableStateOf("") }
+    var createConsoleFilter by remember { mutableStateOf<String?>(null) }
+    var createSearchQuery by remember { mutableStateOf("") }
+
+    // Room creation options
+    var createRoomPassword by remember { mutableStateOf("") }
+    var createMaxPlayers by remember { mutableIntStateOf(4) }
+    var createPpssppBuiltinServer by remember { mutableStateOf(false) }
+
+    // Modals & async jobs
     var pendingDownloadRoom by remember { mutableStateOf<MultiplayerRoom?>(null) }
     var pendingCatalogMatch by remember { mutableStateOf<CatalogRomMatch?>(null) }
     var isSearchingCatalog by remember { mutableStateOf(false) }
     var downloadProgress by remember { mutableStateOf<RomDownloadProgress?>(null) }
+    var recentlyDownloadedRoom by remember { mutableStateOf<MultiplayerRoom?>(null) }
     var statusBanner by remember { mutableStateOf<String?>(null) }
+    var pendingPasswordRoom by remember { mutableStateOf<MultiplayerRoom?>(null) }
+    var showDirectIpModal by remember { mutableStateOf(false) }
+    var showNicknameModal by remember { mutableStateOf(false) }
+    var showCreateOptionsModal by remember { mutableStateOf(false) }
+
+    val availableRoomConsoles =
+        remember(rooms) {
+            rooms.map { it.consoleId.trim().lowercase(Locale.ROOT) }
+                .filter { it.isNotBlank() }
+                .distinct()
+                .sorted()
+        }
+    LaunchedEffect(availableRoomConsoles) {
+        if (roomConsoleFilter != null && roomConsoleFilter !in availableRoomConsoles) {
+            roomConsoleFilter = null
+        }
+    }
+
+    val effectiveMatchingRoomIds =
+        remember(matchingRoomIds, recentlyDownloadedRoomIds) {
+            matchingRoomIds + recentlyDownloadedRoomIds
+        }
+
+    val filteredRooms =
+        remember(rooms, effectiveMatchingRoomIds, roomQuickFilter, roomConsoleFilter, roomSearchQuery, roomPings, sortByLowestPing) {
+            val query = roomSearchQuery.trim().lowercase(Locale.ROOT)
+            val base =
+                rooms.filter { room ->
+                    val matchesQuick =
+                        when (roomQuickFilter) {
+                            RoomQuickFilter.ALL -> true
+                            RoomQuickFilter.READY -> room.id in effectiveMatchingRoomIds
+                            RoomQuickFilter.NO_PASSWORD -> !room.hasPassword && !room.hasSpectatePassword
+                        }
+                    val matchesConsole =
+                        roomConsoleFilter == null ||
+                            room.consoleId.equals(roomConsoleFilter, ignoreCase = true)
+                    val matchesQuery =
+                        query.isEmpty() ||
+                            room.gameName.lowercase(Locale.ROOT).contains(query) ||
+                            room.hostName.lowercase(Locale.ROOT).contains(query) ||
+                            room.coreName.lowercase(Locale.ROOT).contains(query) ||
+                            room.consoleId.lowercase(Locale.ROOT).contains(query)
+                    matchesQuick && matchesConsole && matchesQuery
+                }
+            if (sortByLowestPing) {
+                base.sortedBy { roomPings[it.id] ?: it.pingMs ?: Int.MAX_VALUE }
+            } else {
+                base
+            }
+        }
+
+    val availableCreateConsoles =
+        remember(localGames) {
+            localGames.map { it.systemId.trim().lowercase(Locale.ROOT) }
+                .filter { it.isNotBlank() }
+                .distinct()
+                .sorted()
+        }
+    LaunchedEffect(availableCreateConsoles) {
+        if (createConsoleFilter != null && createConsoleFilter !in availableCreateConsoles) {
+            createConsoleFilter = null
+        }
+    }
+
+    val filteredLocalGames =
+        remember(localGames, createConsoleFilter, createSearchQuery) {
+            val query = createSearchQuery.trim().lowercase(Locale.ROOT)
+            localGames.filter { game ->
+                val matchesConsole =
+                    createConsoleFilter == null ||
+                        game.systemId.equals(createConsoleFilter, ignoreCase = true)
+                val matchesQuery =
+                    query.isEmpty() ||
+                        game.title.lowercase(Locale.ROOT).contains(query) ||
+                        game.fileName.lowercase(Locale.ROOT).contains(query) ||
+                        game.systemId.lowercase(Locale.ROOT).contains(query)
+                matchesConsole && matchesQuery
+            }
+        }
+
+    // Post-download auto-ready detection
+    LaunchedEffect(localGames, recentlyDownloadedRoom, filteredRooms) {
+        val targetRoom = recentlyDownloadedRoom ?: return@LaunchedEffect
+        val matched =
+            withContext(Dispatchers.Default) {
+                MultiplayerRomSyncManager.findMatchingLocalGame(localGames, targetRoom)
+            }
+        if (matched != null) {
+            matchingRoomIds = matchingRoomIds + targetRoom.id
+            statusBanner = "ROM pronta na biblioteca! Pressione A para entrar na sala."
+            val idx = filteredRooms.indexOfFirst { it.id == targetRoom.id }
+            if (idx >= 0 && activeTab == MultiplayerTab.ROOMS) {
+                selectedRowIndex = idx
+            }
+            recentlyDownloadedRoom = null
+        }
+    }
 
     LaunchedEffect(statusBanner) {
         if (statusBanner != null) {
@@ -132,49 +331,108 @@ fun MultiplayerHubScreen(
         }
     }
 
+    val anyModalOpen =
+        pendingPasswordRoom != null ||
+            pendingDownloadRoom != null ||
+            showDirectIpModal ||
+            showNicknameModal ||
+            showCreateOptionsModal
+
     val focusRequester = remember { FocusRequester() }
     val listState = rememberLazyListState()
     val lifecycleOwner = LocalLifecycleOwner.current
     var roomsJob by remember { mutableStateOf<Job?>(null) }
+    var pingJob by remember { mutableStateOf<Job?>(null) }
+    var presetPingJob by remember { mutableStateOf<Job?>(null) }
     var catalogJob by remember { mutableStateOf<Job?>(null) }
     var downloadJob by remember { mutableStateOf<Job?>(null) }
+
+    LaunchedEffect(anyModalOpen) {
+        if (!anyModalOpen) {
+            runCatching { focusRequester.requestFocus() }
+        }
+    }
+
     DisposableEffect(lifecycleOwner) {
         val observer =
             LifecycleEventObserver { _, event ->
                 if (event == Lifecycle.Event.ON_STOP) {
+                    val wasDownloading = downloadJob?.isActive == true
                     roomsJob?.cancel()
+                    pingJob?.cancel()
+                    presetPingJob?.cancel()
                     catalogJob?.cancel()
                     downloadJob?.cancel()
                     isLoadingRooms = false
+                    isMeasuringRoomPings = false
+                    isMeasuringPresetPings = false
                     isSearchingCatalog = false
                     downloadProgress = null
                     pendingDownloadRoom = null
                     pendingCatalogMatch = null
+                    if (wasDownloading) {
+                        statusBanner = "Download da ROM cancelado ao sair da tela."
+                    }
                 }
             }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             roomsJob?.cancel()
+            pingJob?.cancel()
+            presetPingJob?.cancel()
             catalogJob?.cancel()
             downloadJob?.cancel()
         }
     }
 
+    fun refreshPresetPings() {
+        presetPingJob?.cancel()
+        isMeasuringPresetPings = true
+        presetPingJob =
+            scope.launch {
+                val measured = MultiplayerRomSyncManager.measurePresetPings(MultiplayerServerPreset.entries)
+                presetPings = measured
+                isMeasuringPresetPings = false
+            }
+    }
+
     fun refreshRooms() {
         roomsJob?.cancel()
+        pingJob?.cancel()
         val requestedServer = activeServer
+        rooms = emptyList()
+        roomPings = emptyMap()
+        isMeasuringRoomPings = false
+        selectedRowIndex = 0
         roomsJob =
             scope.launch {
                 isLoadingRooms = true
                 roomError = null
-                val res = MultiplayerRomSyncManager.fetchRooms(requestedServer)
+                val res = MultiplayerRomSyncManager.fetchRooms(requestedServer, context)
+                if (activeServer != requestedServer) return@launch
                 res.onSuccess { list ->
-                    rooms = list
+                    val distinctRooms = list.distinctBy { it.id }
+                    rooms = distinctRooms
                     selectedRowIndex = 0
+                    val preSeeded =
+                        distinctRooms.mapNotNull { r -> r.pingMs?.let { r.id to it } }.toMap()
+                    roomPings = preSeeded
+                    if (distinctRooms.isNotEmpty()) {
+                        isMeasuringRoomPings = true
+                        pingJob =
+                            scope.launch {
+                                val measured = MultiplayerRomSyncManager.measureRoomPings(distinctRooms)
+                                if (activeServer == requestedServer) {
+                                    roomPings = preSeeded + measured
+                                    isMeasuringRoomPings = false
+                                }
+                            }
+                    }
                 }.onFailure { err ->
                     roomError = err.message ?: "Não foi possível carregar as salas."
                     rooms = emptyList()
+                    roomPings = emptyMap()
                 }
                 isLoadingRooms = false
             }
@@ -182,10 +440,22 @@ fun MultiplayerHubScreen(
 
     LaunchedEffect(activeServer, activeTab) {
         if (activeTab == MultiplayerTab.ROOMS) {
+            presetPingJob?.cancel()
+            isMeasuringPresetPings = false
             refreshRooms()
+        } else if (activeTab == MultiplayerTab.SERVER_SETTINGS) {
+            roomsJob?.cancel()
+            pingJob?.cancel()
+            isLoadingRooms = false
+            isMeasuringRoomPings = false
+            refreshPresetPings()
         } else {
             roomsJob?.cancel()
+            pingJob?.cancel()
+            presetPingJob?.cancel()
             isLoadingRooms = false
+            isMeasuringRoomPings = false
+            isMeasuringPresetPings = false
         }
         selectedRowIndex = 0
         listState.scrollToItem(0)
@@ -194,10 +464,18 @@ fun MultiplayerHubScreen(
 
     val currentItemCount =
         when (activeTab) {
-            MultiplayerTab.ROOMS -> rooms.size
-            MultiplayerTab.CREATE -> localGames.size
+            MultiplayerTab.ROOMS -> filteredRooms.size
+            MultiplayerTab.CREATE -> filteredLocalGames.size
             MultiplayerTab.SERVER_SETTINGS -> MultiplayerServerPreset.entries.size
         }
+
+    LaunchedEffect(currentItemCount) {
+        if (currentItemCount == 0) {
+            selectedRowIndex = 0
+        } else if (selectedRowIndex >= currentItemCount) {
+            selectedRowIndex = currentItemCount - 1
+        }
+    }
 
     LaunchedEffect(selectedRowIndex, activeTab, currentItemCount) {
         if (currentItemCount <= 0) return@LaunchedEffect
@@ -226,36 +504,63 @@ fun MultiplayerHubScreen(
         }
     }
 
-    fun handleSelectRoom(room: MultiplayerRoom) {
-        if (room.hasPassword || room.hasSpectatePassword) {
-            statusBanner = "A sala de ${room.hostName} é protegida por senha. Escolha uma sala aberta."
+    fun handleSelectRoom(
+        room: MultiplayerRoom,
+        providedPassword: String? = null,
+    ) {
+        if ((room.hasPassword || room.hasSpectatePassword) && providedPassword == null) {
+            pendingPasswordRoom = room
+            return
+        }
+        if (activeServer == MultiplayerServerPreset.DIRECT_IP && room.id.startsWith("direct_")) {
+            activeTab = MultiplayerTab.CREATE
+            statusBanner = "Escolha o jogo local para conectar direto em ${room.ip}:${room.port}."
+            return
+        }
+        if (room.protocol == MultiplayerProtocol.PPSSPP_ADHOC && room.id.startsWith("psp_relay_")) {
+            PpssppAdhocDirectoryClient.configurePpssppAdhocServer(context, room.ip)
+            activeTab = MultiplayerTab.CREATE
+            statusBanner = "Servidor PSP Ad-Hoc configurado (${room.ip}). Escolha um jogo de PSP em Criar!"
             return
         }
         val localMatch = MultiplayerRomSyncManager.findMatchingLocalGame(localGames, room)
         if (localMatch != null) {
-            com.swordfish.lemuroid.app.shared.game.GameLauncher.pendingMultiplayerSession =
-                MultiplayerSessionConfig(
-                    isHost = false,
-                    hostIp = room.ip,
-                    port = room.port,
-                    mitmIp = room.mitmIp,
-                    mitmPort = room.mitmPort,
-                    mitmSession = room.mitmSession,
-                    hostMethod = room.hostMethod,
-                    hostFrontend = room.frontend,
-                    mitmHandle = activeServer.mitmHandle,
-                    relayHost = activeServer.relayHost,
-                    relayPort = activeServer.relayPort,
-                    hostDisplayName = if (isTvMode) "Smart TV" else "Celular",
-                    gameTitle = room.gameName,
-                    romFileName = room.romVersionName,
-                    gameCrcHex = room.gameCrc,
-                    consoleId = room.consoleId,
-                    coreName = room.coreName,
-                    coreVersion = room.coreVersion,
+            val token =
+                com.swordfish.lemuroid.app.shared.game.GameLauncher.stageMultiplayerSession(
+                    gameId = localMatch.id,
+                    config =
+                        MultiplayerSessionConfig(
+                            isHost = false,
+                            protocol = room.protocol,
+                            kailleraGameId = room.kailleraGameId,
+                            hostIp = room.ip,
+                            port = room.port,
+                            mitmIp = room.mitmIp,
+                            mitmPort = room.mitmPort,
+                            mitmSession = room.mitmSession,
+                            hostMethod = room.hostMethod,
+                            hostFrontend = room.frontend,
+                            mitmHandle = activeServer.mitmHandle,
+                            relayHost = activeServer.relayHost,
+                            relayPort = activeServer.relayPort,
+                            hostDisplayName = playerDisplayName,
+                            gameTitle = room.gameName,
+                            romFileName = room.romVersionName,
+                            gameCrcHex = room.gameCrc,
+                            consoleId = room.consoleId,
+                            coreName = room.coreName,
+                            coreVersion = room.coreVersion,
+                            roomPassword = providedPassword.orEmpty(),
+                        ),
                 )
             statusBanner = "Conectando à sala de ${room.hostName}..."
-            onLaunchGame(localMatch)
+            onLaunchGame(localMatch, token)
+            return
+        }
+        if (room.id in recentlyDownloadedRoomIds) {
+            com.swordfish.lemuroid.app.shared.library.LibraryIndexScheduler.scheduleLibrarySync(context.applicationContext)
+            downloadSyncRevision++
+            statusBanner = "Finalizando indexação da ROM baixada... aguarde um instante e tente novamente."
             return
         }
         pendingDownloadRoom = room
@@ -273,28 +578,79 @@ fun MultiplayerHubScreen(
     }
 
     fun handleCreateRoom(game: Game) {
-        com.swordfish.lemuroid.app.shared.game.GameLauncher.pendingMultiplayerSession =
-            MultiplayerSessionConfig(
-                isHost = true,
-                mitmHandle = activeServer.mitmHandle,
-                relayHost = if (activeServer.isLan) "" else activeServer.relayHost,
-                relayPort = activeServer.relayPort,
-                hostDisplayName = if (isTvMode) "Smart TV" else "Celular",
-                gameTitle = game.title,
-                romFileName = game.fileName,
-                consoleId = game.systemId,
-                coreName = game.systemId.uppercase(Locale.ROOT),
+        val isKaillera = activeServer.isKailleraPreset()
+        val isPpssppAdhoc = activeServer.isPpssppPreset()
+        val isDirectIp = activeServer == MultiplayerServerPreset.DIRECT_IP
+        val resolvedDirectHost = if (isDirectIp) HubConfigManager.getCustomDirectHost(context) else ""
+        val resolvedDirectPort =
+            if (isDirectIp) HubConfigManager.getCustomDirectPort(context) else activeServer.relayPort
+        val joinDirectAsClient = isDirectIp && resolvedDirectHost.isNotBlank()
+        if (isPpssppAdhoc) {
+            PpssppAdhocDirectoryClient.configurePpssppAdhocServer(
+                context,
+                activeServer.relayHost,
+                enableBuiltinServer = createPpssppBuiltinServer,
+            )
+        }
+        val token =
+            com.swordfish.lemuroid.app.shared.game.GameLauncher.stageMultiplayerSession(
+                gameId = game.id,
+                config =
+                    MultiplayerSessionConfig(
+                        isHost = !joinDirectAsClient,
+                        protocol =
+                            when {
+                                isKaillera -> MultiplayerProtocol.KAILLERA
+                                isPpssppAdhoc -> MultiplayerProtocol.PPSSPP_ADHOC
+                                else -> MultiplayerProtocol.RETROARCH
+                            },
+                        hostIp =
+                            when {
+                                joinDirectAsClient -> resolvedDirectHost
+                                isPpssppAdhoc -> activeServer.relayHost
+                                else -> ""
+                            },
+                        port =
+                            if (joinDirectAsClient) {
+                                resolvedDirectPort
+                            } else if (isKaillera) {
+                                27888
+                            } else {
+                                activeServer.relayPort
+                            },
+                        mitmHandle = activeServer.mitmHandle,
+                        relayHost =
+                            if (activeServer.isLan || isKaillera || isDirectIp || isPpssppAdhoc) {
+                                ""
+                            } else {
+                                activeServer.relayHost
+                            },
+                        relayPort = activeServer.relayPort,
+                        hostDisplayName = playerDisplayName,
+                        gameTitle = game.title,
+                        romFileName = game.fileName,
+                        consoleId = game.systemId,
+                        coreName = game.systemId.uppercase(Locale.ROOT),
+                        roomPassword = createRoomPassword.trim(),
+                        maxPlayers = createMaxPlayers.coerceIn(2, 4),
+                        enablePpssppBuiltinServer = isPpssppAdhoc && createPpssppBuiltinServer,
+                    ),
             )
         statusBanner =
-            if (activeServer.isLan) {
-                "Criando sala LAN de ${game.title} (Host P1)..."
-            } else {
-                "Criando sala pública (${activeServer.mitmHandle}) de ${game.title}..."
+            when {
+                joinDirectAsClient -> "Conectando direto em $resolvedDirectHost:$resolvedDirectPort com ${game.title}..."
+                isPpssppAdhoc -> "PPSSPP Ad-Hoc ativo (${activeServer.relayHost})! Abra o Multiplayer dentro do jogo."
+                isKaillera -> "Criando sala pública Kaillera de ${game.title}..."
+                activeServer.isLan || isDirectIp -> "Criando sala direta/LAN de ${game.title} (Host P1)..."
+                else -> "Criando sala pública (${activeServer.mitmHandle}) de ${game.title}..."
             }
-        onLaunchGame(game)
+        onLaunchGame(game, token)
     }
 
-    fun startRomVersionDownload(match: CatalogRomMatch) {
+    fun startRomVersionDownload(
+        room: MultiplayerRoom,
+        match: CatalogRomMatch,
+    ) {
         if (downloadJob?.isActive == true) return
         pendingDownloadRoom = null
         pendingCatalogMatch = null
@@ -306,11 +662,16 @@ fun MultiplayerHubScreen(
                         downloadProgress = progress
                     }
                 result.onSuccess { savedFile ->
-                    statusBanner =
-                        "Versão '$savedFile' salva na pasta global (${HubConfigManager.mapConsoleToFolderName(
-                            match.consoleId,
-                        )})!"
+                    MultiplayerRomSyncManager.recordDownloadedRomForRoom(room, savedFile, match.title, context)
+                    recentlyDownloadedRoom = room
+                    recentlyDownloadedRoomIds = recentlyDownloadedRoomIds + room.id
+                    downloadSyncRevision++
+                    statusBanner = "ROM '$savedFile' baixada! Atualizando biblioteca..."
                     downloadProgress = null
+                    scope.launch {
+                        kotlinx.coroutines.delay(1800L)
+                        downloadSyncRevision++
+                    }
                 }.onFailure { err ->
                     statusBanner = "Falha ao baixar ROM: ${err.message}"
                     downloadProgress = null
@@ -328,6 +689,38 @@ fun MultiplayerHubScreen(
         HubConfigManager.resetMultiplayerDefaults(context)
         activeServer = MultiplayerServerPreset.DEFAULT
         statusBanner = "Configurações restauradas para o servidor padrão."
+        if (activeTab == MultiplayerTab.SERVER_SETTINGS) {
+            refreshPresetPings()
+        }
+    }
+
+    fun cycleRoomQuickFilter() {
+        val entries = RoomQuickFilter.entries
+        roomQuickFilter = entries[(entries.indexOf(roomQuickFilter) + 1) % entries.size]
+        selectedRowIndex = 0
+        FrontendSoundEngine.playNavigate(context, activeTheme)
+    }
+
+    fun cycleRoomConsoleFilter() {
+        val options = listOf<String?>(null) + availableRoomConsoles
+        val idx = options.indexOf(roomConsoleFilter)
+        roomConsoleFilter = options[(idx + 1) % options.size]
+        selectedRowIndex = 0
+        FrontendSoundEngine.playNavigate(context, activeTheme)
+    }
+
+    fun cycleCreateConsoleFilter() {
+        val options = listOf<String?>(null) + availableCreateConsoles
+        val idx = options.indexOf(createConsoleFilter)
+        createConsoleFilter = options[(idx + 1) % options.size]
+        selectedRowIndex = 0
+        FrontendSoundEngine.playNavigate(context, activeTheme)
+    }
+
+    fun toggleSortByLowestPing() {
+        sortByLowestPing = !sortByLowestPing
+        selectedRowIndex = 0
+        FrontendSoundEngine.playNavigate(context, activeTheme)
     }
 
     Box(
@@ -337,6 +730,8 @@ fun MultiplayerHubScreen(
                 .focusRequester(focusRequester)
                 .focusable()
                 .onPreviewKeyEvent { ev ->
+                    if (anyModalOpen) return@onPreviewKeyEvent false
+
                     val code = ev.nativeKeyEvent.keyCode
                     val releaseAction =
                         when (code) {
@@ -346,6 +741,11 @@ fun MultiplayerHubScreen(
                             KeyEvent.KEYCODE_BUTTON_B,
                             KeyEvent.KEYCODE_BACK,
                             KeyEvent.KEYCODE_BUTTON_Y,
+                            KeyEvent.KEYCODE_BUTTON_X,
+                            KeyEvent.KEYCODE_BUTTON_L2,
+                            KeyEvent.KEYCODE_BUTTON_R2,
+                            KeyEvent.KEYCODE_BUTTON_START,
+                            KeyEvent.KEYCODE_MENU,
                             -> true
                             else -> false
                         }
@@ -357,100 +757,102 @@ fun MultiplayerHubScreen(
                         return@onPreviewKeyEvent false
                     }
 
-                    if (pendingDownloadRoom != null) {
-                        when (code) {
-                            KeyEvent.KEYCODE_DPAD_CENTER,
-                            KeyEvent.KEYCODE_ENTER,
-                            KeyEvent.KEYCODE_BUTTON_A,
-                            -> {
-                                val m = pendingCatalogMatch
-                                if (!isSearchingCatalog) {
-                                    if (m != null) startRomVersionDownload(m) else pendingDownloadRoom = null
-                                }
-                                true
-                            }
-                            KeyEvent.KEYCODE_BACK,
-                            KeyEvent.KEYCODE_BUTTON_B,
-                            -> {
-                                catalogJob?.cancel()
-                                pendingDownloadRoom = null
-                                pendingCatalogMatch = null
-                                true
-                            }
-                            else -> false
+                    when (code) {
+                        KeyEvent.KEYCODE_DPAD_LEFT,
+                        KeyEvent.KEYCODE_DPAD_RIGHT,
+                        -> true
+                        KeyEvent.KEYCODE_BUTTON_L1 -> {
+                            val tabs = MultiplayerTab.entries
+                            activeTab = tabs[(tabs.indexOf(activeTab) - 1 + tabs.size) % tabs.size]
+                            FrontendSoundEngine.playNavigate(context, activeTheme)
+                            true
                         }
-                    } else {
-                        when (code) {
-                            KeyEvent.KEYCODE_BUTTON_L1,
-                            KeyEvent.KEYCODE_DPAD_LEFT,
-                            -> {
-                                val tabs = MultiplayerTab.entries
-                                activeTab = tabs[(tabs.indexOf(activeTab) - 1 + tabs.size) % tabs.size]
-                                FrontendSoundEngine.playNavigate(context, activeTheme)
-                                true
-                            }
-                            KeyEvent.KEYCODE_BUTTON_R1,
-                            KeyEvent.KEYCODE_DPAD_RIGHT,
-                            -> {
-                                val tabs = MultiplayerTab.entries
-                                activeTab = tabs[(tabs.indexOf(activeTab) + 1) % tabs.size]
-                                FrontendSoundEngine.playNavigate(context, activeTheme)
-                                true
-                            }
-                            KeyEvent.KEYCODE_DPAD_UP -> {
-                                if (currentItemCount > 0) {
-                                    selectedRowIndex = (selectedRowIndex - 1 + currentItemCount) % currentItemCount
-                                    FrontendSoundEngine.playNavigate(context, activeTheme)
-                                }
-                                true
-                            }
-                            KeyEvent.KEYCODE_DPAD_DOWN -> {
-                                if (currentItemCount > 0) {
-                                    selectedRowIndex = (selectedRowIndex + 1) % currentItemCount
-                                    FrontendSoundEngine.playNavigate(context, activeTheme)
-                                }
-                                true
-                            }
-                            KeyEvent.KEYCODE_DPAD_CENTER,
-                            KeyEvent.KEYCODE_ENTER,
-                            KeyEvent.KEYCODE_BUTTON_A,
-                            -> {
-                                when (activeTab) {
-                                    MultiplayerTab.ROOMS ->
-                                        rooms.getOrNull(
-                                            selectedRowIndex,
-                                        )?.let { handleSelectRoom(it) }
-                                    MultiplayerTab.CREATE ->
-                                        localGames.getOrNull(selectedRowIndex)?.let { g ->
-                                            handleCreateRoom(g)
-                                        }
-                                    MultiplayerTab.SERVER_SETTINGS -> {
-                                        val preset =
-                                            MultiplayerServerPreset.entries[
-                                                selectedRowIndex.coerceIn(0, MultiplayerServerPreset.entries.lastIndex),
-                                            ]
-                                        activateServer(preset)
-                                    }
-                                }
-                                FrontendSoundEngine.playConfirm(context, activeTheme)
-                                true
-                            }
-                            KeyEvent.KEYCODE_BUTTON_Y -> {
-                                if (activeTab == MultiplayerTab.SERVER_SETTINGS) {
-                                    restoreDefaultServer()
-                                } else if (activeTab == MultiplayerTab.ROOMS) {
-                                    refreshRooms()
-                                }
-                                true
-                            }
-                            KeyEvent.KEYCODE_BACK,
-                            KeyEvent.KEYCODE_BUTTON_B,
-                            -> {
-                                onBackToHub()
-                                true
-                            }
-                            else -> false
+                        KeyEvent.KEYCODE_BUTTON_R1 -> {
+                            val tabs = MultiplayerTab.entries
+                            activeTab = tabs[(tabs.indexOf(activeTab) + 1) % tabs.size]
+                            FrontendSoundEngine.playNavigate(context, activeTheme)
+                            true
                         }
+                        KeyEvent.KEYCODE_DPAD_UP -> {
+                            if (currentItemCount > 0) {
+                                selectedRowIndex = (selectedRowIndex - 1 + currentItemCount) % currentItemCount
+                                FrontendSoundEngine.playNavigate(context, activeTheme)
+                            }
+                            true
+                        }
+                        KeyEvent.KEYCODE_DPAD_DOWN -> {
+                            if (currentItemCount > 0) {
+                                selectedRowIndex = (selectedRowIndex + 1) % currentItemCount
+                                FrontendSoundEngine.playNavigate(context, activeTheme)
+                            }
+                            true
+                        }
+                        KeyEvent.KEYCODE_DPAD_CENTER,
+                        KeyEvent.KEYCODE_ENTER,
+                        KeyEvent.KEYCODE_BUTTON_A,
+                        -> {
+                            when (activeTab) {
+                                MultiplayerTab.ROOMS ->
+                                    filteredRooms.getOrNull(selectedRowIndex)?.let { handleSelectRoom(it) }
+                                MultiplayerTab.CREATE ->
+                                    filteredLocalGames.getOrNull(selectedRowIndex)?.let { handleCreateRoom(it) }
+                                MultiplayerTab.SERVER_SETTINGS -> {
+                                    val preset =
+                                        MultiplayerServerPreset.entries[
+                                            selectedRowIndex.coerceIn(0, MultiplayerServerPreset.entries.lastIndex),
+                                        ]
+                                    activateServer(preset)
+                                }
+                            }
+                            FrontendSoundEngine.playConfirm(context, activeTheme)
+                            true
+                        }
+                        KeyEvent.KEYCODE_BUTTON_X -> {
+                            when (activeTab) {
+                                MultiplayerTab.ROOMS -> cycleRoomQuickFilter()
+                                MultiplayerTab.CREATE -> showCreateOptionsModal = true
+                                MultiplayerTab.SERVER_SETTINGS -> showDirectIpModal = true
+                            }
+                            true
+                        }
+                        KeyEvent.KEYCODE_BUTTON_Y -> {
+                            when (activeTab) {
+                                MultiplayerTab.ROOMS -> refreshRooms()
+                                MultiplayerTab.CREATE -> cycleCreateConsoleFilter()
+                                MultiplayerTab.SERVER_SETTINGS -> restoreDefaultServer()
+                            }
+                            true
+                        }
+                        KeyEvent.KEYCODE_BUTTON_L2 -> {
+                            when (activeTab) {
+                                MultiplayerTab.ROOMS -> cycleRoomConsoleFilter()
+                                MultiplayerTab.SERVER_SETTINGS -> {
+                                    refreshPresetPings()
+                                    statusBanner = "Medindo latência dos servidores..."
+                                }
+                                MultiplayerTab.CREATE -> Unit
+                            }
+                            true
+                        }
+                        KeyEvent.KEYCODE_BUTTON_R2 -> {
+                            if (activeTab == MultiplayerTab.ROOMS) {
+                                toggleSortByLowestPing()
+                            }
+                            true
+                        }
+                        KeyEvent.KEYCODE_BUTTON_START,
+                        KeyEvent.KEYCODE_MENU,
+                        -> {
+                            showNicknameModal = true
+                            true
+                        }
+                        KeyEvent.KEYCODE_BACK,
+                        KeyEvent.KEYCODE_BUTTON_B,
+                        -> {
+                            onBackToHub()
+                            true
+                        }
+                        else -> false
                     }
                 },
     ) {
@@ -473,7 +875,6 @@ fun MultiplayerHubScreen(
                     .displayCutoutPadding()
                     .navigationBarsPadding(),
         ) {
-            // Auto-detect TV/Console mode vs Mobile portrait mode (same rule as Jogar & Locadora!)
             val useTvConsoleMode = isTvMode || maxWidth >= maxHeight
 
             if (useTvConsoleMode) {
@@ -481,42 +882,94 @@ fun MultiplayerHubScreen(
                     visuals = visuals,
                     activeTab = activeTab,
                     activeServer = activeServer,
-                    rooms = rooms,
-                    matchingRoomIds = matchingRoomIds,
-                    localGames = localGames,
+                    playerDisplayName = playerDisplayName,
+                    directHost = directHost,
+                    directPort = directPort,
+                    rooms = filteredRooms,
+                    totalRoomsCount = rooms.size,
+                    matchingRoomIds = effectiveMatchingRoomIds,
+                    roomPings = roomPings,
+                    isMeasuringRoomPings = isMeasuringRoomPings,
+                    presetPings = presetPings,
+                    isMeasuringPresetPings = isMeasuringPresetPings,
+                    sortByLowestPing = sortByLowestPing,
+                    roomQuickFilter = roomQuickFilter,
+                    roomConsoleFilter = roomConsoleFilter,
+                    localGames = filteredLocalGames,
+                    totalLocalGamesCount = localGames.size,
+                    createConsoleFilter = createConsoleFilter,
+                    createRoomPassword = createRoomPassword,
+                    createMaxPlayers = createMaxPlayers,
+                    createPpssppBuiltinServer = createPpssppBuiltinServer,
                     isLoadingRooms = isLoadingRooms,
                     roomError = roomError,
                     selectedRowIndex = selectedRowIndex,
                     listState = listState,
-                    statusBanner = statusBanner,
-                    downloadProgress = downloadProgress,
                     onChangeTab = { activeTab = it },
                     onSelectRow = { selectedRowIndex = it },
+                    onCycleRoomQuickFilter = { cycleRoomQuickFilter() },
+                    onCycleRoomConsoleFilter = { cycleRoomConsoleFilter() },
+                    onToggleSortByLowestPing = { toggleSortByLowestPing() },
+                    onCycleCreateConsoleFilter = { cycleCreateConsoleFilter() },
                     onConfirmRoom = { handleSelectRoom(it) },
-                    onConfirmCreate = { g -> handleCreateRoom(g) },
+                    onConfirmCreate = { handleCreateRoom(it) },
+                    onOpenCreateOptions = { showCreateOptionsModal = true },
                     onActivateServer = { activateServer(it) },
+                    onOpenDirectIpModal = { showDirectIpModal = true },
+                    onOpenNicknameModal = { showNicknameModal = true },
+                    onMeasurePresetPings = {
+                        refreshPresetPings()
+                        statusBanner = "Medindo latência dos servidores..."
+                    },
                     onRestoreDefaults = { restoreDefaultServer() },
                     onRefreshRooms = { refreshRooms() },
-                    onBack = onBackToHub,
                 )
             } else {
                 MultiplayerMobileTouchLayout(
                     visuals = visuals,
                     activeTab = activeTab,
                     activeServer = activeServer,
-                    rooms = rooms,
-                    matchingRoomIds = matchingRoomIds,
-                    localGames = localGames,
+                    playerDisplayName = playerDisplayName,
+                    rooms = filteredRooms,
+                    totalRoomsCount = rooms.size,
+                    matchingRoomIds = effectiveMatchingRoomIds,
+                    roomPings = roomPings,
+                    isMeasuringRoomPings = isMeasuringRoomPings,
+                    presetPings = presetPings,
+                    isMeasuringPresetPings = isMeasuringPresetPings,
+                    sortByLowestPing = sortByLowestPing,
+                    availableRoomConsoles = availableRoomConsoles,
+                    roomQuickFilter = roomQuickFilter,
+                    roomConsoleFilter = roomConsoleFilter,
+                    roomSearchQuery = roomSearchQuery,
+                    localGames = filteredLocalGames,
+                    totalLocalGamesCount = localGames.size,
+                    availableCreateConsoles = availableCreateConsoles,
+                    createConsoleFilter = createConsoleFilter,
+                    createSearchQuery = createSearchQuery,
+                    createRoomPassword = createRoomPassword,
+                    createMaxPlayers = createMaxPlayers,
+                    createPpssppBuiltinServer = createPpssppBuiltinServer,
                     isLoadingRooms = isLoadingRooms,
                     roomError = roomError,
                     listState = listState,
-                    statusBanner = statusBanner,
-                    downloadProgress = downloadProgress,
                     onBack = onBackToHub,
                     onChangeTab = { activeTab = it },
+                    onToggleSortByLowestPing = { sortByLowestPing = !sortByLowestPing },
+                    onChangeRoomQuickFilter = { roomQuickFilter = it },
+                    onChangeRoomConsoleFilter = { roomConsoleFilter = it },
+                    onChangeRoomSearchQuery = { roomSearchQuery = it },
+                    onChangeCreateConsoleFilter = { createConsoleFilter = it },
+                    onChangeCreateSearchQuery = { createSearchQuery = it },
+                    onOpenCreateOptions = { showCreateOptionsModal = true },
+                    onOpenNicknameModal = { showNicknameModal = true },
                     onConfirmRoom = { handleSelectRoom(it) },
-                    onConfirmCreate = { g -> handleCreateRoom(g) },
+                    onConfirmCreate = { handleCreateRoom(it) },
                     onActivateServer = { activateServer(it) },
+                    onDirectIpSaved = { host, port ->
+                        directHost = host
+                        directPort = port
+                    },
                     onRestoreDefaults = { restoreDefaultServer() },
                     onRefreshRooms = { refreshRooms() },
                 )
@@ -538,6 +991,80 @@ fun MultiplayerHubScreen(
             }
         }
 
+        // PASSWORD ENTRY MODAL FOR PROTECTED ROOMS
+        pendingPasswordRoom?.let { room ->
+            MultiplayerPasswordModal(
+                room = room,
+                visuals = visuals,
+                onConfirmPassword = { password ->
+                    pendingPasswordRoom = null
+                    handleSelectRoom(room, providedPassword = password)
+                },
+                onDismiss = { pendingPasswordRoom = null },
+            )
+        }
+
+        // DIRECT IP MODAL (TV / D-Pad friendly)
+        if (showDirectIpModal) {
+            MultiplayerDirectIpModal(
+                initialHost = directHost,
+                initialPort = directPort,
+                visuals = visuals,
+                onSave = { newHost, newPort ->
+                    HubConfigManager.setCustomDirectHost(context, newHost)
+                    HubConfigManager.setCustomDirectPort(context, newPort)
+                    directHost = HubConfigManager.getCustomDirectHost(context)
+                    directPort = HubConfigManager.getCustomDirectPort(context)
+                    showDirectIpModal = false
+                    activateServer(MultiplayerServerPreset.DIRECT_IP)
+                    statusBanner =
+                        if (directHost.isBlank()) {
+                            "Modo Host direto ativado (porta $directPort)."
+                        } else {
+                            "IP direto salvo: $directHost:$directPort"
+                        }
+                },
+                onDismiss = { showDirectIpModal = false },
+            )
+        }
+
+        // PLAYER NICKNAME MODAL (TV & Mobile)
+        if (showNicknameModal) {
+            MultiplayerNicknameModal(
+                initialNickname = playerDisplayName,
+                visuals = visuals,
+                onSave = { newName ->
+                    HubConfigManager.setPlayerDisplayName(context, newName)
+                    playerDisplayName = HubConfigManager.getPlayerDisplayName(context, isTvMode)
+                    showNicknameModal = false
+                    statusBanner = "Apelido atualizado: $playerDisplayName"
+                },
+                onDismiss = { showNicknameModal = false },
+            )
+        }
+
+        // ROOM CREATION OPTIONS MODAL (Password, Max Players, PPSSPP Built-in Server)
+        if (showCreateOptionsModal) {
+            val isPpssppServer = activeServer.isPpssppPreset()
+            val isRetroArchOrLan = !isPpssppServer && !activeServer.isKailleraPreset()
+            MultiplayerCreateOptionsModal(
+                initialPassword = createRoomPassword,
+                initialMaxPlayers = createMaxPlayers,
+                initialPpssppBuiltinServer = createPpssppBuiltinServer,
+                showMaxPlayersSelector = isRetroArchOrLan,
+                showPpssppBuiltinToggle = isPpssppServer,
+                visuals = visuals,
+                onSave = { password, maxPlayers, ppssppBuiltin ->
+                    createRoomPassword = password.trim()
+                    createMaxPlayers = maxPlayers.coerceIn(2, 4)
+                    createPpssppBuiltinServer = ppssppBuiltin
+                    showCreateOptionsModal = false
+                    statusBanner = "Opções da sala atualizadas."
+                },
+                onDismiss = { showCreateOptionsModal = false },
+            )
+        }
+
         // VERSION MISMATCH / AUTO-DOWNLOAD CONFIRMATION MODAL (works in both TV & Mobile)
         pendingDownloadRoom?.let { room ->
             MultiplayerVersionConfirmModal(
@@ -545,7 +1072,7 @@ fun MultiplayerHubScreen(
                 visuals = visuals,
                 isSearchingCatalog = isSearchingCatalog,
                 catalogMatch = pendingCatalogMatch,
-                onConfirmDownload = { match -> startRomVersionDownload(match) },
+                onConfirmDownload = { match -> startRomVersionDownload(room, match) },
                 onDismiss = {
                     catalogJob?.cancel()
                     pendingDownloadRoom = null
@@ -565,139 +1092,278 @@ private fun MultiplayerTvConsoleLayout(
     visuals: HubThemeVisuals,
     activeTab: MultiplayerTab,
     activeServer: MultiplayerServerPreset,
+    playerDisplayName: String,
+    directHost: String,
+    directPort: Int,
     rooms: List<MultiplayerRoom>,
+    totalRoomsCount: Int,
     matchingRoomIds: Set<String>,
+    roomPings: Map<String, Int?>,
+    isMeasuringRoomPings: Boolean,
+    presetPings: Map<String, Int?>,
+    isMeasuringPresetPings: Boolean,
+    sortByLowestPing: Boolean,
+    roomQuickFilter: RoomQuickFilter,
+    roomConsoleFilter: String?,
     localGames: List<Game>,
+    totalLocalGamesCount: Int,
+    createConsoleFilter: String?,
+    createRoomPassword: String,
+    createMaxPlayers: Int,
+    createPpssppBuiltinServer: Boolean,
     isLoadingRooms: Boolean,
     roomError: String?,
     selectedRowIndex: Int,
     listState: LazyListState,
-    statusBanner: String?,
-    downloadProgress: RomDownloadProgress?,
     onChangeTab: (MultiplayerTab) -> Unit,
     onSelectRow: (Int) -> Unit,
+    onCycleRoomQuickFilter: () -> Unit,
+    onCycleRoomConsoleFilter: () -> Unit,
+    onToggleSortByLowestPing: () -> Unit,
+    onCycleCreateConsoleFilter: () -> Unit,
     onConfirmRoom: (MultiplayerRoom) -> Unit,
     onConfirmCreate: (Game) -> Unit,
+    onOpenCreateOptions: () -> Unit,
     onActivateServer: (MultiplayerServerPreset) -> Unit,
+    onOpenDirectIpModal: () -> Unit,
+    onOpenNicknameModal: () -> Unit,
+    onMeasurePresetPings: () -> Unit,
     onRestoreDefaults: () -> Unit,
     onRefreshRooms: () -> Unit,
-    onBack: () -> Unit,
 ) {
     val inspectorScroll = rememberScrollState()
     LaunchedEffect(activeTab, selectedRowIndex) { inspectorScroll.scrollTo(0) }
+    val selectedPreset =
+        MultiplayerServerPreset.entries[
+            selectedRowIndex.coerceIn(0, MultiplayerServerPreset.entries.lastIndex),
+        ]
+
     Column(
         modifier =
             Modifier
                 .fillMaxSize()
-                .padding(horizontal = 20.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+                .nonFocusable()
+                .padding(horizontal = 24.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        HubDashboardHeader(
-            visuals = visuals,
-            title = "Multiplayer",
-            subtitle = "Salas online, rede local (LAN) e partidas em dupla",
-            activeModule = HubModule.MULTIPLAYER,
-            onBack = onBack,
-            compact = true,
-        )
+        // 1. SPACIOUS CONSOLE HEADER (100% non-focusable)
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().nonFocusable(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                GamepadButtonIcon(glyph = GamepadGlyph.L1, size = 18.dp)
-                MultiplayerTab.entries.forEach { tab ->
-                    val selected = tab == activeTab
-                    Surface(
-                        color = if (selected) visuals.accent else Color(0xBB111827),
-                        shape = RoundedCornerShape(50),
-                        border = BorderStroke(1.dp, if (selected) Color.White else visuals.accent.copy(alpha = 0.45f)),
-                        modifier = Modifier.clickable { onChangeTab(tab) },
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            Icon(
-                                imageVector = tab.icon,
-                                contentDescription = tab.label,
-                                tint = if (selected) Color(0xFF0A0D12) else Color.White,
-                                modifier = Modifier.size(14.dp),
-                            )
-                            Text(
-                                text = tab.label,
-                                color = if (selected) Color(0xFF0A0D12) else Color.White,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                            )
-                        }
-                    }
+                Text(
+                    text = "MULTIPLAYER",
+                    color = Color.White,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 1.6.sp,
+                )
+                Surface(
+                    color = visuals.accent.copy(alpha = 0.16f),
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(1.dp, visuals.accent.copy(alpha = 0.6f)),
+                    modifier = Modifier.nonFocusable(),
+                ) {
+                    Text(
+                        text = activeServer.displayName,
+                        color = visuals.accent,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                    )
                 }
-                GamepadButtonIcon(glyph = GamepadGlyph.R1, size = 18.dp)
             }
 
+            // [START] <Nickname> Pill (non-focusable, controlled via START button or mouse click)
+            Surface(
+                color = Color(0xCC111827),
+                shape = RoundedCornerShape(50),
+                border = BorderStroke(1.dp, visuals.accent.copy(alpha = 0.65f)),
+                modifier = Modifier.nonFocusable().clickable(onClick = onOpenNicknameModal),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    GamepadButtonIcon(glyph = GamepadGlyph.START, size = 16.dp)
+                    Icon(
+                        imageVector = Icons.Default.Person,
+                        contentDescription = null,
+                        tint = visuals.accent,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        text = playerDisplayName,
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+
+        // 2. BOLD SEGMENTED CONSOLE TAB STRIP ([L1] SALAS | CRIAR SALA | SERVIDORES [R1])
+        Row(
+            modifier = Modifier.fillMaxWidth().nonFocusable(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Surface(
+                color = Color(0xCC0D1320),
+                shape = RoundedCornerShape(50),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                modifier = Modifier.nonFocusable(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    GamepadButtonIcon(glyph = GamepadGlyph.L1, size = 20.dp)
+                    MultiplayerTab.entries.forEach { tab ->
+                        val selected = tab == activeTab
+                        Surface(
+                            color = if (selected) visuals.accent else Color.Transparent,
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier.nonFocusable().clickable { onChangeTab(tab) },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = tab.icon,
+                                    contentDescription = null,
+                                    tint = if (selected) Color(0xFF0A0D12) else Color(0xFFCBD5E1),
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Text(
+                                    text = tab.label.uppercase(Locale.ROOT),
+                                    color = if (selected) Color(0xFF0A0D12) else Color(0xFFE2E8F0),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Black,
+                                    letterSpacing = 0.8.sp,
+                                )
+                            }
+                        }
+                    }
+                    GamepadButtonIcon(glyph = GamepadGlyph.R1, size = 20.dp)
+                }
+            }
+
+            // 3. SLEEK SHORTCUT STATUS BAR (all shortcuts with inline button glyphs, 100% non-focusable)
             Row(
+                modifier = Modifier.nonFocusable(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(
-                    activeServer.displayName,
-                    color = visuals.accent,
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (activeTab == MultiplayerTab.ROOMS || activeTab == MultiplayerTab.SERVER_SETTINGS) {
-                    Surface(
-                        color = Color(0xCC111827),
-                        shape = RoundedCornerShape(50),
-                        border = BorderStroke(1.dp, visuals.secondaryAccent.copy(alpha = 0.65f)),
-                        modifier =
-                            Modifier.clickable {
-                                if (activeTab == MultiplayerTab.SERVER_SETTINGS) {
-                                    onRestoreDefaults()
-                                } else {
-                                    onRefreshRooms()
-                                }
-                            },
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            GamepadButtonIcon(glyph = GamepadGlyph.Y, size = 16.dp)
-                            Text(
-                                text = if (activeTab == MultiplayerTab.SERVER_SETTINGS) "Padrão" else "Atualizar",
-                                color = Color.White,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
+                when (activeTab) {
+                    MultiplayerTab.ROOMS -> {
+                        ConsoleShortcutChip(
+                            glyph = GamepadGlyph.X,
+                            label = "Filtro: ${roomQuickFilter.label}",
+                            highlighted = roomQuickFilter != RoomQuickFilter.ALL,
+                            visuals = visuals,
+                            onClick = onCycleRoomQuickFilter,
+                        )
+                        ConsoleShortcutChip(
+                            glyph = GamepadGlyph.L2,
+                            label = "Console: ${roomConsoleFilter?.uppercase(Locale.ROOT) ?: "Todos"}",
+                            highlighted = roomConsoleFilter != null,
+                            visuals = visuals,
+                            onClick = onCycleRoomConsoleFilter,
+                        )
+                        ConsoleShortcutChip(
+                            glyph = GamepadGlyph.R2,
+                            label = "Ordem: ${if (sortByLowestPing) "Menor Ping" else "Padrão"}",
+                            highlighted = sortByLowestPing,
+                            visuals = visuals,
+                            onClick = onToggleSortByLowestPing,
+                        )
+                        ConsoleShortcutChip(
+                            glyph = GamepadGlyph.Y,
+                            label = "Atualizar",
+                            highlighted = false,
+                            visuals = visuals,
+                            onClick = onRefreshRooms,
+                        )
+                    }
+
+                    MultiplayerTab.CREATE -> {
+                        ConsoleShortcutChip(
+                            glyph = GamepadGlyph.Y,
+                            label = "Console: ${createConsoleFilter?.uppercase(Locale.ROOT) ?: "Todos"}",
+                            highlighted = createConsoleFilter != null,
+                            visuals = visuals,
+                            onClick = onCycleCreateConsoleFilter,
+                        )
+                        val hasCustomOpts =
+                            createRoomPassword.isNotBlank() ||
+                                createMaxPlayers != 4 ||
+                                (activeServer.isPpssppPreset() && createPpssppBuiltinServer)
+                        ConsoleShortcutChip(
+                            glyph = GamepadGlyph.X,
+                            label = if (hasCustomOpts) "Opções da Sala*" else "Opções da Sala",
+                            highlighted = hasCustomOpts,
+                            visuals = visuals,
+                            onClick = onOpenCreateOptions,
+                        )
+                    }
+
+                    MultiplayerTab.SERVER_SETTINGS -> {
+                        ConsoleShortcutChip(
+                            glyph = GamepadGlyph.X,
+                            label = "IP : Porta",
+                            highlighted = directHost.isNotBlank(),
+                            visuals = visuals,
+                            onClick = onOpenDirectIpModal,
+                        )
+                        ConsoleShortcutChip(
+                            glyph = GamepadGlyph.L2,
+                            label = "Medir Pings",
+                            highlighted = isMeasuringPresetPings,
+                            visuals = visuals,
+                            onClick = onMeasurePresetPings,
+                        )
+                        ConsoleShortcutChip(
+                            glyph = GamepadGlyph.Y,
+                            label = "Padrão",
+                            highlighted = false,
+                            visuals = visuals,
+                            onClick = onRestoreDefaults,
+                        )
                     }
                 }
             }
         }
 
-        // 2-COLUMN CONSOLE SPLIT-SCREEN (Left 56% List | Right 44% Inspector Card)
+        // 4. 2-COLUMN CONSOLE SPLIT-SCREEN (Left 58% List | Right 42% Hero Inspector Card)
         Row(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .weight(1f),
+                    .weight(1f)
+                    .nonFocusable(),
             horizontalArrangement = Arrangement.spacedBy(18.dp),
         ) {
-            // LEFT COLUMN: Scrollable Console List
+            // LEFT COLUMN: Scrollable Console List (D-Pad Up/Down ONLY)
             Box(
                 modifier =
                     Modifier
-                        .weight(0.56f)
-                        .fillMaxHeight(),
+                        .weight(0.58f)
+                        .fillMaxHeight()
+                        .nonFocusable(),
             ) {
                 when (activeTab) {
                     MultiplayerTab.ROOMS -> {
@@ -706,27 +1372,36 @@ private fun MultiplayerTvConsoleLayout(
                                 CircularProgressIndicator(color = visuals.accent)
                             }
                         } else if (rooms.isEmpty()) {
-                            EmptyRoomsNotice(roomError, activeServer, visuals, onRefreshRooms)
+                            EmptyRoomsNotice(
+                                roomError =
+                                    if (totalRoomsCount > 0) {
+                                        "Nenhuma sala corresponde aos filtros selecionados."
+                                    } else {
+                                        roomError
+                                    },
+                                activeServer = activeServer,
+                                visuals = visuals,
+                                onRefresh = onRefreshRooms,
+                                focusableButton = false,
+                            )
                         } else {
                             LazyColumn(
                                 state = listState,
-                                modifier = Modifier.fillMaxSize(),
+                                modifier = Modifier.fillMaxSize().nonFocusable(),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 itemsIndexed(rooms, key = { _, r -> r.id }) { idx, room ->
                                     val isSel = idx == selectedRowIndex
                                     val hasExact = room.id in matchingRoomIds
+                                    val effectivePing = roomPings[room.id] ?: room.pingMs
+                                    val (pingText, pingColor) =
+                                        formatPingBadge(effectivePing, isMeasuringRoomPings && room.id !in roomPings)
                                     ConsoleListRow(
                                         title = room.gameName,
                                         subtitle = "Host: ${room.hostName} • ${room.coreName}",
-                                        badge =
-                                            when {
-                                                room.isLan -> "REDE LOCAL"
-                                                room.hasPassword -> "SENHA"
-                                                hasExact -> "PRONTO"
-                                                else -> "BAIXAR"
-                                            },
-                                        badgePositive = !room.hasPassword && (room.isLan || hasExact),
+                                        badges = roomBadgesFor(room, hasExact, visuals),
+                                        pingText = pingText,
+                                        pingColor = pingColor,
                                         isSelected = isSel,
                                         visuals = visuals,
                                         onClick = {
@@ -742,14 +1417,20 @@ private fun MultiplayerTvConsoleLayout(
                         if (localGames.isEmpty()) {
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                 Text(
-                                    "Nenhum jogo local encontrado. Baixe jogos na Locadora.",
+                                    text =
+                                        if (totalLocalGamesCount > 0) {
+                                            "Nenhum jogo encontrado para o filtro selecionado."
+                                        } else {
+                                            "Nenhum jogo local encontrado. Baixe jogos na Locadora."
+                                        },
                                     color = Color(0xFFCBD5E1),
+                                    fontSize = 14.sp,
                                 )
                             }
                         } else {
                             LazyColumn(
                                 state = listState,
-                                modifier = Modifier.fillMaxSize(),
+                                modifier = Modifier.fillMaxSize().nonFocusable(),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 itemsIndexed(localGames, key = { _, g -> g.id }) { idx, game ->
@@ -757,8 +1438,7 @@ private fun MultiplayerTvConsoleLayout(
                                     ConsoleListRow(
                                         title = game.title,
                                         subtitle = "${game.systemId.uppercase(Locale.ROOT)} • ${game.fileName}",
-                                        badge = "LOCAL",
-                                        badgePositive = true,
+                                        badges = listOf(createCompatibilityBadge(game.systemId)),
                                         isSelected = isSel,
                                         visuals = visuals,
                                         onClick = {
@@ -773,7 +1453,7 @@ private fun MultiplayerTvConsoleLayout(
                     MultiplayerTab.SERVER_SETTINGS -> {
                         LazyColumn(
                             state = listState,
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier.fillMaxSize().nonFocusable(),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             itemsIndexed(MultiplayerServerPreset.entries, key = {
@@ -784,40 +1464,78 @@ private fun MultiplayerTvConsoleLayout(
                             }) { idx, preset ->
                                 val isSel = idx == selectedRowIndex
                                 val isActive = preset == activeServer
-                                ConsoleListRow(
-                                    title = preset.displayName,
-                                    subtitle = preset.subtitle,
-                                    badge =
-                                        if (isActive) {
-                                            "ATIVO"
-                                        } else if (preset == MultiplayerServerPreset.DEFAULT) {
-                                            "PADRÃO"
+                                val groupTitle = serverGroupTitle(preset)
+                                val prevGroup =
+                                    if (idx > 0) serverGroupTitle(MultiplayerServerPreset.entries[idx - 1]) else null
+                                val badge =
+                                    when {
+                                        isActive ->
+                                            listOf(BadgeSpec("ATIVO", Color(0xFF065F46), Color(0xFFA7F3D0)))
+                                        preset == MultiplayerServerPreset.DEFAULT ->
+                                            listOf(
+                                                BadgeSpec(
+                                                    "PADRÃO",
+                                                    visuals.secondaryAccent.copy(alpha = 0.22f),
+                                                    visuals.secondaryAccent,
+                                                ),
+                                            )
+                                        else -> emptyList()
+                                    }
+                                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    if (groupTitle != prevGroup) {
+                                        Text(
+                                            text = groupTitle,
+                                            color = visuals.accent.copy(alpha = 0.92f),
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Black,
+                                            letterSpacing = 0.8.sp,
+                                            modifier =
+                                                Modifier.padding(
+                                                    top = if (idx == 0) 0.dp else 6.dp,
+                                                    start = 4.dp,
+                                                ),
+                                        )
+                                    }
+                                    val hasProbeHost = preset.relayHost.isNotBlank()
+                                    val (presetPingText, presetPingColor) =
+                                        if (hasProbeHost) {
+                                            formatPingBadge(
+                                                presetPings[preset.id],
+                                                isMeasuringPresetPings && preset.id !in presetPings,
+                                            )
                                         } else {
-                                            ""
+                                            null to Color(0xFF94A3B8)
+                                        }
+                                    ConsoleListRow(
+                                        title = preset.displayName,
+                                        subtitle = preset.subtitle,
+                                        badges = badge,
+                                        pingText = presetPingText,
+                                        pingColor = presetPingColor,
+                                        isSelected = isSel,
+                                        visuals = visuals,
+                                        onClick = {
+                                            onSelectRow(idx)
+                                            onActivateServer(preset)
                                         },
-                                    badgePositive = isActive,
-                                    isSelected = isSel,
-                                    visuals = visuals,
-                                    onClick = {
-                                        onSelectRow(idx)
-                                        onActivateServer(preset)
-                                    },
-                                )
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
 
-            // RIGHT COLUMN: Console Detail & Primary Action Card
+            // RIGHT COLUMN: Hero Inspector Card (100% non-focusable)
             Column(
                 modifier =
                     Modifier
-                        .weight(0.44f)
+                        .weight(0.42f)
                         .fillMaxHeight()
-                        .clip(RoundedCornerShape(12.dp))
+                        .nonFocusable()
+                        .clip(RoundedCornerShape(14.dp))
                         .background(visuals.cardSurface)
-                        .border(1.5.dp, visuals.cardBorder, RoundedCornerShape(12.dp))
+                        .border(1.5.dp, visuals.cardBorder, RoundedCornerShape(14.dp))
                         .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -827,14 +1545,17 @@ private fun MultiplayerTvConsoleLayout(
                         if (room == null) {
                             InspectorEmptyContent(
                                 "Selecione uma sala",
-                                "Use o D-Pad ou clique em Atualizar para buscar partidas ativas.",
+                                "Use o D-Pad para navegar ou pressione Y para atualizar as salas ativas.",
                                 visuals,
                             )
                         } else {
                             val hasExact = room.id in matchingRoomIds
+                            val effectivePing = roomPings[room.id] ?: room.pingMs
+                            val (pingText, pingColor) =
+                                formatPingBadge(effectivePing, isMeasuringRoomPings && room.id !in roomPings)
                             Column(
                                 modifier = Modifier.weight(1f).verticalScroll(inspectorScroll),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 Text(
                                     "SALA SELECIONADA",
@@ -846,36 +1567,71 @@ private fun MultiplayerTvConsoleLayout(
                                 Text(
                                     room.gameName,
                                     color = Color.White,
-                                    fontSize = 20.sp,
+                                    fontSize = 21.sp,
                                     fontWeight = FontWeight.Black,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
-                                Text("Criador: ${room.hostName}", color = Color(0xFFCBD5E1), fontSize = 13.sp)
-                                Text(
-                                    "Núcleo: ${room.coreName} • Região: ${room.country.uppercase(Locale.ROOT)}",
-                                    color = Color(0xFF94A3B8),
-                                    fontSize = 12.sp,
+                                InspectorKeyValueRow("Anfitrião", room.hostName)
+                                InspectorKeyValueRow("Núcleo", room.coreName.ifBlank { "Auto" })
+                                InspectorKeyValueRow("Região", room.country.uppercase(Locale.ROOT))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = "Ping",
+                                        color = Color(0xFF94A3B8),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text(
+                                        text = pingText,
+                                        color = pingColor,
+                                        fontSize = 18.sp,
+                                        fontWeight = FontWeight.Black,
+                                    )
+                                }
+                                InspectorKeyValueRow(
+                                    label = "Estado da ROM",
+                                    value = if (hasExact) "Pronta na biblioteca" else "Precisa baixar",
+                                    valueColor = if (hasExact) Color(0xFF34D399) else visuals.secondaryAccent,
                                 )
-                                Spacer(modifier = Modifier.height(6.dp))
+                                if (effectivePing != null && effectivePing > 150) {
+                                    Surface(
+                                        color = Color(0x337F1D1D),
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.dp, Color(0xFFF87171).copy(alpha = 0.65f)),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Text(
+                                            text = "Ping alto — prefira salas com ping verde (< 60 ms) ou Rede Local.",
+                                            color = Color(0xFFFCA5A5),
+                                            fontSize = 11.5.sp,
+                                            lineHeight = 16.sp,
+                                            modifier = Modifier.padding(10.dp),
+                                        )
+                                    }
+                                }
                                 Text(
                                     text =
                                         if (hasExact) {
                                             if (room.isLan) {
-                                                "Sala VideoGame encontrada na sua rede local (${room.ip}:${room.port}). Pronto para entrar como Jogador 2."
+                                                "Sala encontrada na sua rede local (${room.ip}:${room.port}). Pressione A para entrar como Jogador 2."
                                             } else {
-                                                "Jogo encontrado na sua biblioteca! Pressione A para tentar conectar à sala."
+                                                "ROM localizada na sua biblioteca. Pressione A para conectar à sala."
                                             }
                                         } else {
-                                            "Você ainda não possui esta ROM. Pressione A para baixar do catálogo diretamente na pasta global."
+                                            "Você ainda não possui esta ROM. Pressione A para baixar do catálogo para a pasta global."
                                         },
-                                    color = if (hasExact) Color(0xFF6EE7B7) else visuals.secondaryAccent,
+                                    color = Color(0xFFCBD5E1),
                                     fontSize = 12.sp,
                                     lineHeight = 17.sp,
                                 )
                             }
                             ConsolePrimaryActionButton(
-                                label = if (hasExact) "ENTRAR NA SALA" else "BAIXAR VERSÃO DA SALA",
+                                label = if (hasExact) "ENTRAR NA SALA" else "BAIXAR VERSÃO",
                                 accent = visuals.accent,
                                 onClick = { onConfirmRoom(room) },
                             )
@@ -887,13 +1643,21 @@ private fun MultiplayerTvConsoleLayout(
                         if (game == null) {
                             InspectorEmptyContent(
                                 "Jogos locais",
-                                "Escolha um jogo da biblioteca para abrir localmente.",
+                                "Escolha um jogo da biblioteca para hospedar uma partida.",
                                 visuals,
                             )
                         } else {
+                            val isPpsspp = activeServer.isPpssppPreset()
+                            val noSavestate = isNoSavestateSystem(game.systemId)
+                            val optionsSummary =
+                                buildList {
+                                    if (!isPpsspp) add("Máx ${createMaxPlayers}J")
+                                    if (createRoomPassword.isNotBlank()) add("Com senha")
+                                    if (isPpsspp && createPpssppBuiltinServer) add("Servidor Ad-Hoc interno")
+                                }.joinToString(" • ").ifBlank { "Padrão" }
                             Column(
                                 modifier = Modifier.weight(1f).verticalScroll(inspectorScroll),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 Text(
                                     "JOGO DA BIBLIOTECA",
@@ -905,29 +1669,28 @@ private fun MultiplayerTvConsoleLayout(
                                 Text(
                                     game.title,
                                     color = Color.White,
-                                    fontSize = 20.sp,
+                                    fontSize = 21.sp,
                                     fontWeight = FontWeight.Black,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
-                                Text(
-                                    "Console: ${game.systemId.uppercase(Locale.ROOT)}",
-                                    color = Color(0xFFCBD5E1),
-                                    fontSize = 13.sp,
+                                InspectorKeyValueRow("Console", game.systemId.uppercase(Locale.ROOT))
+                                InspectorKeyValueRow("Arquivo", game.fileName)
+                                InspectorKeyValueRow("Servidor", activeServer.displayName, visuals.secondaryAccent)
+                                InspectorKeyValueRow("Opções", optionsSummary)
+                                InspectorKeyValueRow(
+                                    label = "Netplay",
+                                    value = if (noSavestate) "SEM SAVESTATE" else "NETPLAY OK",
+                                    valueColor = if (noSavestate) Color(0xFFFBBF24) else Color(0xFF34D399),
                                 )
-                                Text(
-                                    "Arquivo: ${game.fileName}",
-                                    color = Color(0xFF94A3B8),
-                                    fontSize = 11.5.sp,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    "Servidor: ${activeServer.displayName}",
-                                    color = visuals.secondaryAccent,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                )
+                                if (noSavestate) {
+                                    Text(
+                                        text = "Este sistema não sincroniza savestate em Netplay.",
+                                        color = Color(0xFFFCD34D),
+                                        fontSize = 11.5.sp,
+                                        lineHeight = 16.sp,
+                                    )
+                                }
                             }
                             ConsolePrimaryActionButton(
                                 label = "CRIAR SALA (HOST P1)",
@@ -938,13 +1701,10 @@ private fun MultiplayerTvConsoleLayout(
                     }
 
                     MultiplayerTab.SERVER_SETTINGS -> {
-                        val preset =
-                            MultiplayerServerPreset.entries[
-                                selectedRowIndex.coerceIn(0, MultiplayerServerPreset.entries.lastIndex),
-                            ]
+                        val preset = selectedPreset
                         Column(
                             modifier = Modifier.weight(1f).verticalScroll(inspectorScroll),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Text(
                                 "SERVIDOR DE PARTIDAS",
@@ -956,74 +1716,198 @@ private fun MultiplayerTvConsoleLayout(
                             Text(
                                 preset.displayName,
                                 color = Color.White,
-                                fontSize = 18.sp,
+                                fontSize = 19.sp,
                                 fontWeight = FontWeight.Black,
                             )
                             Text(preset.subtitle, color = Color(0xFFCBD5E1), fontSize = 12.5.sp, lineHeight = 18.sp)
-                            Text(
-                                text =
-                                    if (preset == MultiplayerServerPreset.DEFAULT) {
-                                        "Servidor padrão ativo. Salas da sua rede local (LAN) também aparecem automaticamente no topo."
-                                    } else {
-                                        "Você pode voltar ao padrão a qualquer momento pressionando Y."
-                                    },
-                                color = Color(0xFF94A3B8),
-                                fontSize = 11.5.sp,
-                            )
-                        }
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ConsolePrimaryActionButton(
-                                label = if (preset == activeServer) "SERVIDOR ATIVO" else "USAR ESTE SERVIDOR",
-                                accent = visuals.accent,
-                                onClick = { onActivateServer(preset) },
-                            )
-                            Surface(
-                                color = Color(0x33FFFFFF),
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, visuals.secondaryAccent.copy(alpha = 0.7f)),
-                                modifier = Modifier.fillMaxWidth().clickable { onRestoreDefaults() },
-                            ) {
+                            if (preset.relayHost.isNotBlank()) {
+                                val (presetPingText, presetPingColor) =
+                                    formatPingBadge(
+                                        presetPings[preset.id],
+                                        isMeasuringPresetPings && preset.id !in presetPings,
+                                    )
                                 Row(
-                                    modifier = Modifier.padding(vertical = 8.dp),
-                                    horizontalArrangement = Arrangement.Center,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    GamepadButtonIcon(glyph = GamepadGlyph.Y, size = 18.dp)
-                                    Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        "RESTAURAR PADRÃO",
-                                        color = Color.White,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.ExtraBold,
+                                        text = "Latência do servidor",
+                                        color = Color(0xFF94A3B8),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text(
+                                        text = presetPingText,
+                                        color = presetPingColor,
+                                        fontSize = 18.sp,
+                                        fontWeight = FontWeight.Black,
                                     )
                                 }
                             }
+                            if (preset == MultiplayerServerPreset.DIRECT_IP) {
+                                val savedAddr =
+                                    if (directHost.isNotBlank()) {
+                                        "$directHost:$directPort"
+                                    } else {
+                                        "Vazio (hospedar na porta $directPort)"
+                                    }
+                                Surface(
+                                    color = Color(0x990F172A),
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, visuals.accent.copy(alpha = 0.55f)),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                                    ) {
+                                        Text(
+                                            text = "ENDEREÇO SALVO (PRESSIONE X PARA EDITAR)",
+                                            color = visuals.accent,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Black,
+                                        )
+                                        Text(
+                                            text = savedAddr,
+                                            color = Color.White,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                }
+                            } else {
+                                Text(
+                                    text =
+                                        if (preset == MultiplayerServerPreset.DEFAULT) {
+                                            "Servidor padrão ativo. Salas da rede local (LAN) também aparecem automaticamente."
+                                        } else {
+                                            "Pressione Y a qualquer momento para restaurar o servidor padrão."
+                                        },
+                                    color = Color(0xFF94A3B8),
+                                    fontSize = 12.sp,
+                                    lineHeight = 17.sp,
+                                )
+                            }
                         }
+                        ConsolePrimaryActionButton(
+                            label = if (preset == activeServer) "SERVIDOR ATIVO" else "USAR ESTE SERVIDOR",
+                            accent = visuals.accent,
+                            onClick = { onActivateServer(preset) },
+                        )
                     }
                 }
             }
         }
 
-        // Bottom Standardized Gamepad Bar
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+        // 5. PER-TAB GAMEPAD HINT BAR (100% non-focusable)
+        Row(
+            modifier = Modifier.fillMaxWidth().nonFocusable(),
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            val hints =
+                when (activeTab) {
+                    MultiplayerTab.ROOMS ->
+                        listOf(
+                            GamepadGlyph.L1_R1 to "Abas",
+                            GamepadGlyph.DPAD_UD to "Lista",
+                            GamepadGlyph.A to "Entrar/Baixar",
+                            GamepadGlyph.X to "Filtro",
+                            GamepadGlyph.L2 to "Console",
+                            GamepadGlyph.R2 to "Ordem",
+                            GamepadGlyph.Y to "Atualizar",
+                            GamepadGlyph.START to "Apelido",
+                            GamepadGlyph.B to "Voltar",
+                        )
+                    MultiplayerTab.CREATE ->
+                        listOf(
+                            GamepadGlyph.L1_R1 to "Abas",
+                            GamepadGlyph.DPAD_UD to "Lista",
+                            GamepadGlyph.A to "Criar Sala",
+                            GamepadGlyph.X to "Opções",
+                            GamepadGlyph.Y to "Console",
+                            GamepadGlyph.START to "Apelido",
+                            GamepadGlyph.B to "Voltar",
+                        )
+                    MultiplayerTab.SERVER_SETTINGS ->
+                        listOf(
+                            GamepadGlyph.L1_R1 to "Abas",
+                            GamepadGlyph.DPAD_UD to "Lista",
+                            GamepadGlyph.A to "Ativar",
+                            GamepadGlyph.X to "IP : Porta",
+                            GamepadGlyph.L2 to "Medir Pings",
+                            GamepadGlyph.Y to "Padrão",
+                            GamepadGlyph.START to "Apelido",
+                            GamepadGlyph.B to "Voltar",
+                        )
+                }
             GamepadHintBar(
-                hints =
-                    listOfNotNull(
-                        GamepadGlyph.L1_R1 to "Abas",
-                        GamepadGlyph.DPAD_UD to "Navegar",
-                        GamepadGlyph.A to "Confirmar",
-                        GamepadGlyph.Y to
-                            if (activeTab == MultiplayerTab.SERVER_SETTINGS) {
-                                "Restaurar Padrão"
-                            } else {
-                                "Atualizar"
-                            },
-                        GamepadGlyph.B to "Início",
-                    ),
+                hints = hints,
                 containerColor = visuals.cardSurface,
                 borderColor = visuals.cardBorder,
             )
         }
+    }
+}
+
+@Composable
+private fun ConsoleShortcutChip(
+    glyph: GamepadGlyph,
+    label: String,
+    highlighted: Boolean,
+    visuals: HubThemeVisuals,
+    onClick: () -> Unit,
+) {
+    Surface(
+        color = if (highlighted) visuals.accent.copy(alpha = 0.22f) else Color(0xCC111827),
+        shape = RoundedCornerShape(50),
+        border = BorderStroke(1.dp, if (highlighted) visuals.accent else Color.White.copy(alpha = 0.2f)),
+        modifier = Modifier.nonFocusable().clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            GamepadButtonIcon(glyph = glyph, size = 15.dp)
+            Text(
+                text = label,
+                color = if (highlighted) visuals.accent else Color.White,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun InspectorKeyValueRow(
+    label: String,
+    value: String,
+    valueColor: Color = Color.White,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            color = Color(0xFF94A3B8),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Spacer(modifier = Modifier.width(10.dp))
+        Text(
+            text = value,
+            color = valueColor,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -1036,49 +1920,161 @@ private fun MultiplayerMobileTouchLayout(
     visuals: HubThemeVisuals,
     activeTab: MultiplayerTab,
     activeServer: MultiplayerServerPreset,
+    playerDisplayName: String,
     rooms: List<MultiplayerRoom>,
+    totalRoomsCount: Int,
     matchingRoomIds: Set<String>,
+    roomPings: Map<String, Int?>,
+    isMeasuringRoomPings: Boolean,
+    presetPings: Map<String, Int?>,
+    isMeasuringPresetPings: Boolean,
+    sortByLowestPing: Boolean,
+    availableRoomConsoles: List<String>,
+    roomQuickFilter: RoomQuickFilter,
+    roomConsoleFilter: String?,
+    roomSearchQuery: String,
     localGames: List<Game>,
+    totalLocalGamesCount: Int,
+    availableCreateConsoles: List<String>,
+    createConsoleFilter: String?,
+    createSearchQuery: String,
+    createRoomPassword: String,
+    createMaxPlayers: Int,
+    createPpssppBuiltinServer: Boolean,
     isLoadingRooms: Boolean,
     roomError: String?,
     listState: LazyListState,
-    statusBanner: String?,
-    downloadProgress: RomDownloadProgress?,
     onBack: () -> Unit,
     onChangeTab: (MultiplayerTab) -> Unit,
+    onToggleSortByLowestPing: () -> Unit,
+    onChangeRoomQuickFilter: (RoomQuickFilter) -> Unit,
+    onChangeRoomConsoleFilter: (String?) -> Unit,
+    onChangeRoomSearchQuery: (String) -> Unit,
+    onChangeCreateConsoleFilter: (String?) -> Unit,
+    onChangeCreateSearchQuery: (String) -> Unit,
+    onOpenCreateOptions: () -> Unit,
+    onOpenNicknameModal: () -> Unit,
     onConfirmRoom: (MultiplayerRoom) -> Unit,
     onConfirmCreate: (Game) -> Unit,
     onActivateServer: (MultiplayerServerPreset) -> Unit,
+    onDirectIpSaved: (String, Int) -> Unit,
     onRestoreDefaults: () -> Unit,
     onRefreshRooms: () -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
-        HubDashboardHeader(
-            visuals = visuals,
-            title = "Multiplayer",
-            subtitle = "Salas online e rede local (LAN)",
-            activeModule = HubModule.MULTIPLAYER,
-            onBack = onBack,
-            modifier = Modifier.padding(16.dp),
-            compact = true,
-        )
+        Column(
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            HubDashboardHeader(
+                visuals = visuals,
+                title = "Multiplayer",
+                subtitle = "Salas online e rede local (LAN)",
+                activeModule = HubModule.MULTIPLAYER,
+                onBack = onBack,
+                compact = true,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = activeServer.displayName,
+                    color = visuals.accent,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                NicknamePill(
+                    nickname = playerDisplayName,
+                    visuals = visuals,
+                    onClick = onOpenNicknameModal,
+                )
+            }
+        }
 
         Column(
             modifier =
                 Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             when (activeTab) {
                 MultiplayerTab.ROOMS -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CompactSearchField(
+                            value = roomSearchQuery,
+                            placeholder = "Buscar sala ou jogo...",
+                            visuals = visuals,
+                            onValueChange = onChangeRoomSearchQuery,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Surface(
+                            color = Color(0xCC111827),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, visuals.secondaryAccent.copy(alpha = 0.7f)),
+                            modifier = Modifier.clickable(enabled = !isLoadingRooms, onClick = onRefreshRooms),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Refresh,
+                                    contentDescription = "Atualizar",
+                                    tint = visuals.accent,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = "Atualizar",
+                                    color = Color.White,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                    }
+
+                    if (totalRoomsCount > 0) {
+                        RoomFilterChipsRow(
+                            quickFilter = roomQuickFilter,
+                            sortByLowestPing = sortByLowestPing,
+                            consoleFilter = roomConsoleFilter,
+                            availableConsoles = availableRoomConsoles,
+                            visuals = visuals,
+                            onSelectQuickFilter = onChangeRoomQuickFilter,
+                            onToggleSortByLowestPing = onToggleSortByLowestPing,
+                            onSelectConsoleFilter = onChangeRoomConsoleFilter,
+                        )
+                    }
+
                     if (isLoadingRooms) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator(color = visuals.accent)
                         }
                     } else if (rooms.isEmpty()) {
-                        EmptyRoomsNotice(roomError, activeServer, visuals, onRefreshRooms)
+                        EmptyRoomsNotice(
+                            roomError =
+                                if (totalRoomsCount > 0) {
+                                    "Nenhuma sala corresponde aos filtros atuais."
+                                } else {
+                                    roomError
+                                },
+                            activeServer = activeServer,
+                            visuals = visuals,
+                            onRefresh = onRefreshRooms,
+                        )
                     } else {
                         LazyColumn(
                             state = listState,
@@ -1088,12 +2084,18 @@ private fun MultiplayerMobileTouchLayout(
                         ) {
                             itemsIndexed(rooms, key = { _, r -> r.id }) { _, room ->
                                 val hasExact = room.id in matchingRoomIds
+                                val effectivePing = roomPings[room.id] ?: room.pingMs
+                                val (pingText, pingColor) =
+                                    formatPingBadge(effectivePing, isMeasuringRoomPings && room.id !in roomPings)
                                 MobileTouchCard(
                                     icon = if (hasExact) Icons.Default.CheckCircle else Icons.Default.CloudDownload,
                                     iconTint = if (hasExact) Color(0xFF34D399) else visuals.secondaryAccent,
                                     title = room.gameName,
                                     subtitle = "Host: ${room.hostName} • ${room.coreName}",
-                                    actionLabel = if (hasExact) "Abrir local" else "Consultar",
+                                    badges = roomBadgesFor(room, hasExact, visuals),
+                                    pingText = pingText,
+                                    pingColor = pingColor,
+                                    actionLabel = if (hasExact) "Entrar" else "Baixar",
                                     accent = if (hasExact) visuals.accent else visuals.secondaryAccent,
                                     surface = visuals.cardSurface,
                                     onClick = { onConfirmRoom(room) },
@@ -1104,10 +2106,68 @@ private fun MultiplayerMobileTouchLayout(
                 }
 
                 MultiplayerTab.CREATE -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CompactSearchField(
+                            value = createSearchQuery,
+                            placeholder = "Buscar jogo local...",
+                            visuals = visuals,
+                            onValueChange = onChangeCreateSearchQuery,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Surface(
+                            color = Color(0xCC111827),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, visuals.accent.copy(alpha = 0.7f)),
+                            modifier = Modifier.clickable(onClick = onOpenCreateOptions),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Tune,
+                                    contentDescription = "Opções da sala",
+                                    tint = visuals.accent,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text =
+                                        if (createRoomPassword.isNotBlank() || createPpssppBuiltinServer || createMaxPlayers != 4) {
+                                            "Opções*"
+                                        } else {
+                                            "Opções"
+                                        },
+                                    color = Color.White,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                    }
+
+                    if (totalLocalGamesCount > 0) {
+                        ConsoleFilterChipsRow(
+                            consoleFilter = createConsoleFilter,
+                            availableConsoles = availableCreateConsoles,
+                            visuals = visuals,
+                            onSelectConsoleFilter = onChangeCreateConsoleFilter,
+                        )
+                    }
+
                     if (localGames.isEmpty()) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Text(
-                                "Nenhum jogo na pasta global. Baixe jogos na Locadora.",
+                                text =
+                                    if (totalLocalGamesCount > 0) {
+                                        "Nenhum jogo encontrado para o filtro."
+                                    } else {
+                                        "Nenhum jogo na pasta global. Baixe jogos na Locadora."
+                                    },
                                 color = Color(0xFFCBD5E1),
                                 fontSize = 13.sp,
                             )
@@ -1125,7 +2185,8 @@ private fun MultiplayerMobileTouchLayout(
                                     iconTint = visuals.accent,
                                     title = game.title,
                                     subtitle = "${game.systemId.uppercase(Locale.ROOT)} • ${game.fileName}",
-                                    actionLabel = "Abrir local",
+                                    badges = listOf(createCompatibilityBadge(game.systemId)),
+                                    actionLabel = "Criar sala",
                                     accent = visuals.accent,
                                     surface = visuals.cardSurface,
                                     onClick = { onConfirmCreate(game) },
@@ -1137,34 +2198,130 @@ private fun MultiplayerMobileTouchLayout(
 
                 MultiplayerTab.SERVER_SETTINGS -> {
                     Column(
-                        modifier = Modifier.fillMaxSize(),
-                        verticalArrangement = Arrangement.SpaceBetween,
+                        modifier =
+                            Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(
-                                text = "Escolha o servidor (o padrão já vem pronto para jogar):",
-                                color = Color(0xFFCBD5E1),
-                                fontSize = 12.5.sp,
-                            )
-                            MultiplayerServerPreset.entries.forEach { preset ->
-                                val isSelected = preset == activeServer
-                                MobileTouchCard(
-                                    icon = Icons.Default.Dns,
-                                    iconTint = if (isSelected) visuals.accent else Color(0xFF94A3B8),
-                                    title = preset.displayName,
-                                    subtitle = preset.subtitle,
-                                    actionLabel = if (isSelected) "Ativo" else "Usar",
-                                    accent = visuals.accent,
-                                    surface =
-                                        if (isSelected) {
-                                            visuals.accent.copy(
-                                                alpha = 0.22f,
-                                            )
-                                        } else {
-                                            visuals.cardSurface
-                                        },
-                                    onClick = { onActivateServer(preset) },
+                        val localCtx = LocalContext.current
+                        var hostText by remember { mutableStateOf(HubConfigManager.getCustomDirectHost(localCtx)) }
+                        var portText by remember { mutableStateOf(HubConfigManager.getCustomDirectPort(localCtx).toString()) }
+                        var savedFeedback by remember { mutableStateOf(false) }
+
+                        MultiplayerServerPreset.entries.forEachIndexed { idx, preset ->
+                            val isSelected = preset == activeServer
+                            val groupTitle = serverGroupTitle(preset)
+                            val prevGroup =
+                                if (idx > 0) serverGroupTitle(MultiplayerServerPreset.entries[idx - 1]) else null
+                            if (groupTitle != prevGroup) {
+                                Text(
+                                    text = groupTitle,
+                                    color = visuals.accent,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Black,
+                                    letterSpacing = 0.8.sp,
+                                    modifier =
+                                        Modifier.padding(
+                                            top = if (idx == 0) 2.dp else 10.dp,
+                                            start = 2.dp,
+                                        ),
                                 )
+                            }
+                            val (presetPingText, presetPingColor) =
+                                if (preset.relayHost.isNotBlank()) {
+                                    formatPingBadge(
+                                        presetPings[preset.id],
+                                        isMeasuringPresetPings && preset.id !in presetPings,
+                                    )
+                                } else {
+                                    null to Color(0xFF94A3B8)
+                                }
+                            MobileTouchCard(
+                                icon = Icons.Default.Dns,
+                                iconTint = if (isSelected) visuals.accent else Color(0xFF94A3B8),
+                                title = preset.displayName,
+                                subtitle = preset.subtitle,
+                                badges = emptyList(),
+                                pingText = presetPingText,
+                                pingColor = presetPingColor,
+                                actionLabel = if (isSelected) "Ativo" else "Usar",
+                                accent = visuals.accent,
+                                surface =
+                                    if (isSelected) {
+                                        visuals.accent.copy(alpha = 0.22f)
+                                    } else {
+                                        visuals.cardSurface
+                                    },
+                                onClick = { onActivateServer(preset) },
+                            )
+                            if (preset == MultiplayerServerPreset.DIRECT_IP && isSelected) {
+                                Surface(
+                                    color = Color(0xCC0F172A),
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.2.dp, visuals.accent.copy(alpha = 0.7f)),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Text(
+                                            text = "Endereço do amigo ou servidor privado (deixe vazio para hospedar):",
+                                            color = Color(0xFFCBD5E1),
+                                            fontSize = 12.sp,
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            OutlinedTextField(
+                                                value = hostText,
+                                                onValueChange = {
+                                                    hostText = it
+                                                    savedFeedback = false
+                                                },
+                                                label = { Text("IP ou Host", fontSize = 11.sp) },
+                                                placeholder = { Text("ex: 192.168.15.78", fontSize = 11.sp) },
+                                                singleLine = true,
+                                                colors = multiplayerTextFieldColors(visuals),
+                                                modifier = Modifier.weight(1.7f),
+                                            )
+                                            OutlinedTextField(
+                                                value = portText,
+                                                onValueChange = {
+                                                    portText = it.filter { ch -> ch.isDigit() }.take(5)
+                                                    savedFeedback = false
+                                                },
+                                                label = { Text("Porta", fontSize = 11.sp) },
+                                                singleLine = true,
+                                                colors = multiplayerTextFieldColors(visuals),
+                                                modifier = Modifier.weight(0.9f),
+                                            )
+                                        }
+                                        Surface(
+                                            color = visuals.accent,
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier =
+                                                Modifier.fillMaxWidth().clickable {
+                                                    val parsedPort = portText.toIntOrNull() ?: 55435
+                                                    HubConfigManager.setCustomDirectHost(localCtx, hostText)
+                                                    HubConfigManager.setCustomDirectPort(localCtx, parsedPort)
+                                                    onDirectIpSaved(
+                                                        HubConfigManager.getCustomDirectHost(localCtx),
+                                                        HubConfigManager.getCustomDirectPort(localCtx),
+                                                    )
+                                                    savedFeedback = true
+                                                    onActivateServer(MultiplayerServerPreset.DIRECT_IP)
+                                                },
+                                        ) {
+                                            Text(
+                                                text = if (savedFeedback) "✓ IP salvo! Vá em Salas ou Criar" else "Salvar endereço direto",
+                                                color = Color(0xFF0A0D12),
+                                                fontWeight = FontWeight.Black,
+                                                fontSize = 12.sp,
+                                                modifier = Modifier.padding(vertical = 10.dp, horizontal = 14.dp),
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
 
@@ -1247,12 +2404,218 @@ private fun MultiplayerMobileTouchLayout(
 // SHARED BUILDING BLOCKS
 // =================================================================================================
 
+private fun roomBadgesFor(
+    room: MultiplayerRoom,
+    hasExact: Boolean,
+    visuals: HubThemeVisuals,
+): List<BadgeSpec> =
+    buildList {
+        if (room.isLan) {
+            add(BadgeSpec("REDE LOCAL", Color(0xFF1E3A8A), Color(0xFFBFDBFE)))
+        }
+        if (room.hasPassword || room.hasSpectatePassword) {
+            add(BadgeSpec("SENHA", Color(0xFF78350F), Color(0xFFFDE68A)))
+        }
+        if (hasExact) {
+            add(BadgeSpec("PRONTO", Color(0xFF065F46), Color(0xFFA7F3D0)))
+        } else {
+            add(BadgeSpec("BAIXAR", visuals.secondaryAccent.copy(alpha = 0.22f), visuals.secondaryAccent))
+        }
+    }
+
+private fun createCompatibilityBadge(systemId: String): BadgeSpec =
+    if (isNoSavestateSystem(systemId)) {
+        BadgeSpec("SEM SAVESTATE", Color(0xFF78350F), Color(0xFFFDE68A))
+    } else {
+        BadgeSpec("NETPLAY OK", Color(0xFF065F46), Color(0xFFA7F3D0))
+    }
+
+@Composable
+private fun NicknamePill(
+    nickname: String,
+    visuals: HubThemeVisuals,
+    onClick: () -> Unit,
+) {
+    Surface(
+        color = Color(0xCC111827),
+        shape = RoundedCornerShape(50),
+        border = BorderStroke(1.dp, visuals.accent.copy(alpha = 0.65f)),
+        modifier = Modifier.clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Default.Person,
+                contentDescription = "Alterar apelido",
+                tint = visuals.accent,
+                modifier = Modifier.size(14.dp),
+            )
+            Text(
+                text = nickname,
+                color = Color.White,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun RoomFilterChipsRow(
+    quickFilter: RoomQuickFilter,
+    sortByLowestPing: Boolean,
+    consoleFilter: String?,
+    availableConsoles: List<String>,
+    visuals: HubThemeVisuals,
+    onSelectQuickFilter: (RoomQuickFilter) -> Unit,
+    onToggleSortByLowestPing: () -> Unit,
+    onSelectConsoleFilter: (String?) -> Unit,
+) {
+    LazyRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        items(RoomQuickFilter.entries) { filter ->
+            val selected = quickFilter == filter && consoleFilter == null
+            FilterChipPill(
+                label = filter.label,
+                selected = selected || (quickFilter == filter && filter != RoomQuickFilter.ALL),
+                visuals = visuals,
+                onClick = {
+                    onSelectQuickFilter(filter)
+                    if (filter == RoomQuickFilter.ALL) {
+                        onSelectConsoleFilter(null)
+                    }
+                },
+            )
+        }
+        item {
+            FilterChipPill(
+                label = "Menor Ping",
+                selected = sortByLowestPing,
+                visuals = visuals,
+                onClick = onToggleSortByLowestPing,
+            )
+        }
+        items(availableConsoles) { consoleId ->
+            val selected = consoleFilter.equals(consoleId, ignoreCase = true)
+            FilterChipPill(
+                label = consoleId.uppercase(Locale.ROOT),
+                selected = selected,
+                visuals = visuals,
+                onClick = {
+                    onSelectConsoleFilter(if (selected) null else consoleId)
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ConsoleFilterChipsRow(
+    consoleFilter: String?,
+    availableConsoles: List<String>,
+    visuals: HubThemeVisuals,
+    onSelectConsoleFilter: (String?) -> Unit,
+) {
+    LazyRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        item {
+            FilterChipPill(
+                label = "Todos",
+                selected = consoleFilter == null,
+                visuals = visuals,
+                onClick = { onSelectConsoleFilter(null) },
+            )
+        }
+        items(availableConsoles) { consoleId ->
+            val selected = consoleFilter.equals(consoleId, ignoreCase = true)
+            FilterChipPill(
+                label = consoleId.uppercase(Locale.ROOT),
+                selected = selected,
+                visuals = visuals,
+                onClick = {
+                    onSelectConsoleFilter(if (selected) null else consoleId)
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun FilterChipPill(
+    label: String,
+    selected: Boolean,
+    visuals: HubThemeVisuals,
+    onClick: () -> Unit,
+) {
+    Surface(
+        color = if (selected) visuals.accent else Color(0xBB111827),
+        shape = RoundedCornerShape(50),
+        border = BorderStroke(1.dp, if (selected) Color.White else Color.White.copy(alpha = 0.2f)),
+        modifier = Modifier.clickable(onClick = onClick),
+    ) {
+        Text(
+            text = label,
+            color = if (selected) Color(0xFF0A0D12) else Color(0xFFE2E8F0),
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+        )
+    }
+}
+
+@Composable
+private fun CompactSearchField(
+    value: String,
+    placeholder: String,
+    visuals: HubThemeVisuals,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        placeholder = { Text(placeholder, fontSize = 12.sp, color = Color(0xFF94A3B8)) },
+        leadingIcon = {
+            Icon(
+                imageVector = Icons.Default.Search,
+                contentDescription = null,
+                tint = visuals.accent,
+                modifier = Modifier.size(16.dp),
+            )
+        },
+        singleLine = true,
+        colors = multiplayerTextFieldColors(visuals),
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun multiplayerTextFieldColors(visuals: HubThemeVisuals) =
+    OutlinedTextFieldDefaults.colors(
+        focusedTextColor = Color.White,
+        unfocusedTextColor = Color.White,
+        focusedBorderColor = visuals.accent,
+        unfocusedBorderColor = Color.White.copy(alpha = 0.25f),
+        focusedLabelColor = visuals.accent,
+        unfocusedLabelColor = Color(0xFF94A3B8),
+    )
+
 @Composable
 private fun ConsoleListRow(
     title: String,
     subtitle: String,
-    badge: String,
-    badgePositive: Boolean,
+    badges: List<BadgeSpec>,
+    pingText: String? = null,
+    pingColor: Color = Color(0xFF94A3B8),
     isSelected: Boolean,
     visuals: HubThemeVisuals,
     onClick: () -> Unit,
@@ -1262,6 +2625,7 @@ private fun ConsoleListRow(
         modifier =
             Modifier
                 .fillMaxWidth()
+                .nonFocusable()
                 .clip(shape)
                 .background(if (isSelected) visuals.accent.copy(alpha = 0.24f) else visuals.cardSurface)
                 .border(
@@ -1270,33 +2634,69 @@ private fun ConsoleListRow(
                     shape = shape,
                 )
                 .clickable(onClick = onClick)
-                .padding(horizontal = 12.dp, vertical = 7.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        Box(
+            modifier =
+                Modifier
+                    .width(4.dp)
+                    .height(28.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(if (isSelected) visuals.accent else Color.Transparent),
+        )
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 title,
                 color = Color.White,
-                fontSize = 13.5.sp,
+                fontSize = 14.5.sp,
                 fontWeight = FontWeight.ExtraBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(subtitle, color = Color(0xFFB4C2D6), fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                subtitle,
+                color = Color(0xFFB4C2D6),
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
-        if (badge.isNotEmpty()) {
-            Surface(
-                color = if (badgePositive) Color(0xFF065F46) else visuals.secondaryAccent.copy(alpha = 0.22f),
-                shape = RoundedCornerShape(50),
+        if (pingText != null || badges.isNotEmpty()) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = badge,
-                    color = if (badgePositive) Color(0xFFA7F3D0) else visuals.secondaryAccent,
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Black,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                )
+                if (pingText != null) {
+                    Surface(
+                        color = pingColor.copy(alpha = 0.18f),
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(0.75.dp, pingColor.copy(alpha = 0.6f)),
+                    ) {
+                        Text(
+                            text = pingText,
+                            color = pingColor,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Black,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                        )
+                    }
+                }
+                badges.forEach { badge ->
+                    Surface(
+                        color = badge.bgColor,
+                        shape = RoundedCornerShape(50),
+                    ) {
+                        Text(
+                            text = badge.text,
+                            color = badge.textColor,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Black,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                        )
+                    }
+                }
             }
         }
     }
@@ -1308,6 +2708,9 @@ private fun MobileTouchCard(
     iconTint: Color,
     title: String,
     subtitle: String,
+    badges: List<BadgeSpec>,
+    pingText: String? = null,
+    pingColor: Color = Color(0xFF94A3B8),
     actionLabel: String,
     accent: Color,
     surface: Color,
@@ -1322,12 +2725,15 @@ private fun MobileTouchCard(
                 .background(surface)
                 .border(1.dp, Color.White.copy(alpha = 0.14f), shape)
                 .clickable(onClick = onClick)
-                .padding(horizontal = 14.dp, vertical = 13.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Icon(icon, null, tint = iconTint, modifier = Modifier.size(24.dp))
-        Column(modifier = Modifier.weight(1f)) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
             Text(
                 title,
                 color = Color.White,
@@ -1343,6 +2749,42 @@ private fun MobileTouchCard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (pingText != null || badges.isNotEmpty()) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (pingText != null) {
+                        Surface(
+                            color = pingColor.copy(alpha = 0.18f),
+                            shape = RoundedCornerShape(50),
+                            border = BorderStroke(0.75.dp, pingColor.copy(alpha = 0.6f)),
+                        ) {
+                            Text(
+                                text = pingText,
+                                color = pingColor,
+                                fontSize = 8.5.sp,
+                                fontWeight = FontWeight.Black,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                    badges.forEach { badge ->
+                        Surface(
+                            color = badge.bgColor,
+                            shape = RoundedCornerShape(50),
+                        ) {
+                            Text(
+                                text = badge.text,
+                                color = badge.textColor,
+                                fontSize = 8.5.sp,
+                                fontWeight = FontWeight.Black,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                }
+            }
         }
         Surface(
             color = accent.copy(alpha = 0.22f),
@@ -1354,7 +2796,7 @@ private fun MobileTouchCard(
                 color = Color.White,
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.ExtraBold,
-                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
             )
         }
     }
@@ -1370,7 +2812,8 @@ private fun ConsolePrimaryActionButton(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .height(38.dp)
+                .height(42.dp)
+                .nonFocusable()
                 .clip(RoundedCornerShape(10.dp))
                 .background(accent)
                 .clickable(onClick = onClick)
@@ -1378,14 +2821,14 @@ private fun ConsolePrimaryActionButton(
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        GamepadButtonIcon(glyph = GamepadGlyph.A, size = 18.dp)
-        Spacer(modifier = Modifier.width(7.dp))
+        GamepadButtonIcon(glyph = GamepadGlyph.A, size = 19.dp)
+        Spacer(modifier = Modifier.width(8.dp))
         Text(
             label,
             color = Color(0xFF0A0D12),
-            fontSize = 12.sp,
+            fontSize = 12.5.sp,
             fontWeight = FontWeight.Black,
-            letterSpacing = 0.7.sp,
+            letterSpacing = 0.8.sp,
         )
     }
 }
@@ -1408,6 +2851,7 @@ private fun EmptyRoomsNotice(
     activeServer: MultiplayerServerPreset,
     visuals: HubThemeVisuals,
     onRefresh: () -> Unit,
+    focusableButton: Boolean = true,
 ) {
     Column(
         modifier = Modifier.fillMaxSize().padding(16.dp),
@@ -1425,7 +2869,12 @@ private fun EmptyRoomsNotice(
             color = visuals.accent.copy(alpha = 0.22f),
             shape = RoundedCornerShape(12.dp),
             border = BorderStroke(1.dp, visuals.accent),
-            modifier = Modifier.clickable(onClick = onRefresh),
+            modifier =
+                if (focusableButton) {
+                    Modifier.clickable(onClick = onRefresh)
+                } else {
+                    Modifier.nonFocusable().clickable(onClick = onRefresh)
+                },
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
@@ -1508,6 +2957,519 @@ private fun MultiplayerStatusAndProgress(
     }
 }
 
+private fun serverGroupTitle(preset: MultiplayerServerPreset): String =
+    when (preset) {
+        MultiplayerServerPreset.DEFAULT_SAO_PAULO,
+        MultiplayerServerPreset.RETROARCH_SOUTH_AMERICA_ALL,
+        MultiplayerServerPreset.SECONDARY_USA,
+        MultiplayerServerPreset.SECONDARY_EUROPE,
+        MultiplayerServerPreset.SECONDARY_ASIA,
+        MultiplayerServerPreset.GLOBAL_ALL,
+        -> "REDE RETROARCH (NETPLAY PÚBLICO)"
+
+        MultiplayerServerPreset.KAILLERA_SOUTH_AMERICA,
+        MultiplayerServerPreset.KAILLERA_PUBLIC,
+        MultiplayerServerPreset.KAILLERA_EUROPE,
+        MultiplayerServerPreset.KAILLERA_ASIA,
+        MultiplayerServerPreset.KAILLERA_ALL,
+        -> "REDE KAILLERA / EMULINKER (UDP PÚBLICO)"
+
+        MultiplayerServerPreset.PPSSPP_EAHUB,
+        MultiplayerServerPreset.PPSSPP_MGN,
+        MultiplayerServerPreset.PPSSPP_BRASIL,
+        MultiplayerServerPreset.PPSSPP_SPRAWL_BRASIL,
+        MultiplayerServerPreset.PPSSPP_NT_ARENA_BRASIL,
+        MultiplayerServerPreset.PPSSPP_SOCOM,
+        MultiplayerServerPreset.PPSSPP_PSI_HATE,
+        MultiplayerServerPreset.PPSSPP_ARENA_ANYWHERE,
+        MultiplayerServerPreset.PPSSPP_GAMES_NEXUS,
+        -> "REDE PSP AD-HOC (PPSSPP PÚBLICO)"
+
+        MultiplayerServerPreset.DIRECT_IP,
+        MultiplayerServerPreset.LOCAL_LAN,
+        -> "REDE PRIVADA & LOCAL"
+    }
+
+// =================================================================================================
+// D-PAD / TV & MOBILE MODALS
+// =================================================================================================
+
+@Composable
+private fun ModalActionButton(
+    label: String,
+    primary: Boolean,
+    enabled: Boolean = true,
+    accent: Color,
+    focusRequester: FocusRequester? = null,
+    onClick: () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val bgColor =
+        when {
+            !enabled -> Color(0xFF334155)
+            primary -> accent
+            focused -> Color(0xFF334155)
+            else -> Color(0xFF1E293B)
+        }
+    val textColor =
+        when {
+            !enabled -> Color(0xFF94A3B8)
+            primary -> Color(0xFF0A0D12)
+            else -> Color.White
+        }
+    val borderColor =
+        when {
+            focused -> Color.White
+            primary && enabled -> accent
+            else -> Color.White.copy(alpha = 0.25f)
+        }
+    var mod = Modifier.clip(RoundedCornerShape(10.dp))
+    if (focusRequester != null) {
+        mod = mod.focusRequester(focusRequester)
+    }
+    Surface(
+        color = bgColor,
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(if (focused) 2.dp else 1.dp, borderColor),
+        modifier =
+            mod
+                .onFocusChanged { focused = it.isFocused }
+                .focusable(enabled = enabled)
+                .onPreviewKeyEvent { ev ->
+                    if (!enabled) return@onPreviewKeyEvent false
+                    when (ev.key) {
+                        Key.ButtonA,
+                        Key.DirectionCenter,
+                        Key.Enter,
+                        Key.NumPadEnter,
+                        -> {
+                            if (ev.type == KeyEventType.KeyUp && !ev.nativeKeyEvent.isCanceled) {
+                                onClick()
+                            }
+                            true
+                        }
+                        else -> false
+                    }
+                }
+                .clickable(enabled = enabled, onClick = onClick),
+    ) {
+        Text(
+            text = label,
+            color = textColor,
+            fontWeight = if (primary) FontWeight.Black else FontWeight.Bold,
+            fontSize = 12.sp,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+        )
+    }
+}
+
+private fun Modifier.modalDismissKeyHandler(onDismiss: () -> Unit): Modifier =
+    onPreviewKeyEvent { event ->
+        when (event.key) {
+            Key.Back,
+            Key.Escape,
+            Key.ButtonB,
+            -> {
+                if (event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) {
+                    onDismiss()
+                }
+                true
+            }
+            else -> false
+        }
+    }
+
+@Composable
+private fun MultiplayerPasswordModal(
+    room: MultiplayerRoom,
+    visuals: HubThemeVisuals,
+    onConfirmPassword: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var password by remember(room.id) { mutableStateOf("") }
+    val fieldFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { fieldFocus.requestFocus() } }
+
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(24.dp)
+                    .modalDismissKeyHandler(onDismiss),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth(0.84f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xF5111827))
+                        .border(1.5.dp, visuals.accent, RoundedCornerShape(14.dp))
+                        .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = "SALA PROTEGIDA POR SENHA",
+                    color = visuals.accent,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Black,
+                )
+                Text(
+                    text = "${room.gameName} • Anfitrião: ${room.hostName}",
+                    color = Color.White,
+                    fontSize = 13.sp,
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it.take(127) },
+                    label = { Text("Digite a senha da sala", fontSize = 12.sp) },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    colors = multiplayerTextFieldColors(visuals),
+                    modifier = Modifier.fillMaxWidth().focusRequester(fieldFocus),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ModalActionButton(
+                        label = "CANCELAR",
+                        primary = false,
+                        accent = visuals.accent,
+                        onClick = onDismiss,
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    ModalActionButton(
+                        label = "ENTRAR",
+                        primary = true,
+                        enabled = password.isNotBlank(),
+                        accent = visuals.accent,
+                        onClick = { onConfirmPassword(password) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MultiplayerDirectIpModal(
+    initialHost: String,
+    initialPort: Int,
+    visuals: HubThemeVisuals,
+    onSave: (String, Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var hostText by remember { mutableStateOf(initialHost) }
+    var portText by remember { mutableStateOf(initialPort.toString()) }
+    val hostFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { hostFocus.requestFocus() } }
+
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(24.dp)
+                    .modalDismissKeyHandler(onDismiss),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth(0.84f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xF5111827))
+                        .border(1.5.dp, visuals.accent, RoundedCornerShape(14.dp))
+                        .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = "CONFIGURAR IP : PORTA",
+                    color = visuals.accent,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Black,
+                )
+                Text(
+                    text = "Informe o endereço IP/Host do amigo ou deixe vazio para hospedar como Host:",
+                    color = Color(0xFFCBD5E1),
+                    fontSize = 12.5.sp,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = hostText,
+                        onValueChange = { hostText = it.take(128) },
+                        label = { Text("IP ou Host", fontSize = 11.5.sp) },
+                        placeholder = { Text("ex: 192.168.15.78", fontSize = 11.5.sp) },
+                        singleLine = true,
+                        colors = multiplayerTextFieldColors(visuals),
+                        modifier = Modifier.weight(1.7f).focusRequester(hostFocus),
+                    )
+                    OutlinedTextField(
+                        value = portText,
+                        onValueChange = { portText = it.filter { ch -> ch.isDigit() }.take(5) },
+                        label = { Text("Porta", fontSize = 11.5.sp) },
+                        singleLine = true,
+                        colors = multiplayerTextFieldColors(visuals),
+                        modifier = Modifier.weight(0.9f),
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ModalActionButton(
+                        label = "CANCELAR",
+                        primary = false,
+                        accent = visuals.accent,
+                        onClick = onDismiss,
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    ModalActionButton(
+                        label = "SALVAR",
+                        primary = true,
+                        accent = visuals.accent,
+                        onClick = { onSave(hostText.trim(), portText.toIntOrNull() ?: 55435) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MultiplayerNicknameModal(
+    initialNickname: String,
+    visuals: HubThemeVisuals,
+    onSave: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var nickname by remember { mutableStateOf(initialNickname) }
+    val fieldFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { fieldFocus.requestFocus() } }
+
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(24.dp)
+                    .modalDismissKeyHandler(onDismiss),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth(0.84f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xF5111827))
+                        .border(1.5.dp, visuals.accent, RoundedCornerShape(14.dp))
+                        .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = "APELIDO DO JOGADOR",
+                    color = visuals.accent,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Black,
+                )
+                Text(
+                    text = "Nome exibido ao criar ou entrar em salas multiplayer:",
+                    color = Color(0xFFCBD5E1),
+                    fontSize = 12.5.sp,
+                )
+                OutlinedTextField(
+                    value = nickname,
+                    onValueChange = { nickname = it.take(32) },
+                    label = { Text("Seu apelido", fontSize = 12.sp) },
+                    singleLine = true,
+                    colors = multiplayerTextFieldColors(visuals),
+                    modifier = Modifier.fillMaxWidth().focusRequester(fieldFocus),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ModalActionButton(
+                        label = "CANCELAR",
+                        primary = false,
+                        accent = visuals.accent,
+                        onClick = onDismiss,
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    ModalActionButton(
+                        label = "SALVAR",
+                        primary = true,
+                        accent = visuals.accent,
+                        onClick = { onSave(nickname.trim()) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MultiplayerCreateOptionsModal(
+    initialPassword: String,
+    initialMaxPlayers: Int,
+    initialPpssppBuiltinServer: Boolean,
+    showMaxPlayersSelector: Boolean,
+    showPpssppBuiltinToggle: Boolean,
+    visuals: HubThemeVisuals,
+    onSave: (String, Int, Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var password by remember { mutableStateOf(initialPassword) }
+    var maxPlayers by remember { mutableIntStateOf(initialMaxPlayers.coerceIn(2, 4)) }
+    var ppssppBuiltin by remember { mutableStateOf(initialPpssppBuiltinServer) }
+    val primaryFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { primaryFocus.requestFocus() } }
+
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(24.dp)
+                    .modalDismissKeyHandler(onDismiss),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth(0.84f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xF5111827))
+                        .border(1.5.dp, visuals.accent, RoundedCornerShape(14.dp))
+                        .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = "OPÇÕES DA SALA",
+                    color = visuals.accent,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Black,
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it.take(127) },
+                    label = { Text("Senha da sala (opcional)", fontSize = 12.sp) },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    colors = multiplayerTextFieldColors(visuals),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (showMaxPlayersSelector) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "MÁXIMO DE JOGADORES (RETROARCH / LAN)",
+                            color = Color(0xFFCBD5E1),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(2, 3, 4).forEach { count ->
+                                ModalActionButton(
+                                    label = "$count JOGADORES",
+                                    primary = maxPlayers == count,
+                                    accent = visuals.accent,
+                                    onClick = { maxPlayers = count },
+                                )
+                            }
+                        }
+                    }
+                }
+                if (showPpssppBuiltinToggle) {
+                    var toggleFocused by remember { mutableStateOf(false) }
+                    Surface(
+                        color = Color(0x661E293B),
+                        shape = RoundedCornerShape(10.dp),
+                        border =
+                            BorderStroke(
+                                width = if (toggleFocused) 2.dp else 1.dp,
+                                color = if (toggleFocused) Color.White else Color.White.copy(alpha = 0.2f),
+                            ),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .onFocusChanged { toggleFocused = it.isFocused }
+                                .focusable()
+                                .onPreviewKeyEvent { ev ->
+                                    when (ev.key) {
+                                        Key.ButtonA,
+                                        Key.DirectionCenter,
+                                        Key.Enter,
+                                        -> {
+                                            if (ev.type == KeyEventType.KeyUp && !ev.nativeKeyEvent.isCanceled) {
+                                                ppssppBuiltin = !ppssppBuiltin
+                                            }
+                                            true
+                                        }
+                                        else -> false
+                                    }
+                                }
+                                .clickable { ppssppBuiltin = !ppssppBuiltin },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Servidor PPSSPP interno",
+                                    color = Color.White,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    text = "Hospedar servidor PRO Ad-Hoc neste dispositivo",
+                                    color = Color(0xFF94A3B8),
+                                    fontSize = 11.sp,
+                                )
+                            }
+                            Switch(
+                                checked = ppssppBuiltin,
+                                onCheckedChange = { ppssppBuiltin = it },
+                                colors =
+                                    SwitchDefaults.colors(
+                                        checkedThumbColor = Color(0xFF0A0D12),
+                                        checkedTrackColor = visuals.accent,
+                                    ),
+                            )
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ModalActionButton(
+                        label = "CANCELAR",
+                        primary = false,
+                        accent = visuals.accent,
+                        onClick = onDismiss,
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    ModalActionButton(
+                        label = "APLICAR",
+                        primary = true,
+                        accent = visuals.accent,
+                        focusRequester = primaryFocus,
+                        onClick = { onSave(password, maxPlayers, ppssppBuiltin) },
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun MultiplayerVersionConfirmModal(
     room: MultiplayerRoom,
@@ -1519,19 +3481,21 @@ private fun MultiplayerVersionConfirmModal(
 ) {
     val systemLabel = room.consoleId.uppercase(Locale.ROOT)
     val folderName = catalogMatch?.let { HubConfigManager.mapConsoleToFolderName(it.consoleId) }.orEmpty()
+    val primaryActionFocus = remember { FocusRequester() }
+
+    LaunchedEffect(isSearchingCatalog, catalogMatch) {
+        if (!isSearchingCatalog) {
+            runCatching { primaryActionFocus.requestFocus() }
+        }
+    }
+
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        val modalFocus = remember { FocusRequester() }
-        LaunchedEffect(Unit) { modalFocus.requestFocus() }
         Box(
-            Modifier.fillMaxWidth().padding(24.dp).focusRequester(modalFocus).focusable().onPreviewKeyEvent { event ->
-                when (event.nativeKeyEvent.keyCode) {
-                    KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BACK -> {
-                        if (event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) onDismiss()
-                        true
-                    }
-                    else -> false
-                }
-            },
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(24.dp)
+                    .modalDismissKeyHandler(onDismiss),
             contentAlignment = Alignment.Center,
         ) {
             Column(
@@ -1541,7 +3505,6 @@ private fun MultiplayerVersionConfirmModal(
                         .clip(RoundedCornerShape(12.dp))
                         .background(Color(0xF5111827))
                         .border(1.5.dp, visuals.accent, RoundedCornerShape(12.dp))
-                        .clickable(enabled = false, onClick = {})
                         .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -1576,41 +3539,64 @@ private fun MultiplayerVersionConfirmModal(
                 } else if (catalogMatch != null) {
                     Text(
                         text =
-                            "Arquivo localizado por nome: «${catalogMatch.filename}». " +
-                                "CRC e compatibilidade não verificados. " +
-                                "Deseja baixar para a pasta global ($folderName)?",
+                            if (catalogMatch.isDirectFromHost) {
+                                "ROM disponível diretamente do dispositivo de ${room.hostName}: «${catalogMatch.filename}». " +
+                                    "Deseja baixar para a pasta global ($folderName)?"
+                            } else {
+                                "Servidores públicos do RetroArch não enviam o arquivo da ROM. " +
+                                    "Versão localizada no catálogo integrado: «${catalogMatch.filename}». " +
+                                    "Deseja baixar para a pasta global ($folderName)?"
+                            },
                         color = Color(0xFFCBD5E1),
                         fontSize = 12.5.sp,
                     )
+                    val warning = catalogMatch.romsetWarning
+                    if (!warning.isNullOrBlank()) {
+                        Surface(
+                            color = Color(0x4478350F),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, Color(0xFFF59E0B)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Warning,
+                                    contentDescription = null,
+                                    tint = Color(0xFFFBBF24),
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = warning,
+                                    color = Color(0xFFFDE68A),
+                                    fontSize = 11.5.sp,
+                                    lineHeight = 16.sp,
+                                )
+                            }
+                        }
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            text = "CANCELAR",
-                            color = Color(0xFF94A3B8),
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp,
-                            modifier =
-                                Modifier.clickable(
-                                    onClick = onDismiss,
-                                ).padding(horizontal = 14.dp, vertical = 8.dp),
+                        ModalActionButton(
+                            label = "CANCELAR",
+                            primary = false,
+                            accent = visuals.accent,
+                            onClick = onDismiss,
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Surface(
-                            color = visuals.accent,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.clickable { onConfirmDownload(catalogMatch) },
-                        ) {
-                            Text(
-                                text = "BAIXAR VERSÃO",
-                                color = Color(0xFF0A0D12),
-                                fontWeight = FontWeight.Black,
-                                fontSize = 12.sp,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                            )
-                        }
+                        ModalActionButton(
+                            label = if (catalogMatch.isDirectFromHost) "BAIXAR DO HOST" else "BAIXAR VERSÃO",
+                            primary = true,
+                            accent = visuals.accent,
+                            focusRequester = primaryActionFocus,
+                            onClick = { onConfirmDownload(catalogMatch) },
+                        )
                     }
                 } else {
                     Text(
@@ -1621,19 +3607,13 @@ private fun MultiplayerVersionConfirmModal(
                         fontSize = 12.sp,
                     )
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        Surface(
-                            color = Color(0xFF334155),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.clickable(onClick = onDismiss),
-                        ) {
-                            Text(
-                                "FECHAR",
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                            )
-                        }
+                        ModalActionButton(
+                            label = "FECHAR",
+                            primary = false,
+                            accent = visuals.accent,
+                            focusRequester = primaryActionFocus,
+                            onClick = onDismiss,
+                        )
                     }
                 }
             }

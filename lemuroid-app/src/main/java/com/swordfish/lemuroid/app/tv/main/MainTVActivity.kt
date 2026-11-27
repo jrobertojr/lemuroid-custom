@@ -40,6 +40,7 @@ import com.swordfish.lemuroid.app.shared.hub.MultiplayerHubScreen
 import com.swordfish.lemuroid.app.shared.library.LibraryIndexScheduler
 import com.swordfish.lemuroid.app.shared.main.BusyActivity
 import com.swordfish.lemuroid.app.shared.main.GameLaunchTaskHandler
+import com.swordfish.lemuroid.app.shared.settings.StorageFrameworkPickerLauncher
 import com.swordfish.lemuroid.app.tv.channel.ChannelUpdateWork
 import com.swordfish.lemuroid.app.tv.favorites.TVFavoritesFragment
 import com.swordfish.lemuroid.app.tv.folderpicker.TVFolderPickerLauncher
@@ -128,6 +129,11 @@ class MainTVActivity : BaseTVActivity(), BusyActivity, DescriptionScrollHost {
 
         val factory = MainTVViewModel.Factory(applicationContext)
         mainViewModel = ViewModelProvider(this, factory).get(MainTVViewModel::class.java)
+
+        HubConfigManager.bindDatabase(retrogradeDb)
+        launchOnState(Lifecycle.State.CREATED) {
+            HubConfigManager.ensureIndexedGamesLoaded(retrogradeDb)
+        }
 
         launchOnState(Lifecycle.State.CREATED) {
             mainViewModel?.inProgress?.safeCollect {
@@ -289,7 +295,11 @@ class MainTVActivity : BaseTVActivity(), BusyActivity, DescriptionScrollHost {
                                                 activeFrontendTheme.value = chosen
                                             },
                                             onPickGlobalFolder = {
-                                                TVFolderPickerLauncher.pickFolder(this@MainTVActivity)
+                                                if (TVHelper.isSAFSupported(this@MainTVActivity)) {
+                                                    StorageFrameworkPickerLauncher.pickFolder(this@MainTVActivity)
+                                                } else {
+                                                    TVFolderPickerLauncher.pickFolder(this@MainTVActivity)
+                                                }
                                             },
                                             onSyncLibrary = {
                                                 LibraryIndexScheduler.scheduleLibrarySync(applicationContext)
@@ -336,7 +346,7 @@ class MainTVActivity : BaseTVActivity(), BusyActivity, DescriptionScrollHost {
                                         MultiplayerHubScreen(
                                             activeTheme = activeFrontendTheme.value,
                                             localGames = allGames,
-                                            onLaunchGame = { game -> gameInteractor.onGamePlay(game) },
+                                            onLaunchGame = { game, token -> gameInteractor.onGamePlay(game, token) },
                                             onBackToHub = { activeHubSection.value = TVHubSection.HUB },
                                             isTvMode = true,
                                         )

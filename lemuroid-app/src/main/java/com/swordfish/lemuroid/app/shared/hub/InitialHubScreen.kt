@@ -15,6 +15,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -132,9 +134,11 @@ fun InitialHubScreen(
     val visuals = remember(activeTheme) { HubConfigManager.visualsFor(activeTheme) }
     val activeServer = remember(context) { HubConfigManager.getSelectedMultiplayerServer(context) }
 
-    var showSplash by remember { mutableStateOf(!videoGameSplashShownInProcess) }
+    var showSplash by rememberSaveable { mutableStateOf(!videoGameSplashShownInProcess) }
     LaunchedEffect(showSplash) {
-        if (showSplash) {
+        if (videoGameSplashShownInProcess && showSplash) {
+            showSplash = false
+        } else if (showSplash) {
             kotlinx.coroutines.delay(1450L)
             videoGameSplashShownInProcess = true
             showSplash = false
@@ -147,6 +151,8 @@ fun InitialHubScreen(
     var updateProgressText by remember { mutableStateOf<String?>(null) }
 
     var selectedCardIndex by rememberSaveable { mutableIntStateOf(0) }
+    var focusedRow by rememberSaveable { mutableIntStateOf(1) } // 0 = top bar, 1 = cards
+    var topBarFocusIndex by rememberSaveable { mutableIntStateOf(0) } // 0 = Configurações, 1 = Sair
     var overlayState by rememberSaveable { mutableStateOf(HubOverlayState.NONE) }
     var settingsMenuIndex by rememberSaveable { mutableIntStateOf(0) }
     var themePickerIndex by rememberSaveable(activeTheme) {
@@ -202,6 +208,9 @@ fun InitialHubScreen(
                 if (info.isNewer) {
                     syncCompletedNotice = "Nova versão ${info.tagName} encontrada! Iniciando download..."
                     handleCheckOrInstallUpdate()
+                } else if (info.hasIncompatibleAssets) {
+                    syncCompletedNotice =
+                        "Nenhum APK compatível encontrado para a arquitetura deste dispositivo."
                 } else {
                     syncCompletedNotice =
                         "Você já está na versão mais recente (v${GitHubReleaseUpdater.currentInstalledVersion()})."
@@ -241,7 +250,14 @@ fun InitialHubScreen(
         }
     }
 
-    BackHandler(enabled = overlayState != HubOverlayState.NONE) { overlayState = HubOverlayState.NONE }
+    BackHandler(enabled = overlayState != HubOverlayState.NONE) {
+        overlayState =
+            when (overlayState) {
+                HubOverlayState.THEME_PICKER -> HubOverlayState.SETTINGS_MENU
+                HubOverlayState.SETTINGS_MENU -> HubOverlayState.NONE
+                HubOverlayState.NONE -> HubOverlayState.NONE
+            }
+    }
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(initialOpenSettings) {
         if (initialOpenSettings) {
@@ -329,6 +345,7 @@ fun InitialHubScreen(
                 .focusRequester(focusRequester)
                 .focusable()
                 .onPreviewKeyEvent { keyEvent ->
+                    if (showSplash) return@onPreviewKeyEvent true
                     val actionKey = keyEvent.nativeKeyEvent.keyCode in setOf(
                         KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_BUTTON_A,
                         KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BUTTON_START,
@@ -415,18 +432,38 @@ fun InitialHubScreen(
                         }
 
                         HubOverlayState.NONE -> {
+                            val topBarItemCount = if (onRequestExit != null) 2 else 1
                             when (code) {
-                                KeyEvent.KEYCODE_DPAD_LEFT,
-                                KeyEvent.KEYCODE_DPAD_UP,
-                                -> {
-                                    selectedCardIndex = (selectedCardIndex - 1 + cards.size) % cards.size
+                                KeyEvent.KEYCODE_DPAD_UP -> {
+                                    if (focusedRow == 1) {
+                                        focusedRow = 0
+                                        topBarFocusIndex = topBarFocusIndex.coerceIn(0, topBarItemCount - 1)
+                                        FrontendSoundEngine.playNavigate(context, activeTheme)
+                                    }
+                                    true
+                                }
+                                KeyEvent.KEYCODE_DPAD_DOWN -> {
+                                    if (focusedRow == 0) {
+                                        focusedRow = 1
+                                        FrontendSoundEngine.playNavigate(context, activeTheme)
+                                    }
+                                    true
+                                }
+                                KeyEvent.KEYCODE_DPAD_LEFT -> {
+                                    if (focusedRow == 0) {
+                                        topBarFocusIndex = (topBarFocusIndex - 1 + topBarItemCount) % topBarItemCount
+                                    } else {
+                                        selectedCardIndex = (selectedCardIndex - 1 + cards.size) % cards.size
+                                    }
                                     FrontendSoundEngine.playNavigate(context, activeTheme)
                                     true
                                 }
-                                KeyEvent.KEYCODE_DPAD_RIGHT,
-                                KeyEvent.KEYCODE_DPAD_DOWN,
-                                -> {
-                                    selectedCardIndex = (selectedCardIndex + 1) % cards.size
+                                KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                                    if (focusedRow == 0) {
+                                        topBarFocusIndex = (topBarFocusIndex + 1) % topBarItemCount
+                                    } else {
+                                        selectedCardIndex = (selectedCardIndex + 1) % cards.size
+                                    }
                                     FrontendSoundEngine.playNavigate(context, activeTheme)
                                     true
                                 }
@@ -434,7 +471,18 @@ fun InitialHubScreen(
                                 KeyEvent.KEYCODE_ENTER,
                                 KeyEvent.KEYCODE_BUTTON_A,
                                 -> {
-                                    openModule(cards[selectedCardIndex].module)
+                                    if (focusedRow == 0) {
+                                        if (topBarFocusIndex == 0 || onRequestExit == null) {
+                                            settingsMenuIndex = 0
+                                            overlayState = HubOverlayState.SETTINGS_MENU
+                                            FrontendSoundEngine.playConfirm(context, activeTheme)
+                                        } else {
+                                            FrontendSoundEngine.playConfirm(context, activeTheme)
+                                            onRequestExit()
+                                        }
+                                    } else {
+                                        openModule(cards[selectedCardIndex].module)
+                                    }
                                     true
                                 }
                                 KeyEvent.KEYCODE_BUTTON_SELECT -> {
@@ -516,13 +564,28 @@ fun InitialHubScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         val cfgShape = RoundedCornerShape(10.dp)
+                        val isCfgFocused =
+                            overlayState == HubOverlayState.NONE && focusedRow == 0 && topBarFocusIndex == 0
                         Row(
                             modifier =
                                 Modifier
+                                    .graphicsLayer {
+                                        val s = if (isCfgFocused) 1.06f else 1f
+                                        scaleX = s
+                                        scaleY = s
+                                    }
                                     .clip(cfgShape)
-                                    .background(Color(0xCC101520))
-                                    .border(1.2.dp, visuals.accent.copy(alpha = 0.55f), cfgShape)
+                                    .background(
+                                        if (isCfgFocused) visuals.accent.copy(alpha = 0.28f) else Color(0xCC101520),
+                                    )
+                                    .border(
+                                        width = if (isCfgFocused) 2.4.dp else 1.2.dp,
+                                        color = if (isCfgFocused) Color.White else visuals.accent.copy(alpha = 0.55f),
+                                        shape = cfgShape,
+                                    )
                                     .clickable {
+                                        focusedRow = 0
+                                        topBarFocusIndex = 0
                                         settingsMenuIndex = 0
                                         overlayState = HubOverlayState.SETTINGS_MENU
                                     }
@@ -533,7 +596,7 @@ fun InitialHubScreen(
                             Icon(
                                 imageVector = Icons.Default.Settings,
                                 contentDescription = "Configurações",
-                                tint = visuals.accent,
+                                tint = if (isCfgFocused) Color.White else visuals.accent,
                                 modifier = Modifier.size(17.dp),
                             )
                             if (isLandscape) {
@@ -548,13 +611,30 @@ fun InitialHubScreen(
                         }
 
                         if (onRequestExit != null) {
+                            val isExitFocused =
+                                overlayState == HubOverlayState.NONE && focusedRow == 0 && topBarFocusIndex == 1
                             Row(
                                 modifier =
                                     Modifier
+                                        .graphicsLayer {
+                                            val s = if (isExitFocused) 1.06f else 1f
+                                            scaleX = s
+                                            scaleY = s
+                                        }
                                         .clip(cfgShape)
-                                        .background(Color(0xCC241014))
-                                        .border(1.2.dp, Color(0x99FF5252), cfgShape)
-                                        .clickable { onRequestExit() }
+                                        .background(
+                                            if (isExitFocused) Color(0xE65C1920) else Color(0xCC241014),
+                                        )
+                                        .border(
+                                            width = if (isExitFocused) 2.4.dp else 1.2.dp,
+                                            color = if (isExitFocused) Color.White else Color(0x99FF5252),
+                                            shape = cfgShape,
+                                        )
+                                        .clickable {
+                                            focusedRow = 0
+                                            topBarFocusIndex = 1
+                                            onRequestExit()
+                                        }
                                         .padding(horizontal = 13.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -562,7 +642,7 @@ fun InitialHubScreen(
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.ExitToApp,
                                     contentDescription = "Sair",
-                                    tint = Color(0xFFFF6B6B),
+                                    tint = if (isExitFocused) Color.White else Color(0xFFFF6B6B),
                                     modifier = Modifier.size(17.dp),
                                 )
                                 Text(
@@ -592,8 +672,9 @@ fun InitialHubScreen(
                             HubSystemCard(
                                 spec = spec,
                                 visuals = visuals,
-                                isSelected = idx == selectedCardIndex,
+                                isSelected = focusedRow == 1 && idx == selectedCardIndex,
                                 onClick = {
+                                    focusedRow = 1
                                     selectedCardIndex = idx
                                     openModule(spec.module)
                                 },
@@ -617,8 +698,9 @@ fun InitialHubScreen(
                             HubSystemCard(
                                 spec = spec,
                                 visuals = visuals,
-                                isSelected = idx == selectedCardIndex,
+                                isSelected = focusedRow == 1 && idx == selectedCardIndex,
                                 onClick = {
+                                    focusedRow = 1
                                     selectedCardIndex = idx
                                     openModule(spec.module)
                                 },
@@ -940,10 +1022,12 @@ private fun HubSettingsMenuOverlay(
             modifier =
                 Modifier
                     .fillMaxWidth(0.74f)
+                    .padding(vertical = 12.dp)
                     .clip(RoundedCornerShape(20.dp))
                     .background(Color(0xF5111622))
                     .border(1.5.dp, visuals.accent.copy(alpha = 0.65f), RoundedCornerShape(20.dp))
                     .clickable(enabled = false, onClick = {})
+                    .verticalScroll(rememberScrollState())
                     .padding(22.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {

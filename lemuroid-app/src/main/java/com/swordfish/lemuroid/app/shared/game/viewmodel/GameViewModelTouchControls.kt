@@ -51,6 +51,23 @@ class GameViewModelTouchControls(
     private val hapticFeedbackMode = MutableStateFlow(HapticFeedbackMode.NONE)
 
     private var loadingMenuJob: Job? = null
+    private var lastMpSessionRef: com.swordfish.lemuroid.app.shared.hub.NetplaySessionHandle? = null
+    private var mpTouchUp = false
+    private var mpTouchDown = false
+    private var mpTouchLeft = false
+    private var mpTouchRight = false
+
+    private fun activeNetplay(): com.swordfish.lemuroid.app.shared.hub.NetplaySessionHandle? {
+        val mp = activeMultiplayerSession?.takeIf { it.isPeerConnected || it.isConnecting }
+        if (lastMpSessionRef !== mp) {
+            lastMpSessionRef = mp
+            mpTouchUp = false
+            mpTouchDown = false
+            mpTouchLeft = false
+            mpTouchRight = false
+        }
+        return mp
+    }
 
     override fun onCreate(owner: LifecycleOwner) {
         owner.launchOnState(Lifecycle.State.CREATED) {
@@ -176,7 +193,51 @@ class GameViewModelTouchControls(
             return
         }
         val action = if (event.pressed) KeyEvent.ACTION_DOWN else KeyEvent.ACTION_UP
+        val mp = activeNetplay()
+        if (mp != null && mp.isGameplayKey(event.id)) {
+            if (!mp.isPlayingLocally) {
+                return
+            }
+            mp.sendLocalKey(action, event.id)
+            if (!mp.handlesLocalInputInjection) {
+                retroGameView.retroGameView?.sendKeyEvent(action, event.id, mp.localPortIndex)
+            }
+            return
+        }
+        if (mp != null) {
+            if (mp.isPlayingLocally && !mp.handlesLocalInputInjection) {
+                retroGameView.retroGameView?.sendKeyEvent(action, event.id, mp.localPortIndex)
+            }
+            return
+        }
         retroGameView.retroGameView?.sendKeyEvent(action, event.id)
+    }
+
+    private fun syncTouchDigitalDirection(
+        mp: com.swordfish.lemuroid.app.shared.hub.NetplaySessionHandle,
+        xAxis: Float,
+        yAxis: Float,
+    ) {
+        val upNow = yAxis < -TOUCH_DIGITAL_DIRECTION_THRESHOLD
+        val downNow = yAxis > TOUCH_DIGITAL_DIRECTION_THRESHOLD
+        val leftNow = xAxis < -TOUCH_DIGITAL_DIRECTION_THRESHOLD
+        val rightNow = xAxis > TOUCH_DIGITAL_DIRECTION_THRESHOLD
+
+        fun sync(was: Boolean, now: Boolean, keyCode: Int): Boolean {
+            if (was != now) {
+                val act = if (now) KeyEvent.ACTION_DOWN else KeyEvent.ACTION_UP
+                mp.sendLocalKey(act, keyCode)
+                if (mp.localPortIndex > 0 && !mp.handlesLocalInputInjection) {
+                    retroGameView.retroGameView?.sendKeyEvent(act, keyCode, mp.localPortIndex)
+                }
+            }
+            return now
+        }
+
+        mpTouchUp = sync(mpTouchUp, upNow, KeyEvent.KEYCODE_DPAD_UP)
+        mpTouchDown = sync(mpTouchDown, downNow, KeyEvent.KEYCODE_DPAD_DOWN)
+        mpTouchLeft = sync(mpTouchLeft, leftNow, KeyEvent.KEYCODE_DPAD_LEFT)
+        mpTouchRight = sync(mpTouchRight, rightNow, KeyEvent.KEYCODE_DPAD_RIGHT)
     }
 
     private fun handleVirtualInputDirection(
@@ -184,47 +245,90 @@ class GameViewModelTouchControls(
         xAxis: Float,
         yAxis: Float,
     ) {
+        val mp = activeNetplay()
+        val mpActive = mp != null
+        if (mpActive && !mp!!.isPlayingLocally) {
+            return
+        }
+        val port = if (mpActive) mp!!.localPortIndex else 0
+        val injectLocally = mp?.handlesLocalInputInjection != true
+
         when (id) {
             ComposeTouchLayouts.MOTION_SOURCE_DPAD -> {
-                retroGameView.retroGameView?.sendMotionEvent(GLRetroView.MOTION_SOURCE_DPAD, xAxis, yAxis)
+                if (mpActive) {
+                    syncTouchDigitalDirection(mp!!, xAxis, yAxis)
+                }
+                if (injectLocally) {
+                    retroGameView.retroGameView?.sendMotionEvent(GLRetroView.MOTION_SOURCE_DPAD, xAxis, yAxis, port)
+                }
             }
 
             ComposeTouchLayouts.MOTION_SOURCE_LEFT_STICK -> {
-                retroGameView.retroGameView?.sendMotionEvent(
-                    MOTION_SOURCE_ANALOG_LEFT,
-                    xAxis,
-                    yAxis,
-                )
+                if (mpActive) {
+                    syncTouchDigitalDirection(mp!!, xAxis, yAxis)
+                    mp.sendLocalAnalog(MOTION_SOURCE_ANALOG_LEFT, xAxis, yAxis)
+                }
+                if (injectLocally) {
+                    retroGameView.retroGameView?.sendMotionEvent(
+                        MOTION_SOURCE_ANALOG_LEFT,
+                        xAxis,
+                        yAxis,
+                        port,
+                    )
+                }
             }
 
             ComposeTouchLayouts.MOTION_SOURCE_RIGHT_STICK -> {
-                retroGameView.retroGameView?.sendMotionEvent(
-                    MOTION_SOURCE_ANALOG_RIGHT,
-                    xAxis,
-                    yAxis,
-                )
+                if (mpActive) {
+                    mp!!.sendLocalAnalog(MOTION_SOURCE_ANALOG_RIGHT, xAxis, yAxis)
+                }
+                if (injectLocally) {
+                    retroGameView.retroGameView?.sendMotionEvent(
+                        MOTION_SOURCE_ANALOG_RIGHT,
+                        xAxis,
+                        yAxis,
+                        port,
+                    )
+                }
             }
 
             ComposeTouchLayouts.MOTION_SOURCE_DPAD_AND_LEFT_STICK -> {
-                retroGameView.retroGameView?.sendMotionEvent(
-                    MOTION_SOURCE_ANALOG_LEFT,
-                    xAxis,
-                    yAxis,
-                )
-                retroGameView.retroGameView?.sendMotionEvent(MOTION_SOURCE_DPAD, xAxis, yAxis)
+                if (mpActive) {
+                    syncTouchDigitalDirection(mp!!, xAxis, yAxis)
+                    mp.sendLocalAnalog(MOTION_SOURCE_ANALOG_LEFT, xAxis, yAxis)
+                }
+                if (injectLocally) {
+                    retroGameView.retroGameView?.sendMotionEvent(
+                        MOTION_SOURCE_ANALOG_LEFT,
+                        xAxis,
+                        yAxis,
+                        port,
+                    )
+                    retroGameView.retroGameView?.sendMotionEvent(MOTION_SOURCE_DPAD, xAxis, yAxis, port)
+                }
             }
 
             ComposeTouchLayouts.MOTION_SOURCE_RIGHT_DPAD -> {
-                retroGameView.retroGameView?.sendMotionEvent(
-                    MOTION_SOURCE_ANALOG_RIGHT,
-                    xAxis,
-                    yAxis,
-                )
+                if (mpActive) {
+                    mp!!.sendLocalAnalog(MOTION_SOURCE_ANALOG_RIGHT, xAxis, yAxis)
+                }
+                if (injectLocally) {
+                    retroGameView.retroGameView?.sendMotionEvent(
+                        MOTION_SOURCE_ANALOG_RIGHT,
+                        xAxis,
+                        yAxis,
+                        port,
+                    )
+                }
             }
         }
     }
 
     companion object {
         const val MENU_LOADING_ANIMATION_MILLIS = 500
+        private const val TOUCH_DIGITAL_DIRECTION_THRESHOLD = 0.38f
+
+        @Volatile
+        var activeMultiplayerSession: com.swordfish.lemuroid.app.shared.hub.NetplaySessionHandle? = null
     }
 }

@@ -1,0 +1,1162 @@
+package com.swordfish.lemuroid.app.shared.hub
+
+import android.view.KeyEvent
+import com.swordfish.libretrodroid.GLRetroView
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import timber.log.Timber
+import java.io.ByteArrayOutputStream
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.SocketTimeoutException
+import java.net.URL
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+
+data class KailleraServerInfo(
+    val name: String,
+    val host: String,
+    val port: Int,
+    val usersText: String,
+    val gameCount: Int,
+    val version: String,
+    val location: String,
+)
+
+/**
+ * Kaillera / EmuLinker v0.83 open UDP protocol client for server discovery,
+ * room listing, and live 2+ player joypad synchronization.
+ */
+object KailleraDirectoryClient {
+    private const val MASTER_LIST_URL = "http://kaillera.com/raw_server_list2.php?version=0.9"
+    private const val FALLBACK_MASTER_URL = "http://www.kaillera.com/raw_server_list2.php?version=0.9"
+
+    suspend fun fetchPublicServers(): List<KailleraServerInfo> =
+        withContext(Dispatchers.IO) {
+            val urls = listOf(MASTER_LIST_URL, FALLBACK_MASTER_URL)
+            for (urlStr in urls) {
+                val parsed =
+                    runCatching {
+                        val conn =
+                            (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                                connectTimeout = 7_000
+                                readTimeout = 9_000
+                                setRequestProperty("User-Agent", "Kaillera/0.9")
+                            }
+                        val body =
+                            try {
+                                if (conn.responseCode !in 200..299) {
+                                    throw IllegalStateException("HTTP ${conn.responseCode}")
+                                }
+                                conn.inputStream.bufferedReader(Charsets.ISO_8859_1).use { it.readText() }
+                            } finally {
+                                conn.disconnect()
+                            }
+                        parseMasterList(body)
+                    }.getOrNull()
+                if (!parsed.isNullOrEmpty()) return@withContext parsed
+            }
+            emptyList()
+        }
+
+    fun pickBestHostServer(servers: List<KailleraServerInfo>): KailleraServerInfo? {
+        val publicServers =
+            servers.filter { s ->
+                !s.host.startsWith("192.168.") &&
+                    !s.host.startsWith("10.") &&
+                    !s.host.startsWith("127.")
+            }
+        val preferredLocs = listOf("brazil", "brasil", "peru", "south", "chile", "arg", "usa", "us", "atlanta", "canada")
+        return publicServers.firstOrNull { s ->
+            val loc = s.location.lowercase(Locale.ROOT)
+            preferredLocs.any { it in loc }
+        } ?: publicServers.firstOrNull()
+    }
+
+    enum class RegionFilter {
+        SOUTH_AMERICA,
+        AMERICAS_EUROPE,
+        EUROPE,
+        ASIA,
+        ALL,
+    }
+
+    internal fun isSouthAmericaServer(server: KailleraServerInfo): Boolean {
+        val loc = "${server.location} ${server.name}".lowercase(Locale.ROOT)
+        return listOf(
+            "brazil",
+            "brasil",
+            "sao paulo",
+            "são paulo",
+            "curitiba",
+            "fortaleza",
+            "argentina",
+            "buenos aires",
+            "chile",
+            "santiago",
+            "peru",
+            "lima",
+            "colombia",
+            "bogota",
+            "uruguay",
+            "paraguay",
+            "ecuador",
+            "venezuela",
+            "bolivia",
+            "south america",
+            "america do sul",
+            "américa do sul",
+            "latam",
+            "mexico",
+            "méxico",
+        ).any { it in loc }
+    }
+
+    internal fun isEuropeServer(server: KailleraServerInfo): Boolean {
+        val loc = "${server.location} ${server.name}".lowercase(Locale.ROOT)
+        return listOf(
+            "europe",
+            "europa",
+            "united kingdom",
+            "london",
+            "england",
+            "france",
+            "paris",
+            "germany",
+            "frankfurt",
+            "berlin",
+            "spain",
+            "madrid",
+            "barcelona",
+            "italy",
+            "milan",
+            "rome",
+            "poland",
+            "warsaw",
+            "netherlands",
+            "amsterdam",
+            "sweden",
+            "stockholm",
+            "portugal",
+            "lisbon",
+            "russia",
+            "moscow",
+            "czech",
+            "belgium",
+            "austria",
+            "switzerland",
+            "finland",
+            "norway",
+            "greece",
+            "ireland",
+            "romania",
+            "hungary",
+            "ukraine",
+            "turkey",
+            " uk",
+            "(uk)",
+        ).any { it in loc }
+    }
+
+    internal fun isAsiaServer(server: KailleraServerInfo): Boolean {
+        val loc = "${server.location} ${server.name}".lowercase(Locale.ROOT)
+        return listOf(
+            "korea",
+            "china",
+            "guangzhou",
+            "beijing",
+            "shanghai",
+            "vietnam",
+            "japan",
+            "tokyo",
+            "singapore",
+            "taiwan",
+            "hk",
+            "asia",
+            "kfs",
+            "kaixin",
+            "natsu",
+        ).any { it in loc }
+    }
+
+    suspend fun fetchActiveRooms(region: RegionFilter = RegionFilter.AMERICAS_EUROPE): Result<List<MultiplayerRoom>> =
+        withContext(Dispatchers.IO) {
+            try {
+                val servers = fetchPublicServers()
+                if (servers.isEmpty()) {
+                    return@withContext Result.failure(IllegalStateException("Lista de servidores Kaillera indisponível."))
+                }
+                val regionServers =
+                    servers.filter { s ->
+                        !s.host.startsWith("192.168.") &&
+                            !s.host.startsWith("10.") &&
+                            !s.host.startsWith("127.") &&
+                            when (region) {
+                                RegionFilter.SOUTH_AMERICA -> isSouthAmericaServer(s)
+                                RegionFilter.EUROPE -> isEuropeServer(s)
+                                RegionFilter.ASIA -> isAsiaServer(s)
+                                RegionFilter.AMERICAS_EUROPE -> !isAsiaServer(s)
+                                RegionFilter.ALL -> true
+                            }
+                    }
+                val withGames = regionServers.filter { it.gameCount > 0 }.sortedByDescending { it.gameCount }
+                val candidates =
+                    if (withGames.size >= 10) {
+                        withGames.take(10)
+                    } else {
+                        val fallbackOnline = regionServers.filter { it.gameCount <= 0 }
+                        (withGames + fallbackOnline).take(10)
+                    }
+                val rooms =
+                    coroutineScope {
+                        candidates.map { srv ->
+                            async(Dispatchers.IO) {
+                                runCatching { queryServerRooms(srv) }.getOrDefault(emptyList())
+                            }
+                        }.awaitAll().flatten()
+                    }
+                val sorted =
+                    rooms
+                        .distinctBy { it.id }
+                        .sortedBy { it.pingMs ?: Int.MAX_VALUE }
+                        .take(50)
+                Result.success(sorted)
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+    private fun parseMasterList(text: String): List<KailleraServerInfo> {
+        val lines = text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+        val list = mutableListOf<KailleraServerInfo>()
+        var i = 0
+        while (i + 1 < lines.size) {
+            val name = lines[i]
+            val meta = lines[i + 1]
+            i += 2
+            val parts = meta.split(';')
+            if (parts.size < 5) continue
+            val hostPort = parts[0].split(':')
+            if (hostPort.size != 2) continue
+            val host = hostPort[0].trim()
+            val port = hostPort[1].trim().toIntOrNull() ?: continue
+            val users = parts[1].trim()
+            val games = parts[2].trim().toIntOrNull() ?: 0
+            val version = parts[3].trim()
+            val location = parts[4].trim()
+            list += KailleraServerInfo(name, host, port, users, games, version, location)
+        }
+        return list
+    }
+
+    private fun queryServerRooms(server: KailleraServerInfo): List<MultiplayerRoom> {
+        val addr = InetAddress.getByName(server.host)
+        DatagramSocket().use { sock ->
+            sock.soTimeout = 2_200
+            val hello = "HELLO0.83\u0000".toByteArray(Charsets.ISO_8859_1)
+            val t0 = System.nanoTime()
+            sock.send(DatagramPacket(hello, hello.size, addr, server.port))
+            val buf = ByteArray(8192)
+            val respPkt = DatagramPacket(buf, buf.size)
+            sock.receive(respPkt)
+            val measuredPingMs = ((System.nanoTime() - t0) / 1_000_000L).toInt().coerceAtLeast(1)
+            val respStr = String(respPkt.data, 0, respPkt.length, Charsets.ISO_8859_1)
+            if (!respStr.startsWith("HELLOD00D")) return emptyList()
+            val gamePort = respStr.removePrefix("HELLOD00D").substringBefore('\u0000').trim().toIntOrNull()
+                ?: return emptyList()
+
+            var outSeq = 0
+            val userInfo =
+                ByteArrayOutputStream().apply {
+                    write("VideoGame\u0000".toByteArray(Charsets.ISO_8859_1))
+                    write("VideoGame 1.17\u0000".toByteArray(Charsets.ISO_8859_1))
+                    write(2) // Excellent connection
+                }.toByteArray()
+            val loginBundle = KailleraWire.encodeBundle(listOf(KailleraMsg(outSeq++, 0x03, userInfo)))
+            sock.send(DatagramPacket(loginBundle, loginBundle.size, addr, gamePort))
+
+            val seenSeq = HashSet<Int>()
+            val found = mutableListOf<MultiplayerRoom>()
+            val deadline = System.currentTimeMillis() + 3_500L
+            while (System.currentTimeMillis() < deadline) {
+                try {
+                    val pkt = DatagramPacket(buf, buf.size)
+                    sock.receive(pkt)
+                    val msgs = KailleraWire.decodeBundle(pkt.data, pkt.length)
+                    for (m in msgs) {
+                        if (!seenSeq.add(m.seq)) continue
+                        when (m.id) {
+                            0x05 -> { // Server ACK -> reply Client ACK (0x06)
+                                val ackBody =
+                                    ByteBuffer.allocate(17).order(ByteOrder.LITTLE_ENDIAN)
+                                        .put(0.toByte())
+                                        .putInt(0)
+                                        .putInt(1)
+                                        .putInt(2)
+                                        .putInt(3)
+                                        .array()
+                                val ackBundle = KailleraWire.encodeBundle(listOf(KailleraMsg(outSeq++, 0x06, ackBody)))
+                                sock.send(DatagramPacket(ackBundle, ackBundle.size, addr, gamePort))
+                            }
+                            0x04 -> { // SERVER_STATUS
+                                found += parseServerStatusGames(m.body, server, measuredPingMs)
+                                val quitBody = byteArrayOf(0, 0, 0) + "bye\u0000".toByteArray(Charsets.ISO_8859_1)
+                                val quitBundle = KailleraWire.encodeBundle(listOf(KailleraMsg(outSeq++, 0x01, quitBody)))
+                                runCatching { sock.send(DatagramPacket(quitBundle, quitBundle.size, addr, gamePort)) }
+                                return found
+                            }
+                        }
+                    }
+                } catch (_: SocketTimeoutException) {
+                    break
+                }
+            }
+            return found
+        }
+    }
+
+    internal fun parseServerStatusGames(
+        body: ByteArray,
+        server: KailleraServerInfo,
+        pingMs: Int? = null,
+    ): List<MultiplayerRoom> {
+        if (body.size < 9) return emptyList()
+        val bb = ByteBuffer.wrap(body).order(ByteOrder.LITTLE_ENDIAN)
+        var pos = 1 // leading 0x00
+        val numUsers = bb.getInt(pos)
+        val numGames = bb.getInt(pos + 4)
+        pos += 8
+        for (u in 0 until numUsers.coerceIn(0, 1000)) {
+            if (pos >= body.size) break
+            pos = KailleraWire.skipZStr(body, pos)
+            pos += 8 // ping(4) + status(1) + userId(2) + connType(1)
+        }
+        val result = mutableListOf<MultiplayerRoom>()
+        for (g in 0 until numGames.coerceIn(0, 500)) {
+            if (pos >= body.size) break
+            val (gameName, p1) = KailleraWire.readZStr(body, pos)
+            if (p1 + 4 > body.size) break
+            val gameId = bb.getInt(p1)
+            val (emuName, p2) = KailleraWire.readZStr(body, p1 + 4)
+            val (owner, p3) = KailleraWire.readZStr(body, p2)
+            val (players, p4) = KailleraWire.readZStr(body, p3)
+            if (p4 >= body.size) break
+            val status = body[p4].toInt() and 0xFF
+            pos = p4 + 1
+            if (gameName.isBlank()) continue
+            val inferredConsole = inferConsoleFromKaillera(emuName, gameName)
+            val rawEmu = emuName.trim().ifBlank { "Kaillera" }
+            val isVideoGameRoom = rawEmu.contains("VideoGame", ignoreCase = true)
+            val displayCoreName =
+                if (isVideoGameRoom) {
+                    rawEmu
+                } else {
+                    "$rawEmu (emulador externo)"
+                }
+            result +=
+                MultiplayerRoom(
+                    id = "kaillera_${server.host}_${server.port}_$gameId",
+                    hostName = "$owner • ${server.name.take(18)}",
+                    gameName = gameName,
+                    romVersionName = gameName,
+                    gameCrc = "",
+                    coreName = displayCoreName,
+                    coreVersion = players,
+                    consoleId = inferredConsole,
+                    country = server.location.take(10).ifBlank { "KLR" },
+                    ip = server.host,
+                    port = server.port,
+                    hasPassword = false,
+                    connectable = status == 0 || status == 2,
+                    isLan = false,
+                    protocol = MultiplayerProtocol.KAILLERA,
+                    kailleraGameId = gameId,
+                    pingMs = pingMs,
+                )
+        }
+        return result
+    }
+
+    private fun inferConsoleFromKaillera(
+        emuName: String,
+        gameName: String,
+    ): String {
+        val e = emuName.lowercase(Locale.ROOT)
+        val g = gameName.lowercase(Locale.ROOT)
+        return when {
+            "snes" in e || "zsnes" in e || "bsnes" in e || ".sfc" in g || ".smc" in g -> "snes"
+            "nes" in e || "fce" in e || "nestopia" in e || ".nes" in g -> "nes"
+            "gens" in e || "kega" in e || "genesis" in e || "mega" in e -> "md"
+            "project64" in e || "mupen" in e || "n64" in e || "1964" in e -> "n64"
+            "epsxe" in e || "pcsx" in e || "psx" in e || "tekken" in g -> "psx"
+            "vba" in e || "gba" in e || "mgba" in e -> "gba"
+            "mame" in e || "fba" in e || "fbneo" in e || "kawaks" in e || "nebula" in e -> "mame"
+            else -> "mame"
+        }
+    }
+}
+
+internal data class KailleraMsg(
+    val seq: Int,
+    val id: Int,
+    val body: ByteArray,
+)
+
+internal object KailleraWire {
+    fun encodeBundle(messages: List<KailleraMsg>): ByteArray {
+        val bos = ByteArrayOutputStream(64)
+        bos.write(messages.size and 0xFF)
+        for (m in messages) {
+            val len = 1 + m.body.size
+            bos.write(m.seq and 0xFF)
+            bos.write((m.seq ushr 8) and 0xFF)
+            bos.write(len and 0xFF)
+            bos.write((len ushr 8) and 0xFF)
+            bos.write(m.id and 0xFF)
+            bos.write(m.body)
+        }
+        return bos.toByteArray()
+    }
+
+    fun decodeBundle(
+        data: ByteArray,
+        length: Int,
+    ): List<KailleraMsg> {
+        if (length < 1) return emptyList()
+        val count = data[0].toInt() and 0xFF
+        var pos = 1
+        val out = ArrayList<KailleraMsg>(count.coerceAtMost(16))
+        for (i in 0 until count) {
+            if (pos + 4 > length) break
+            val seq = (data[pos].toInt() and 0xFF) or ((data[pos + 1].toInt() and 0xFF) shl 8)
+            val msgLen = (data[pos + 2].toInt() and 0xFF) or ((data[pos + 3].toInt() and 0xFF) shl 8)
+            pos += 4
+            if (msgLen <= 0 || pos + msgLen > length) break
+            val id = data[pos].toInt() and 0xFF
+            val body = data.copyOfRange(pos + 1, pos + msgLen)
+            pos += msgLen
+            out += KailleraMsg(seq, id, body)
+        }
+        return out
+    }
+
+    fun readZStr(
+        b: ByteArray,
+        start: Int,
+    ): Pair<String, Int> {
+        var end = start
+        while (end < b.size && b[end] != 0.toByte()) end++
+        val str = String(b, start, (end - start).coerceAtLeast(0), Charsets.ISO_8859_1)
+        return str to (if (end < b.size) end + 1 else b.size)
+    }
+
+    fun skipZStr(
+        b: ByteArray,
+        start: Int,
+    ): Int {
+        var end = start
+        while (end < b.size && b[end] != 0.toByte()) end++
+        return if (end < b.size) end + 1 else b.size
+    }
+}
+
+/**
+ * Fixed-capacity ring buffer cache for Kaillera v0.83 `0x12` (`GAME_DATA`) and `0x13`
+ * (`GAME_CACHE_DATA`) payloads.
+ */
+class KailleraDataCache(
+    capacity: Int = 256,
+) {
+    val capacity: Int = capacity.coerceIn(1, 256)
+    private val entries = arrayOfNulls<ByteArray>(this.capacity)
+    private var nextIndex: Int = 0
+
+    fun indexOf(payload: ByteArray): Int {
+        for (i in entries.indices) {
+            val existing = entries[i]
+            if (existing != null && existing.contentEquals(payload)) {
+                return i
+            }
+        }
+        return -1
+    }
+
+    fun put(payload: ByteArray): Int {
+        val idx = nextIndex
+        entries[idx] = payload.copyOf()
+        nextIndex = (nextIndex + 1) % capacity
+        return idx
+    }
+
+    fun get(index: Int): ByteArray? {
+        if (index !in 0 until capacity) return null
+        return entries[index]?.copyOf()
+    }
+
+    fun clear() {
+        entries.fill(null)
+        nextIndex = 0
+    }
+}
+
+/**
+ * Live Kaillera v0.83 UDP Netplay session (Host or Client) implementing [NetplaySessionHandle].
+ */
+class KailleraNetplaySession(
+    private val config: MultiplayerSessionConfig,
+    private val onStatusNotice: (String) -> Unit,
+    private val onRemoteKeyEvent: (action: Int, keyCode: Int, port: Int) -> Unit,
+    private val onRemoteMotionEvent: (source: Int, x: Float, y: Float, port: Int) -> Unit = { _, _, _, _ -> },
+) : NetplaySessionHandle {
+    companion object {
+        private const val DEFAULT_CONNECTION_TYPE = 2
+        private const val MAX_RETRANSMIT_WINDOW = 5
+        private const val FALLBACK_FRAME_MS = 16L
+        private const val DPAD_BITS_MASK = (1 shl 4) or (1 shl 5) or (1 shl 6) or (1 shl 7)
+        private const val TRANSPORT_MODE_KAILLERA_UDP = "KAILLERA UDP"
+
+        internal fun selectAdaptiveConnectionType(handshakeRttMs: Int): Int =
+            when {
+                handshakeRttMs < 35 -> 1
+                handshakeRttMs <= 85 -> 2
+                else -> 3
+            }
+
+        internal fun parseJoinedUsername(body: ByteArray): String? {
+            if (body.size <= 5) return null
+            val (username, _) = KailleraWire.readZStr(body, 5)
+            return username.trim().ifEmpty { null }
+        }
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val closed = AtomicBoolean(false)
+    private var socket: DatagramSocket? = null
+    private var serverAddr: InetAddress? = null
+    private var gamePort: Int = 0
+    private val outSeq = AtomicInteger(0)
+    private val sendLock = Any()
+    private val remoteMaskLock = Any()
+    private val recentSentMsgs = ArrayDeque<KailleraMsg>(MAX_RETRANSMIT_WINDOW)
+
+    @Volatile
+    private var connectionType: Int = DEFAULT_CONNECTION_TYPE
+
+    @Volatile
+    private var frameDelay: Int = DEFAULT_CONNECTION_TYPE
+
+    @Volatile
+    private var handshakePingMs: Int? = null
+
+    private val localUsername: String = config.hostDisplayName.take(24).ifBlank { "VideoGame" }
+    private val localUsernameKey: String = localUsername.trim().lowercase(Locale.ROOT)
+    private val joinedPlayers = LinkedHashSet<String>()
+
+    private val incomingCache = KailleraDataCache()
+    private val outgoingCache = KailleraDataCache()
+    private val frameCounter = AtomicInteger(0)
+    private val lastGlFrameAtMs = AtomicLong(0L)
+    private val inputSendTrigger = Channel<Unit>(Channel.CONFLATED)
+
+    @Volatile
+    private var resolvedRoomAddress: String = buildInitialRoomAddress()
+
+    @Volatile
+    private var connectedPlayersCount: Int = 1
+
+    @Volatile
+    override var isPeerConnected: Boolean = false
+        private set
+
+    @Volatile
+    override var isConnecting: Boolean = false
+        private set
+
+    override val isHost: Boolean
+        get() = config.isHost
+
+    override val isClient: Boolean
+        get() = !config.isHost
+
+    @Volatile
+    override var localPortIndex: Int = if (config.isHost) 0 else 1
+        private set
+
+    @Volatile
+    private var inGame: Boolean = false
+
+    override val isPlayingLocally: Boolean
+        get() = config.isHost || inGame
+
+    private val _hudState =
+        MutableStateFlow(
+            NetplayHudState(
+                protocol = MultiplayerProtocol.KAILLERA,
+                role = if (config.isHost) NetplayRole.HOST else NetplayRole.PLAYER,
+                localPortIndex = localPortIndex,
+                isConnecting = false,
+                isPeerConnected = false,
+                connectedPlayers = 1,
+                maxPlayers = config.maxPlayers.coerceIn(2, 4),
+                spectatorCount = 0,
+                pingMs = null,
+                currentFrame = 0,
+                roomAddress = resolvedRoomAddress,
+                statusText = "",
+                supportsSavestateSync = false,
+                delayFrames = frameDelay,
+                transportMode = TRANSPORT_MODE_KAILLERA_UDP,
+            ),
+        )
+    override val hudState: StateFlow<NetplayHudState> = _hudState.asStateFlow()
+
+    private val localJoypadMask = AtomicInteger(0)
+    private val remoteJoypadMasks = IntArray(4)
+    private val latestNetworkMasks = IntArray(4)
+    private val pendingDownMasks = IntArray(4)
+    private var pumpJob: Job? = null
+    private var keepAliveJob: Job? = null
+
+    private fun buildInitialRoomAddress(): String {
+        val host = config.hostIp.trim()
+        val port = if (config.port > 0) config.port else 27888
+        return if (host.isNotEmpty()) "$host:$port" else ""
+    }
+
+    private fun updateHudState(statusText: String? = null) {
+        val prev = _hudState.value
+        _hudState.value =
+            prev.copy(
+                protocol = MultiplayerProtocol.KAILLERA,
+                role = if (config.isHost) NetplayRole.HOST else NetplayRole.PLAYER,
+                localPortIndex = localPortIndex,
+                isConnecting = isConnecting,
+                isPeerConnected = isPeerConnected,
+                connectedPlayers = connectedPlayersCount.coerceAtLeast(1),
+                maxPlayers = config.maxPlayers.coerceIn(2, 4),
+                pingMs = handshakePingMs,
+                currentFrame = frameCounter.get(),
+                roomAddress = resolvedRoomAddress,
+                statusText = statusText ?: prev.statusText,
+                supportsSavestateSync = false,
+                delayFrames = frameDelay,
+                transportMode = TRANSPORT_MODE_KAILLERA_UDP,
+            )
+    }
+
+    private fun emitStatus(message: String) {
+        updateHudState(statusText = message)
+        onStatusNotice(message)
+    }
+
+    override fun start() {
+        scope.launch {
+            isConnecting = true
+            updateHudState()
+            try {
+                val targetHost =
+                    if (config.hostIp.isNotBlank()) {
+                        config.hostIp
+                    } else {
+                        val servers = KailleraDirectoryClient.fetchPublicServers()
+                        val best = KailleraDirectoryClient.pickBestHostServer(servers)
+                            ?: throw IllegalStateException("Nenhum servidor Kaillera disponível.")
+                        emitStatus("Conectando ao servidor Kaillera ${best.name}...")
+                        best.host
+                    }
+                val targetPort = if (config.port > 0) config.port else 27888
+                resolvedRoomAddress = "$targetHost:$targetPort"
+                updateHudState()
+
+                val addr = InetAddress.getByName(targetHost)
+                serverAddr = addr
+                val sock = DatagramSocket()
+                runCatching { sock.trafficClass = 0xB8 }
+                    .onFailure { runCatching { sock.trafficClass = 0x10 } }
+                runCatching { sock.receiveBufferSize = 65536 }
+                runCatching { sock.sendBufferSize = 65536 }
+                sock.soTimeout = 3_000
+                socket = sock
+                synchronized(sendLock) {
+                    recentSentMsgs.clear()
+                }
+
+                // 1. HELLO0.83 handshake (measure RTT for adaptive connectionType/frameDelay)
+                val hello = "HELLO0.83\u0000".toByteArray(Charsets.ISO_8859_1)
+                val handshakeStartNs = System.nanoTime()
+                sock.send(DatagramPacket(hello, hello.size, addr, targetPort))
+                val buf = ByteArray(8192)
+                val respPkt = DatagramPacket(buf, buf.size)
+                sock.receive(respPkt)
+                val handshakeRttMs =
+                    ((System.nanoTime() - handshakeStartNs) / 1_000_000L).toInt().coerceAtLeast(1)
+                val respStr = String(respPkt.data, 0, respPkt.length, Charsets.ISO_8859_1)
+                if (!respStr.startsWith("HELLOD00D")) {
+                    throw IllegalStateException("Servidor Kaillera recusou handshake ($respStr).")
+                }
+                gamePort = respStr.removePrefix("HELLOD00D").substringBefore('\u0000').trim().toInt()
+                handshakePingMs = handshakeRttMs
+                val selectedConnType = selectAdaptiveConnectionType(handshakeRttMs)
+                connectionType = selectedConnType
+                frameDelay = selectedConnType.coerceIn(1, 6)
+                updateHudState()
+
+                // 2. USER_INFORMATION (0x03)
+                val userInfo =
+                    ByteArrayOutputStream().apply {
+                        write("$localUsername\u0000".toByteArray(Charsets.ISO_8859_1))
+                        write("VideoGame 1.17\u0000".toByteArray(Charsets.ISO_8859_1))
+                        write(connectionType)
+                    }.toByteArray()
+                sendMsg(0x03, userInfo)
+
+                var loggedIn = false
+                val seenSeq = HashSet<Int>()
+                sock.soTimeout = 2_500
+
+                keepAliveJob =
+                    launch {
+                        while (!closed.get() && isActive) {
+                            delay(25_000L)
+                            sendMsg(0x09, byteArrayOf(0))
+                        }
+                    }
+
+                while (!closed.get() && isActive) {
+                    val pkt = DatagramPacket(buf, buf.size)
+                    try {
+                        sock.receive(pkt)
+                    } catch (_: SocketTimeoutException) {
+                        continue
+                    }
+                    for (m in KailleraWire.decodeBundle(pkt.data, pkt.length)) {
+                        if (!seenSeq.add(m.seq)) continue
+                        when (m.id) {
+                            0x05 -> { // Server ACK
+                                val ack =
+                                    ByteBuffer.allocate(17).order(ByteOrder.LITTLE_ENDIAN)
+                                        .put(0.toByte()).putInt(0).putInt(1).putInt(2).putInt(3).array()
+                                sendMsg(0x06, ack)
+                            }
+                            0x04 -> { // SERVER_STATUS -> logged in!
+                                if (!loggedIn) {
+                                    loggedIn = true
+                                    joinedPlayers.clear()
+                                    joinedPlayers.add(localUsernameKey)
+                                    connectedPlayersCount = joinedPlayers.size
+                                    if (config.isHost) {
+                                        val createBody =
+                                            ByteArrayOutputStream().apply {
+                                                write(0)
+                                                write(
+                                                    "${config.gameTitle.ifBlank { "Game" }}\u0000"
+                                                        .toByteArray(Charsets.ISO_8859_1),
+                                                )
+                                                write(0)
+                                                write(
+                                                    byteArrayOf(
+                                                        0xFF.toByte(),
+                                                        0xFF.toByte(),
+                                                        0xFF.toByte(),
+                                                        0xFF.toByte(),
+                                                    ),
+                                                )
+                                            }.toByteArray()
+                                        sendMsg(0x0A, createBody)
+                                        emitStatus("Sala Kaillera criada! Aguardando Jogador 2...")
+                                    } else {
+                                        val joinBody =
+                                            ByteBuffer.allocate(13).order(ByteOrder.LITTLE_ENDIAN)
+                                                .put(0.toByte())
+                                                .putInt(config.kailleraGameId)
+                                                .put(0.toByte())
+                                                .putInt(0)
+                                                .putShort(0xFFFF.toShort())
+                                                .put(connectionType.toByte())
+                                                .array()
+                                        sendMsg(0x0C, joinBody)
+                                        val isExternalEmu =
+                                            config.coreName.isNotBlank() &&
+                                                !config.coreName.contains("VideoGame", ignoreCase = true)
+                                        val notice =
+                                            if (isExternalEmu) {
+                                                "Entrando na sala Kaillera #${config.kailleraGameId} " +
+                                                    "(emulador externo: pode dessincronizar)..."
+                                            } else {
+                                                "Entrando na sala Kaillera #${config.kailleraGameId}..."
+                                            }
+                                        emitStatus(notice)
+                                    }
+                                }
+                            }
+                            0x0C -> { // PLAYER_JOINED
+                                val joinedUser = parseJoinedUsername(m.body)
+                                val normalized = joinedUser?.lowercase(Locale.ROOT).orEmpty()
+                                if (normalized.isNotEmpty() && normalized != localUsernameKey) {
+                                    joinedPlayers.add(normalized)
+                                }
+                                connectedPlayersCount = joinedPlayers.size.coerceAtLeast(1)
+                                updateHudState()
+                                if (config.isHost && !inGame && joinedPlayers.size >= 2) {
+                                    val startBody =
+                                        ByteBuffer.allocate(5).order(ByteOrder.LITTLE_ENDIAN)
+                                            .put(0.toByte())
+                                            .putShort(0xFFFF.toShort())
+                                            .put(0xFF.toByte())
+                                            .put(0xFF.toByte())
+                                            .array()
+                                    sendMsg(0x11, startBody)
+                                }
+                            }
+                            0x11 -> { // START_GAME
+                                synchronized(incomingCache) { incomingCache.clear() }
+                                synchronized(outgoingCache) { outgoingCache.clear() }
+                                if (m.body.size >= 5) {
+                                    val playerNum = (m.body[3].toInt() and 0xFF).coerceIn(1, 4)
+                                    localPortIndex = playerNum - 1
+                                    val totalPlayers = (m.body[4].toInt() and 0xFF).coerceIn(1, 4)
+                                    connectedPlayersCount = maxOf(totalPlayers, joinedPlayers.size)
+                                } else {
+                                    connectedPlayersCount = maxOf(2, joinedPlayers.size)
+                                }
+                                sendMsg(0x15, byteArrayOf(0)) // READY_TO_PLAY
+                                isConnecting = false
+                                isPeerConnected = true
+                                inGame = true
+                                emitStatus("Kaillera conectado! Você é o Jogador ${localPortIndex + 1}.")
+                                startInputPump()
+                            }
+                            0x12 -> { // GAME_DATA
+                                if (m.body.size >= 3) {
+                                    val dataLen =
+                                        (m.body[1].toInt() and 0xFF) or ((m.body[2].toInt() and 0xFF) shl 8)
+                                    if (dataLen > 0 && m.body.size >= 3 + dataLen) {
+                                        val payload = m.body.copyOfRange(3, 3 + dataLen)
+                                        synchronized(incomingCache) {
+                                            incomingCache.put(payload)
+                                        }
+                                        applyGameDataPayload(payload)
+                                    }
+                                }
+                            }
+                            0x13 -> { // GAME_CACHE_DATA
+                                if (m.body.size >= 2) {
+                                    val cacheIdx = m.body[1].toInt() and 0xFF
+                                    val payload = synchronized(incomingCache) { incomingCache.get(cacheIdx) }
+                                    if (payload != null) {
+                                        applyGameDataPayload(payload)
+                                    }
+                                }
+                            }
+                            0x14 -> { // PLAYER_DROPPED
+                                if (m.body.size > 1) {
+                                    val (droppedUser, _) = KailleraWire.readZStr(m.body, 1)
+                                    val normalized = droppedUser.trim().lowercase(Locale.ROOT)
+                                    if (normalized.isNotEmpty() && normalized != localUsernameKey) {
+                                        joinedPlayers.remove(normalized)
+                                    }
+                                }
+                                releaseAllRemoteKeys()
+                                connectedPlayersCount = joinedPlayers.size.coerceAtLeast(1)
+                                isPeerConnected = joinedPlayers.size >= 2
+                                emitStatus("Outro jogador saiu da sala Kaillera.")
+                            }
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                if (!closed.get()) {
+                    Timber.w(e, "KailleraNetplay: session error")
+                    isConnecting = false
+                    isPeerConnected = false
+                    emitStatus("Kaillera indisponível (${e.message ?: "tempo esgotado"}). Jogando localmente.")
+                }
+            }
+        }
+    }
+
+    internal fun applyGameDataPayload(payload: ByteArray) {
+        if (payload.size < 2) return
+        val numPlayers = (payload.size / 2).coerceIn(1, 4)
+        for (p in 0 until numPlayers) {
+            if (p == localPortIndex) continue
+            val off = p * 2
+            val mask =
+                (payload[off].toInt() and 0xFF) or
+                    ((payload[off + 1].toInt() and 0xFF) shl 8)
+            applyNetworkRemoteMask(p, mask)
+        }
+    }
+
+    private fun startInputPump() {
+        pumpJob?.cancel()
+        val fallbackTickMs = FALLBACK_FRAME_MS * frameDelay
+        pumpJob =
+            scope.launch {
+                while (!closed.get() && isActive && inGame) {
+                    val triggeredByFrame = withTimeoutOrNull(fallbackTickMs) { inputSendTrigger.receive() } != null
+                    if (closed.get() || !inGame) break
+                    if (triggeredByFrame) {
+                        sendLocalInputPacket()
+                    } else {
+                        val lastGl = lastGlFrameAtMs.get()
+                        val now = System.currentTimeMillis()
+                        if (lastGl == 0L || now - lastGl >= fallbackTickMs * 2) {
+                            sendLocalInputPacket()
+                        }
+                    }
+                }
+            }
+    }
+
+    private fun sendLocalInputPacket() {
+        val mask = localJoypadMask.get()
+        val payload =
+            byteArrayOf(
+                (mask and 0xFF).toByte(),
+                ((mask ushr 8) and 0xFF).toByte(),
+            )
+        val cachedIdx =
+            synchronized(outgoingCache) {
+                val existing = outgoingCache.indexOf(payload)
+                if (existing >= 0) {
+                    existing
+                } else {
+                    outgoingCache.put(payload)
+                    -1
+                }
+            }
+        if (cachedIdx >= 0) {
+            sendMsg(0x13, byteArrayOf(0, cachedIdx.toByte()))
+        } else {
+            sendMsg(0x12, byteArrayOf(0, 2, 0, payload[0], payload[1]))
+        }
+    }
+
+    private fun sendMsg(
+        msgId: Int,
+        body: ByteArray,
+    ) {
+        val sock = socket ?: return
+        val addr = serverAddr ?: return
+        if (gamePort <= 0) return
+        synchronized(sendLock) {
+            val seq = outSeq.getAndIncrement() and 0xFFFF
+            val msg = KailleraMsg(seq, msgId, body)
+            recentSentMsgs.addFirst(msg)
+            while (recentSentMsgs.size > MAX_RETRANSMIT_WINDOW) {
+                recentSentMsgs.removeLast()
+            }
+            val bytes = KailleraWire.encodeBundle(recentSentMsgs.toList())
+            runCatching { sock.send(DatagramPacket(bytes, bytes.size, addr, gamePort)) }
+        }
+    }
+
+    override fun isGameplayKey(keyCode: Int): Boolean = keyCodeToBit(keyCode) != null
+
+    override fun sendLocalKey(
+        action: Int,
+        keyCode: Int,
+    ) {
+        val bit = keyCodeToBit(keyCode) ?: return
+        while (true) {
+            val prev = localJoypadMask.get()
+            val next = if (action == KeyEvent.ACTION_DOWN) prev or (1 shl bit) else prev and (1 shl bit).inv()
+            if (localJoypadMask.compareAndSet(prev, next)) break
+        }
+    }
+
+    override fun sendLocalAnalog(
+        source: Int,
+        xAxis: Float,
+        yAxis: Float,
+    ) {
+        // Digital mapping for Kaillera 16-bit joypad packet
+        val deadzone = 0.35f
+        if (source == GLRetroView.MOTION_SOURCE_ANALOG_LEFT || source == GLRetroView.MOTION_SOURCE_DPAD) {
+            sendLocalKey(if (xAxis < -deadzone) KeyEvent.ACTION_DOWN else KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_LEFT)
+            sendLocalKey(if (xAxis > deadzone) KeyEvent.ACTION_DOWN else KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_RIGHT)
+            sendLocalKey(if (yAxis < -deadzone) KeyEvent.ACTION_DOWN else KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_UP)
+            sendLocalKey(if (yAxis > deadzone) KeyEvent.ACTION_DOWN else KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_DOWN)
+        }
+    }
+
+    override fun sendPause(paused: Boolean) = Unit
+
+    override fun sendReset() = Unit
+
+    override fun onEmulatorFrameRendered() {
+        flushPendingRemoteReleases()
+        val frame = frameCounter.incrementAndGet()
+        lastGlFrameAtMs.set(System.currentTimeMillis())
+        _hudState.value = _hudState.value.copy(currentFrame = frame)
+        if (inGame && !closed.get() && frame % frameDelay == 0) {
+            inputSendTrigger.trySend(Unit)
+        }
+    }
+
+    override fun requestResync() = Unit
+
+    override fun requestToggleSpectatorOrPlay() = Unit
+
+    private fun applyNetworkRemoteMask(
+        port: Int,
+        networkMask: Int,
+    ) {
+        synchronized(remoteMaskLock) {
+            val idx = port.coerceIn(0, remoteJoypadMasks.lastIndex)
+            val prevNetwork = latestNetworkMasks[idx]
+            val newlyPressed = networkMask and prevNetwork.inv()
+            pendingDownMasks[idx] = pendingDownMasks[idx] or newlyPressed
+            latestNetworkMasks[idx] = networkMask
+            val effectiveMask = networkMask or pendingDownMasks[idx]
+            applyRemoteJoypadMaskLocked(port, effectiveMask)
+        }
+    }
+
+    private fun flushPendingRemoteReleases() {
+        synchronized(remoteMaskLock) {
+            for (port in remoteJoypadMasks.indices) {
+                if (pendingDownMasks[port] == 0) continue
+                pendingDownMasks[port] = 0
+                val latest = latestNetworkMasks[port]
+                if (remoteJoypadMasks[port] != latest) {
+                    applyRemoteJoypadMaskLocked(port, latest)
+                }
+            }
+        }
+    }
+
+    private fun applyRemoteJoypadMaskLocked(
+        port: Int,
+        newMask: Int,
+    ) {
+        val idx = port.coerceIn(0, remoteJoypadMasks.lastIndex)
+        val oldMask = remoteJoypadMasks[idx]
+        if (oldMask == newMask) return
+        remoteJoypadMasks[idx] = newMask
+        val diff = oldMask xor newMask
+        for (bit in 0 until 16) {
+            if ((diff and (1 shl bit)) != 0) {
+                val kc = bitToKeyCode(bit) ?: continue
+                val action = if ((newMask and (1 shl bit)) != 0) KeyEvent.ACTION_DOWN else KeyEvent.ACTION_UP
+                onRemoteKeyEvent(action, kc, port)
+            }
+        }
+        if ((diff and DPAD_BITS_MASK) != 0) {
+            val up = (newMask and (1 shl 4)) != 0
+            val down = (newMask and (1 shl 5)) != 0
+            val left = (newMask and (1 shl 6)) != 0
+            val right = (newMask and (1 shl 7)) != 0
+            val dx = (if (right) 1f else 0f) - (if (left) 1f else 0f)
+            val dy = (if (down) 1f else 0f) - (if (up) 1f else 0f)
+            onRemoteMotionEvent(GLRetroView.MOTION_SOURCE_DPAD, dx, dy, port)
+        }
+    }
+
+    private fun releaseAllRemoteKeys() {
+        synchronized(remoteMaskLock) {
+            for (port in remoteJoypadMasks.indices) {
+                pendingDownMasks[port] = 0
+                latestNetworkMasks[port] = 0
+                val oldMask = remoteJoypadMasks[port]
+                if (oldMask == 0) continue
+                remoteJoypadMasks[port] = 0
+                for (bit in 0 until 16) {
+                    if ((oldMask and (1 shl bit)) != 0) {
+                        val kc = bitToKeyCode(bit) ?: continue
+                        onRemoteKeyEvent(KeyEvent.ACTION_UP, kc, port)
+                    }
+                }
+                if ((oldMask and DPAD_BITS_MASK) != 0) {
+                    onRemoteMotionEvent(GLRetroView.MOTION_SOURCE_DPAD, 0f, 0f, port)
+                }
+            }
+        }
+    }
+
+    override fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        inGame = false
+        isPeerConnected = false
+        isConnecting = false
+        releaseAllRemoteKeys()
+        pumpJob?.cancel()
+        keepAliveJob?.cancel()
+        inputSendTrigger.close()
+        val quitBody = byteArrayOf(0, 0, 0) + "bye\u0000".toByteArray(Charsets.ISO_8859_1)
+        runCatching { sendMsg(0x01, quitBody) }
+        synchronized(sendLock) {
+            recentSentMsgs.clear()
+        }
+        synchronized(incomingCache) { incomingCache.clear() }
+        synchronized(outgoingCache) { outgoingCache.clear() }
+        runCatching { socket?.close() }
+        socket = null
+        updateHudState()
+        scope.cancel()
+    }
+
+    private fun keyCodeToBit(keyCode: Int): Int? =
+        when (keyCode) {
+            KeyEvent.KEYCODE_BUTTON_B -> 0
+            KeyEvent.KEYCODE_BUTTON_Y -> 1
+            KeyEvent.KEYCODE_BUTTON_SELECT -> 2
+            KeyEvent.KEYCODE_BUTTON_START -> 3
+            KeyEvent.KEYCODE_DPAD_UP -> 4
+            KeyEvent.KEYCODE_DPAD_DOWN -> 5
+            KeyEvent.KEYCODE_DPAD_LEFT -> 6
+            KeyEvent.KEYCODE_DPAD_RIGHT -> 7
+            KeyEvent.KEYCODE_BUTTON_A -> 8
+            KeyEvent.KEYCODE_BUTTON_X -> 9
+            KeyEvent.KEYCODE_BUTTON_L1 -> 10
+            KeyEvent.KEYCODE_BUTTON_R1 -> 11
+            KeyEvent.KEYCODE_BUTTON_L2 -> 12
+            KeyEvent.KEYCODE_BUTTON_R2 -> 13
+            KeyEvent.KEYCODE_BUTTON_THUMBL -> 14
+            KeyEvent.KEYCODE_BUTTON_THUMBR -> 15
+            else -> null
+        }
+
+    private fun bitToKeyCode(bit: Int): Int? =
+        when (bit) {
+            0 -> KeyEvent.KEYCODE_BUTTON_B
+            1 -> KeyEvent.KEYCODE_BUTTON_Y
+            2 -> KeyEvent.KEYCODE_BUTTON_SELECT
+            3 -> KeyEvent.KEYCODE_BUTTON_START
+            4 -> KeyEvent.KEYCODE_DPAD_UP
+            5 -> KeyEvent.KEYCODE_DPAD_DOWN
+            6 -> KeyEvent.KEYCODE_DPAD_LEFT
+            7 -> KeyEvent.KEYCODE_DPAD_RIGHT
+            8 -> KeyEvent.KEYCODE_BUTTON_A
+            9 -> KeyEvent.KEYCODE_BUTTON_X
+            10 -> KeyEvent.KEYCODE_BUTTON_L1
+            11 -> KeyEvent.KEYCODE_BUTTON_R1
+            12 -> KeyEvent.KEYCODE_BUTTON_L2
+            13 -> KeyEvent.KEYCODE_BUTTON_R2
+            14 -> KeyEvent.KEYCODE_BUTTON_THUMBL
+            15 -> KeyEvent.KEYCODE_BUTTON_THUMBR
+            else -> null
+        }
+}

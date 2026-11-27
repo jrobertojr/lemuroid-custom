@@ -1,17 +1,29 @@
 package com.swordfish.lemuroid.app.mobile.feature.gamemenu
 
 import android.content.Intent
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Sensors
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import com.alorma.compose.settings.storage.memory.rememberMemoryBooleanSettingState
 import com.alorma.compose.settings.storage.memory.rememberMemoryIntSettingState
@@ -30,7 +42,102 @@ fun GameMenuHomeScreen(
     onResult: KFunction1<Intent.() -> Unit, Unit>,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val isMultiplayerClient = gameMenuRequest.multiplayerActive && !gameMenuRequest.multiplayerIsHost
     Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+        if (gameMenuRequest.multiplayerActive) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = "Multiplayer",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    val statusLine =
+                        gameMenuRequest.multiplayerStatus.ifBlank {
+                            if (gameMenuRequest.multiplayerIsHost) "Anfitrião (Host)" else "Conectado à sala"
+                        }
+                    Text(
+                        text = statusLine,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    val metaParts =
+                        buildList {
+                            if (gameMenuRequest.multiplayerAddress.isNotBlank()) {
+                                add(gameMenuRequest.multiplayerAddress)
+                            }
+                            if (gameMenuRequest.multiplayerPingMs >= 0) {
+                                add("Ping: ${gameMenuRequest.multiplayerPingMs} ms")
+                            }
+                        }
+                    if (metaParts.isNotEmpty()) {
+                        Text(
+                            text = metaParts.joinToString(" • "),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            if (gameMenuRequest.multiplayerCanResync) {
+                LemuroidSettingsMenuLink(
+                    title = { Text("Ressincronizar partida") },
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Default.Sync,
+                            contentDescription = "Ressincronizar partida",
+                        )
+                    },
+                    onClick = {
+                        onResult { putExtra(GameMenuContract.RESULT_MP_RESYNC, true) }
+                    },
+                )
+            }
+            if (!gameMenuRequest.multiplayerIsHost) {
+                val toggleLabel =
+                    if (gameMenuRequest.multiplayerIsPlaying) {
+                        "Mudar para Espectador"
+                    } else {
+                        "Entrar como Jogador"
+                    }
+                LemuroidSettingsMenuLink(
+                    title = { Text(toggleLabel) },
+                    icon = {
+                        Icon(
+                            imageVector =
+                                if (gameMenuRequest.multiplayerIsPlaying) {
+                                    Icons.Default.Visibility
+                                } else {
+                                    Icons.Default.Groups
+                                },
+                            contentDescription = toggleLabel,
+                        )
+                    },
+                    onClick = {
+                        onResult { putExtra(GameMenuContract.RESULT_MP_TOGGLE_SPECTATOR, true) }
+                    },
+                )
+            }
+            LemuroidSettingsMenuLink(
+                title = { Text("Desconectar da sala") },
+                icon = {
+                    Icon(
+                        imageVector = Icons.Default.LinkOff,
+                        contentDescription = "Desconectar da sala",
+                    )
+                },
+                onClick = {
+                    onResult { putExtra(GameMenuContract.RESULT_MP_DISCONNECT, true) }
+                },
+            )
+            HorizontalDivider()
+        }
         LemuroidSettingsMenuLink(
             title = { Text("Núcleo e desempenho deste jogo") },
             onClick = { com.swordfish.lemuroid.app.shared.gamepreferences.GamePreferencesActivity.open(context, gameMenuRequest.game, false) },
@@ -47,16 +154,18 @@ fun GameMenuHomeScreen(
                 onClick = { navController.navigateToRoute(GameMenuRoute.SAVE) },
             )
 
-            LemuroidSettingsMenuLink(
-                title = { Text(text = stringResource(id = R.string.game_menu_load)) },
-                icon = {
-                    Icon(
-                        painterResource(R.drawable.ic_menu_load),
-                        contentDescription = stringResource(id = R.string.game_menu_load),
-                    )
-                },
-                onClick = { navController.navigateToRoute(GameMenuRoute.LOAD) },
-            )
+            if (!isMultiplayerClient) {
+                LemuroidSettingsMenuLink(
+                    title = { Text(text = stringResource(id = R.string.game_menu_load)) },
+                    icon = {
+                        Icon(
+                            painterResource(R.drawable.ic_menu_load),
+                            contentDescription = stringResource(id = R.string.game_menu_load),
+                        )
+                    },
+                    onClick = { navController.navigateToRoute(GameMenuRoute.LOAD) },
+                )
+            }
         }
 
         LemuroidSettingsMenuLink(
@@ -72,18 +181,20 @@ fun GameMenuHomeScreen(
             },
         )
 
-        LemuroidSettingsMenuLink(
-            title = { Text(text = stringResource(id = R.string.game_menu_restart)) },
-            icon = {
-                Icon(
-                    painterResource(R.drawable.ic_menu_restart),
-                    contentDescription = stringResource(id = R.string.game_menu_restart),
-                )
-            },
-            onClick = {
-                onResult { putExtra(GameMenuContract.RESULT_RESET, true) }
-            },
-        )
+        if (!isMultiplayerClient) {
+            LemuroidSettingsMenuLink(
+                title = { Text(text = stringResource(id = R.string.game_menu_restart)) },
+                icon = {
+                    Icon(
+                        painterResource(R.drawable.ic_menu_restart),
+                        contentDescription = stringResource(id = R.string.game_menu_restart),
+                    )
+                },
+                onClick = {
+                    onResult { putExtra(GameMenuContract.RESULT_RESET, true) }
+                },
+            )
+        }
 
         LemuroidSettingsSwitch(
             title = { Text(text = stringResource(id = R.string.game_menu_mute_audio)) },
@@ -99,7 +210,7 @@ fun GameMenuHomeScreen(
             },
         )
 
-        if (gameMenuRequest.fastForwardSupported) {
+        if (gameMenuRequest.fastForwardSupported && !gameMenuRequest.multiplayerActive) {
             LemuroidSettingsSwitch(
                 title = { Text(text = stringResource(id = R.string.game_menu_fast_forward)) },
                 icon = {

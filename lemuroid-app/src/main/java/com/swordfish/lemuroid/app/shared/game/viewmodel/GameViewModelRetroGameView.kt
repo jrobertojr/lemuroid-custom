@@ -75,6 +75,7 @@ class GameViewModelRetroGameView(
 
     private val gameState: MutableStateFlow<GameState> = MutableStateFlow(GameState.Uninitialized)
     private var launchProfile: PerformanceProfile? = null
+    private var sessionCoreVariables: List<CoreVariable> = emptyList()
 
     private val retroGameViewFlow = MutableStateFlow<GLRetroView?>(null)
     var retroGameView: GLRetroView? by MutableStateProperty(retroGameViewFlow)
@@ -89,9 +90,12 @@ class GameViewModelRetroGameView(
         systemCoreConfig: SystemCoreConfig,
         gameLoader: GameLoader,
         requestLoadSave: Boolean,
+        sessionCoreVariables: List<CoreVariable> = emptyList(),
     ) {
         val currentState = gameState.value
         if (currentState != GameState.Uninitialized) return
+
+        this.sessionCoreVariables = sessionCoreVariables
 
         val performanceProfile = PerformanceProfileManager.getActiveProfile(applicationContext, game)
         launchProfile = performanceProfile
@@ -276,7 +280,13 @@ class GameViewModelRetroGameView(
                 } else {
                     gameData.savesDirectory.absolutePath
                 }
-            variables = gameData.coreVariables.map { Variable(it.key, it.value) }.toTypedArray()
+            val mergedCoreVariables =
+                CoreVariablesManager.mergeCoreOptions(
+                    gameData.coreVariables.toList(),
+                    emptyList(),
+                    sessionCoreVariables,
+                )
+            variables = mergedCoreVariables.map { Variable(it.key, it.value) }.toTypedArray()
             saveRAMState = gameData.saveRAMData
             shader =
                 ShaderChooser.getShaderForSystem(
@@ -353,7 +363,8 @@ class GameViewModelRetroGameView(
     private suspend fun initializeCoreVariablesFlow() {
         try {
             waitRetroGameViewInitialized()
-            val options = coreVariablesManager.getOptionsForCore(system.id, systemCoreConfig, launchProfile)
+            val baseOptions = coreVariablesManager.getOptionsForCore(system.id, systemCoreConfig, launchProfile)
+            val options = CoreVariablesManager.mergeCoreOptions(baseOptions, emptyList(), sessionCoreVariables)
             currentNdsScreenLayout =
                 options.firstOrNull { it.key == MELONDS_SCREEN_LAYOUT_KEY }?.value
                     ?: currentNdsScreenLayout

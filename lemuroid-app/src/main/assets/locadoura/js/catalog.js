@@ -1,18 +1,53 @@
 /**
  * Multi-console catalog & Libretro artwork loader for Locadoura.
- * Reads JSONs from `data/` (linked/copied from `web/data/`).
+ * Supports bundled offline JSONs + external repositories & homebrew connectors.
  */
 
-const LIBRETRO_ROOT = "https://raw.githubusercontent.com/libretro-thumbnails/";
+import {
+  ALL_SYSTEMS,
+  isMameConsole,
+  getSystemMeta,
+  getRepoConfigSafe,
+  fetchGamesFromExternalSources,
+  nativeFetchJson,
+} from "./sources.js";
+
+const LIBRETRO_CDN_ROOT = "https://thumbnails.libretro.com/";
+const LIBRETRO_GITHUB_ROOT = "https://raw.githubusercontent.com/libretro-thumbnails/";
 
 let consolesCache = null;
 let consolesPromise = null;
+
+const MAX_CACHED_CONSOLES = 4;
+
+function putWithEviction(cache, key, value) {
+  if (cache.has(key)) cache.delete(key);
+  cache.set(key, value);
+  while (cache.size > MAX_CACHED_CONSOLES) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey === undefined) break;
+    cache.delete(oldestKey);
+  }
+}
 
 const consoleDataCache = new Map();
 const consoleDataPromises = new Map();
 
 const artCache = new Map();
 const artPromises = new Map();
+
+export function invalidateCatalogCache() {
+  consolesCache = null;
+  consolesPromise = null;
+  consoleDataCache.clear();
+  consoleDataPromises.clear();
+  artCache.clear();
+  artPromises.clear();
+}
+
+export function getAllSystemsCatalogMeta() {
+  return ALL_SYSTEMS;
+}
 
 async function fetchJson(url) {
   const res = await fetch(url);
@@ -27,6 +62,7 @@ function hydrateGames(fields, rows, consoleId) {
   const count = rows.length;
   const result = new Array(count);
   const fLen = fields.length;
+  const isMame = isMameConsole(consoleId);
 
   for (let i = 0; i < count; i++) {
     const row = rows[i];
@@ -35,12 +71,16 @@ function hydrateGames(fields, rows, consoleId) {
       for (let j = 0; j < fLen; j++) {
         obj[fields[j]] = row[j];
       }
-      obj._key = consoleId === "mame" ? obj.rom : obj.file || obj.rom;
+      obj._key = isMame ? obj.rom : obj.file || obj.rom;
+      obj._sourceId = "bundled";
+      obj._sourceLabel = "Integrado";
       result[i] = obj;
     } else if (row && typeof row === "object") {
       result[i] = {
         ...row,
-        _key: row._key || (consoleId === "mame" ? row.rom : row.file || row.rom),
+        _key: row._key || (isMame ? row.rom : row.file || row.rom),
+        _sourceId: row._sourceId || "bundled",
+        _sourceLabel: row._sourceLabel || "Integrado",
       };
     }
   }
@@ -48,7 +88,7 @@ function hydrateGames(fields, rows, consoleId) {
 }
 
 /**
- * Loads `data/consoles.json` and returns the array of console metadata.
+ * Loads `data/consoles.json` (if bundled enabled) and merges with enabled systems from ALL_SYSTEMS.
  */
 export async function loadConsoles() {
   if (consolesCache) return consolesCache;
@@ -56,8 +96,92 @@ export async function loadConsoles() {
 
   consolesPromise = (async () => {
     try {
-      const data = await fetchJson("data/consoles.json");
-      consolesCache = Array.isArray(data?.consoles) ? data.consoles : [];
+      const config = await getRepoConfigSafe();
+      const isBundledEnabled = config.enabledBuiltIns?.bundled !== false;
+
+      let bundledList = [];
+      if (isBundledEnabled) {
+        try {
+          const data = await fetchJson("data/consoles.json");
+          if (Array.isArray(data?.consoles)) {
+            bundledList = data.consoles;
+          }
+        } catch {
+          bundledList = [];
+        }
+      }
+
+      const activeSystems = new Set();
+      if (isBundledEnabled) {
+        for (const c of bundledList) activeSystems.add(c.id);
+      }
+
+      // Check which systems are activated by external built-ins or custom sources
+      const builtIns = config.enabledBuiltIns || {};
+      if (builtIns["homebrew-hub"] !== false) {
+        ["gb", "gbc", "gba", "nes"].forEach((s) => activeSystems.add(s));
+      }
+      if (builtIns["universal-db"] !== false) {
+        ["nds", "3ds"].forEach((s) => activeSystems.add(s));
+      }
+      if (builtIns["pspdev-homebrew"] !== false || builtIns["ppsspp-store"] !== false) {
+        activeSystems.add("psp");
+      }
+      if (builtIns["libretro-buildbot"] !== false) {
+        ["nes", "snes", "gb", "gbc", "gba", "megadrive", "atari2600", "atari7800", "lynx", "psx", "pce", "psp", "dos"].forEach((s) =>
+          activeSystems.add(s)
+        );
+      }
+      if (builtIns["ia-dos-shareware"] !== false || builtIns["freedos-games"] !== false || builtIns["pouet-dos"] === true) {
+        activeSystems.add("dos");
+      }
+
+      for (const custom of config.customSources || []) {
+        if (custom?.consoleId) {
+          activeSystems.add(custom.consoleId);
+        } else if (custom?.type) {
+          // If custom source has no specific consoleId, keep existing systems or add ALL_SYSTEMS
+          ALL_SYSTEMS.forEach((s) => activeSystems.add(s.id));
+        }
+      }
+
+      // Merge consoles: preserve bundled entries with their count and totalSize,
+      // and append newly enabled systems from ALL_SYSTEMS
+      const result = [];
+      const seenIds = new Set();
+
+      for (const c of bundledList) {
+        if (activeSystems.has(c.id)) {
+          const sysMeta = getSystemMeta(c.id);
+          result.push({
+            ...c,
+            archNote: c.archNote || sysMeta?.archNote,
+            libretroCdnName: sysMeta?.libretroCdnName || c.libretroRepo?.replace(/_/g, " "),
+          });
+          seenIds.add(c.id);
+        }
+      }
+
+      for (const sys of ALL_SYSTEMS) {
+        if (activeSystems.has(sys.id) && !seenIds.has(sys.id)) {
+          result.push({
+            id: sys.id,
+            name: sys.name,
+            shortName: sys.shortName,
+            count: 0,
+            totalSize: 0,
+            dataFile: null,
+            isRemoteOnly: true,
+            isMame: Boolean(sys.isMame),
+            libretroRepo: sys.libretroRepo,
+            libretroCdnName: sys.libretroCdnName,
+            archNote: sys.archNote,
+          });
+          seenIds.add(sys.id);
+        }
+      }
+
+      consolesCache = result;
       return consolesCache;
     } finally {
       consolesPromise = null;
@@ -76,8 +200,8 @@ export function getConsoleMeta(consoleId) {
 }
 
 /**
- * Loads and caches the game list for a given consoleId (`mame` -> `data/games.json`,
- * others -> `data/consoles/<id>.json` or `meta.dataFile`).
+ * Loads and caches the game list for a given consoleId, merging bundled games
+ * and enabled external / custom sources with stable deduplication.
  */
 export async function loadConsoleGames(consoleId) {
   if (consoleDataCache.has(consoleId)) {
@@ -90,23 +214,86 @@ export async function loadConsoleGames(consoleId) {
   const promise = (async () => {
     try {
       const consoles = await loadConsoles();
-      const meta = consoles.find((c) => c.id === consoleId) || null;
-      const dataFile =
-        (meta && meta.dataFile) ||
-        (consoleId === "mame" ? "data/games.json" : `data/consoles/${consoleId}.json`);
+      const meta = consoles.find((c) => c.id === consoleId) || getSystemMeta(consoleId) || null;
+      const config = await getRepoConfigSafe();
+      const isBundledEnabled = config.enabledBuiltIns?.bundled !== false;
 
-      const raw = await fetchJson(dataFile);
-      const fields = Array.isArray(raw.fields) ? raw.fields : [];
-      const games = hydrateGames(fields, raw.games, consoleId);
+      let bundledGames = [];
+      let baseUrl = "";
+      let libretroRepo = (meta && meta.libretroRepo) || "";
+      let fields = [];
+
+      // 1. Load bundled data if enabled and available
+      if (isBundledEnabled) {
+        const dataFile =
+          (meta && meta.dataFile) ||
+          (isMameConsole(consoleId) && consoleId === "mame"
+            ? "data/games.json"
+            : `data/consoles/${consoleId}.json`);
+
+        try {
+          const raw = await fetchJson(dataFile);
+          fields = Array.isArray(raw.fields) ? raw.fields : [];
+          baseUrl = String(raw.baseUrl || "");
+          libretroRepo = raw.libretroRepo || libretroRepo;
+          bundledGames = hydrateGames(fields, raw.games, consoleId);
+        } catch {
+          // No bundled file for this console (e.g. PSP, 3DS, DOS)
+        }
+      }
+
+      // 2. Load external games from active connectors
+      let externalGames = [];
+      try {
+        externalGames = await fetchGamesFromExternalSources(consoleId);
+      } catch {
+        externalGames = [];
+      }
+
+      // 3. Merge and deduplicate (bundled take precedence, externals append)
+      const games = [...bundledGames];
+      const seenKeys = new Set();
+      const isMame = isMameConsole(consoleId);
+
+      for (const bg of bundledGames) {
+        const k = isMame ? bg.rom : bg.file || bg.rom || bg.title;
+        if (k) seenKeys.add(String(k).toLowerCase());
+      }
+
+      for (const eg of externalGames) {
+        if (!eg) continue;
+        const k = isMame ? eg.rom || eg.file : eg.file || eg.rom || eg.title;
+        const lowerK = k ? String(k).toLowerCase() : "";
+        if (lowerK && seenKeys.has(lowerK)) continue;
+        if (lowerK) seenKeys.add(lowerK);
+
+        const prepared = {
+          ...eg,
+          _key: eg._key || k,
+          _sourceId: eg._sourceId || "external",
+          _sourceLabel: eg._sourceLabel || "Externo",
+          url: eg.url || "",
+          boxUrl: eg.boxUrl || null,
+          snapUrl: eg.snapUrl || null,
+        };
+        games.push(prepared);
+      }
+
+      if (meta) {
+        meta.count = games.length;
+        meta._loaded = true;
+      }
+
       const bundle = {
         id: consoleId,
         meta,
-        baseUrl: String(raw.baseUrl || ""),
-        libretroRepo: raw.libretroRepo || (meta && meta.libretroRepo) || "",
+        baseUrl,
+        libretroRepo,
         fields,
         games,
       };
-      consoleDataCache.set(consoleId, bundle);
+
+      putWithEviction(consoleDataCache, consoleId, bundle);
       return bundle;
     } finally {
       consoleDataPromises.delete(consoleId);
@@ -136,11 +323,11 @@ export async function loadConsoleArt(consoleId) {
         repo: raw.repo || "",
         entries: raw.entries || {},
       };
-      artCache.set(consoleId, index);
+      putWithEviction(artCache, consoleId, index);
       return index;
     } catch {
       const fallback = { id: consoleId, repo: "", entries: {} };
-      artCache.set(consoleId, fallback);
+      putWithEviction(artCache, consoleId, fallback);
       return fallback;
     } finally {
       artPromises.delete(consoleId);
@@ -157,7 +344,7 @@ export async function loadConsoleArt(consoleId) {
 export function getGameKey(consoleId, game) {
   if (!game) return "";
   if (game._key) return game._key;
-  return consoleId === "mame" ? String(game.rom || "") : String(game.file || game.rom || "");
+  return isMameConsole(consoleId) ? String(game.rom || "") : String(game.file || game.rom || "");
 }
 
 /**
@@ -165,9 +352,12 @@ export function getGameKey(consoleId, game) {
  */
 export function getDownloadUrl(consoleId, game) {
   if (!game) return "";
+  if (game.url && (game.url.startsWith("http://") || game.url.startsWith("https://"))) {
+    return game.url;
+  }
   const bundle = consoleDataCache.get(consoleId);
   const baseUrl = bundle ? bundle.baseUrl : "";
-  if (consoleId === "mame") {
+  if (isMameConsole(consoleId)) {
     return baseUrl + encodeURIComponent(`${game.rom}.zip`);
   }
   const pathParts = String(game.file || game.filename || "").split("/");
@@ -175,24 +365,117 @@ export function getDownloadUrl(consoleId, game) {
 }
 
 /**
- * Builds verified Libretro Boxart & Snap/Title URLs for a game using cached art index.
+ * Resolves the true download target (URL, filename, sourceId),
+ * handling lazy resolution of Internet Archive .zip files via /metadata/{id}.
  */
-export function getArtUrls(consoleId, game) {
-  const index = artCache.get(consoleId);
-  if (!index || !index.entries || !index.repo || !game) {
-    return { indexLoaded: Boolean(index), hasEntry: false, boxUrl: null, snapUrl: null };
+export async function resolveDownloadTarget(consoleId, game) {
+  if (!game) return { url: "", filename: "", sourceId: "" };
+
+  if (game.archiveIdentifier) {
+    try {
+      const metaUrl = `https://archive.org/metadata/${encodeURIComponent(game.archiveIdentifier)}`;
+      const data = await nativeFetchJson(metaUrl, {
+        sourceId: game._sourceId || "ia-dos-shareware",
+        cacheTtlSec: 3600,
+      });
+      const files = Array.isArray(data?.files) ? data.files : [];
+      // Filter valid zip files, ignoring metadata/derivative artifacts
+      const validZips = files.filter((f) => {
+        const name = String(f?.name || "").toLowerCase();
+        return (
+          name.endsWith(".zip") &&
+          !name.endsWith("_meta.xml") &&
+          !name.endsWith("_thumb.jpg") &&
+          !name.endsWith("_archive.torrent") &&
+          !name.endsWith("_files.xml")
+        );
+      });
+
+      if (validZips.length > 0) {
+        // Choose zip that matches identifier or largest zip
+        let chosen = validZips.find((f) => f.name.toLowerCase() === `${game.archiveIdentifier.toLowerCase()}.zip`);
+        if (!chosen) {
+          validZips.sort((a, b) => Number(b.size || 0) - Number(a.size || 0));
+          chosen = validZips[0];
+        }
+        const filename = chosen.name;
+        const downloadUrl = `https://archive.org/download/${encodeURIComponent(game.archiveIdentifier)}/${encodeURIComponent(filename)}`;
+        return {
+          url: downloadUrl,
+          filename,
+          sourceId: game._sourceId || "ia-dos-shareware",
+        };
+      }
+    } catch {
+      // Fallback to direct archive URL
+    }
   }
 
-  const key = consoleId === "mame" ? game.rom : game.file;
+  const url = getDownloadUrl(consoleId, game);
+  const filename = game.file
+    ? String(game.file).split("/").pop()
+    : game.rom
+    ? `${game.rom}.zip`
+    : "rom.zip";
+
+  return {
+    url,
+    filename,
+    sourceId: game._sourceId || "",
+  };
+}
+
+/**
+ * Builds verified Libretro Boxart & Snap URLs for a game using:
+ * 1. Direct game.boxUrl / game.snapUrl if provided by external source
+ * 2. Cached art index data/art/<id>.json + ALL_SYSTEMS:
+ *    - Primary: thumbnails.libretro.com/<libretroCdnName>/Named_Boxarts/<name>.png
+ *    - Fallback: raw.githubusercontent.com/libretro-thumbnails/<repo>/master/Named_Boxarts/<name>.png
+ */
+export function getArtUrls(consoleId, game) {
+  if (game && (game.boxUrl || game.snapUrl)) {
+    return {
+      indexLoaded: true,
+      hasEntry: true,
+      boxUrl: game.boxUrl || null,
+      snapUrl: game.snapUrl || null,
+      boxFallbackUrl: null,
+      snapFallbackUrl: null,
+    };
+  }
+
+  const index = artCache.get(consoleId);
+  const sysMeta = getSystemMeta(consoleId);
+  const repo = (index && index.repo) || (sysMeta && sysMeta.libretroRepo) || "";
+  const cdnName = (sysMeta && sysMeta.libretroCdnName) || repo.replace(/_/g, " ");
+
+  if (!index || !index.entries || !repo || !game) {
+    return {
+      indexLoaded: Boolean(index),
+      hasEntry: false,
+      boxUrl: null,
+      snapUrl: null,
+      boxFallbackUrl: null,
+      snapFallbackUrl: null,
+    };
+  }
+
+  const key = isMameConsole(consoleId) ? game.rom : game.file;
   const val = Object.prototype.hasOwnProperty.call(index.entries, key)
     ? index.entries[key]
     : undefined;
 
   if (!val) {
-    return { indexLoaded: true, hasEntry: false, boxUrl: null, snapUrl: null };
+    return {
+      indexLoaded: true,
+      hasEntry: false,
+      boxUrl: null,
+      snapUrl: null,
+      boxFallbackUrl: null,
+      snapFallbackUrl: null,
+    };
   }
 
-  const base = `${LIBRETRO_ROOT}${encodeURIComponent(index.repo)}/master/`;
   let boxName = "";
   let snapName = "";
   let titleName = "";
@@ -206,14 +489,34 @@ export function getArtUrls(consoleId, game) {
     titleName = val[2] ? String(val[2]) : "";
   }
 
-  const boxUrl = boxName ? `${base}Named_Boxarts/${encodeURIComponent(`${boxName}.png`)}` : null;
-  const snapUrl = snapName
-    ? `${base}Named_Snaps/${encodeURIComponent(`${snapName}.png`)}`
+  const encCdn = encodeURIComponent(cdnName);
+  const encRepo = encodeURIComponent(repo);
+
+  const boxEnc = boxName ? encodeURIComponent(`${boxName}.png`) : "";
+  const snapEnc = snapName
+    ? encodeURIComponent(`${snapName}.png`)
     : titleName
-    ? `${base}Named_Titles/${encodeURIComponent(`${titleName}.png`)}`
+    ? encodeURIComponent(`${titleName}.png`)
+    : "";
+
+  const boxUrl = boxEnc ? `${LIBRETRO_CDN_ROOT}${encCdn}/Named_Boxarts/${boxEnc}` : null;
+  const boxFallbackUrl = boxEnc
+    ? `${LIBRETRO_GITHUB_ROOT}${encRepo}/master/Named_Boxarts/${boxEnc}`
     : null;
 
-  return { indexLoaded: true, hasEntry: Boolean(boxUrl || snapUrl), boxUrl, snapUrl };
+  const snapSub = snapName ? "Named_Snaps" : titleName ? "Named_Titles" : "";
+  const snapUrl = snapEnc && snapSub ? `${LIBRETRO_CDN_ROOT}${encCdn}/${snapSub}/${snapEnc}` : null;
+  const snapFallbackUrl =
+    snapEnc && snapSub ? `${LIBRETRO_GITHUB_ROOT}${encRepo}/master/${snapSub}/${snapEnc}` : null;
+
+  return {
+    indexLoaded: true,
+    hasEntry: Boolean(boxUrl || snapUrl),
+    boxUrl,
+    snapUrl,
+    boxFallbackUrl,
+    snapFallbackUrl,
+  };
 }
 
 /**

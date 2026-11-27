@@ -1073,6 +1073,13 @@ img {
   box-shadow: var(--shadow-card);
 }
 
+.sb-section .badge {
+  white-space: normal;
+  max-width: 100%;
+  line-height: 1.35;
+  text-align: left;
+}
+
 .sb-group-title {
   margin: 0;
   font-family: var(--font-display);
@@ -1739,3 +1746,96 @@ img {
   color: #f87171;
   font-size: 0.8rem;
 }
+
+/* ==========================================================================
+   LOCADOURA REPOSITORIES & METADATA ENRICHMENT STYLES
+   ========================================================================== */
+.badge-source {
+  background: rgba(129, 140, 248, 0.2);
+  color: #a5b4fc;
+  border-color: rgba(129, 140, 248, 0.4);
+}
+
+.badge-arch-64 {
+  background: rgba(239, 68, 68, 0.2);
+  color: #fca5a5;
+  border-color: rgba(239, 68, 68, 0.4);
+}
+
+.game-modal-metadata {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  font-size: 0.88rem;
+  line-height: 1.5;
+}
+
+.game-modal-synopsis {
+  color: var(--text-primary);
+  margin-bottom: 8px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.game-modal-synopsis-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+.game-modal-hash-result {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-app);
+  border: 1px solid var(--border-color);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  word-break: break-all;
+}
+
+.sb-form-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+}
+
+.sb-form-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sb-form-label {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.sb-input,
+.sb-select {
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-app);
+  border: 1px solid var(--border-color);
+  color: var(--text-primary);
+  font-size: 0.88rem;
+}
+
+.sb-input:focus,
+.sb-select:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+

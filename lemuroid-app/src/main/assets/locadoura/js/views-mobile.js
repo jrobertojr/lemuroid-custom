@@ -40,6 +40,7 @@ let searchQuery = "";
 let onlyFavorites = false;
 let onlyDownloaded = false;
 let regionFilter = "all";
+let sourceFilter = "all";
 let mobileSubView = "games"; // "games" | "consoles" | "library" | "downloads"
 let unifiedLibraryCache = [];
 let unifiedLibraryDirty = true;
@@ -126,12 +127,20 @@ function ensureFilterControls() {
     >
       <option value="all">Todas Regiões</option>
     </select>
+    <select
+      id="mobile-source-filter"
+      aria-label="Filtrar por fonte"
+      style="min-height:34px;padding:4px 8px;border-radius:var(--radius-sm);background:var(--bg-card);border:1px solid var(--border-color);font-size:0.78rem;display:none;"
+    >
+      <option value="all">Todas Fontes</option>
+    </select>
   `;
   toolbar.insertBefore(extraWrap, toolbar.lastElementChild);
 
   const favBtn = document.getElementById("mobile-fav-filter");
   const dlBtn = document.getElementById("mobile-dl-filter");
   const regSel = document.getElementById("mobile-region-filter");
+  const srcSel = document.getElementById("mobile-source-filter");
 
   if (favBtn) {
     favBtn.addEventListener("click", () => {
@@ -157,6 +166,44 @@ function ensureFilterControls() {
       regionFilter = regSel.value || "all";
       applyFiltersAndRender(true);
     });
+  }
+
+  if (srcSel) {
+    srcSel.addEventListener("change", () => {
+      playSwitch();
+      sourceFilter = srcSel.value || "all";
+      applyFiltersAndRender(true);
+    });
+  }
+}
+
+function populateSourceOptions() {
+  const srcSel = document.getElementById("mobile-source-filter");
+  if (!srcSel) return;
+
+  const sourcesMap = new Map();
+  for (const g of allGames) {
+    const sId = g._sourceId || "bundled";
+    const sLabel = g._sourceLabel || (sId === "bundled" ? "Oficial" : sId);
+    sourcesMap.set(sId, sLabel);
+  }
+
+  if (sourcesMap.size > 1) {
+    srcSel.style.display = "";
+    const prev = sourceFilter;
+    const sorted = Array.from(sourcesMap.entries()).sort((a, b) => a[1].localeCompare(b[1]));
+    srcSel.innerHTML = `<option value="all">Todas Fontes (${sourcesMap.size})</option>` +
+      sorted.map(([id, label]) => `<option value="${escapeHtml(id)}">${escapeHtml(label)}</option>`).join("");
+
+    if (sourcesMap.has(prev)) {
+      srcSel.value = prev;
+    } else {
+      sourceFilter = "all";
+      srcSel.value = "all";
+    }
+  } else {
+    srcSel.style.display = "none";
+    sourceFilter = "all";
   }
 }
 
@@ -198,6 +245,9 @@ export function renderMobileConsolePills() {
     .map((c) => {
       const active = c.id === activeConsoleId;
       const countVal = libCounts ? (libCounts.get(c.id) || 0) : Number(c.count || 0);
+      const countText = !libCounts && countVal === 0 && c.isRemoteOnly && !c._loaded
+        ? "Online"
+        : countVal.toLocaleString("pt-BR");
       return `
         <button
           type="button"
@@ -205,7 +255,7 @@ export function renderMobileConsolePills() {
           data-console-id="${escapeHtml(c.id)}"
         >
           <span>${escapeHtml(c.shortName || c.name)}</span>
-          <span class="badge" style="font-size:0.68rem;">${countVal.toLocaleString("pt-BR")}</span>
+          <span class="badge" style="font-size:0.68rem;">${countText}</span>
         </button>
       `;
     })
@@ -226,6 +276,10 @@ function applyFiltersAndRender(resetPage = false) {
     }
     if (regionFilter !== "all" && g.region !== regionFilter) {
       return false;
+    }
+    if (sourceFilter !== "all") {
+      const gSource = g._sourceId || "bundled";
+      if (gSource !== sourceFilter) return false;
     }
     if (q) {
       const hay = `${g.title || ""} ${g.rom || ""} ${g.file || ""} ${g.maker || ""}`.toLowerCase();
@@ -424,7 +478,7 @@ export function renderMobileGames() {
           <div class="lib-poster-stage" ${!isUnmatched ? `data-lib-details="${cacheIdx}"` : ""}>
             ${
               coverUrl
-                ? `<img class="lib-poster-img" src="${escapeHtml(coverUrl)}" alt="" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='block';" /><span class="lib-poster-placeholder" style="display:none;">🎮</span>`
+                ? `<img class="lib-poster-img" src="${escapeHtml(coverUrl)}" ${art.boxFallbackUrl ? `data-fallback-src="${escapeHtml(art.boxFallbackUrl)}"` : ""} alt="" loading="lazy" onerror="if(this.dataset.fallbackSrc){var f=this.dataset.fallbackSrc;this.removeAttribute('data-fallback-src');this.src=f;}else{this.style.display='none';this.nextElementSibling.style.display='block';}" /><span class="lib-poster-placeholder" style="display:none;">🎮</span>`
                 : `<span class="lib-poster-placeholder">🎮</span>`
             }
             <span class="lib-poster-badge ${isMod ? "is-mod" : ""}">${badgeLabel}</span>
@@ -462,7 +516,10 @@ export function renderMobileGames() {
     gameList.innerHTML = consolesList
       .map((c) => {
         const isCurrent = c.id === activeConsoleId;
-        const count = Number(c.count || 0).toLocaleString("pt-BR");
+        const rawCount = Number(c.count || 0);
+        const countBadge = rawCount === 0 && c.isRemoteOnly && !c._loaded
+          ? "Catálogo Online"
+          : `${rawCount.toLocaleString("pt-BR")} ROMs`;
         const sizeLabel = c.totalSize ? formatBytes(c.totalSize) : "";
         return `
           <button
@@ -476,7 +533,7 @@ export function renderMobileGames() {
               ${isCurrent ? '<span class="badge badge-accent">Ativo</span>' : '<span class="badge">Abrir →</span>'}
             </div>
             <div class="mobile-game-meta" style="margin-top:8px;">
-              <span class="badge">${count} ROMs</span>
+              <span class="badge">${countBadge}</span>
               ${sizeLabel ? `<span class="badge">${sizeLabel}</span>` : ""}
             </div>
           </button>
@@ -515,17 +572,27 @@ export function renderMobileGames() {
           }</span>`
         );
       }
+      const consoleMeta = consolesList.find((c) => c.id === activeConsoleId);
+      if (game._sourceId && game._sourceId !== "bundled") {
+        metaBadges.push(`<span class="badge badge-source">${escapeHtml(game._sourceLabel || game._sourceId)}</span>`);
+      }
+      if (activeConsoleId === "3ds" || consoleMeta?.archNote) {
+        metaBadges.push(`<span class="badge badge-arch-64">${escapeHtml(consoleMeta?.archNote || "64-bit")}</span>`);
+      }
       if (game.region) metaBadges.push(`<span class="badge">${escapeHtml(game.region)}</span>`);
       if (game.year) metaBadges.push(`<span class="badge">${escapeHtml(game.year)}</span>`);
       if (game.maker) metaBadges.push(`<span class="badge">${escapeHtml(game.maker)}</span>`);
       if (game.size) metaBadges.push(`<span class="badge">${formatBytes(game.size)}</span>`);
       if (game.cloneof) metaBadges.push(`<span class="badge badge-warn">Clone</span>`);
 
+      const coverFallback = art.boxFallbackUrl ? `data-fallback-src="${escapeHtml(art.boxFallbackUrl)}"` : "";
+      const printFallback = art.snapFallbackUrl ? `data-fallback-src="${escapeHtml(art.snapFallbackUrl)}"` : "";
+
       const coverImg = art.boxUrl
-        ? `<img class="mobile-game-thumb" style="object-fit:contain;" src="${escapeHtml(art.boxUrl)}" alt="Capa" loading="lazy" onerror="this.style.display='none'" />`
+        ? `<img class="mobile-game-thumb" style="object-fit:contain;" src="${escapeHtml(art.boxUrl)}" ${coverFallback} alt="Capa" loading="lazy" onerror="if(this.dataset.fallbackSrc){var f=this.dataset.fallbackSrc;this.removeAttribute('data-fallback-src');this.src=f;}else{this.style.display='none';}" />`
         : "";
       const printImg = art.snapUrl
-        ? `<img class="mobile-game-thumb is-print" style="object-fit:contain;" src="${escapeHtml(art.snapUrl)}" alt="Print" loading="lazy" onerror="this.style.display='none'" />`
+        ? `<img class="mobile-game-thumb is-print" style="object-fit:contain;" src="${escapeHtml(art.snapUrl)}" ${printFallback} alt="Print" loading="lazy" onerror="if(this.dataset.fallbackSrc){var f=this.dataset.fallbackSrc;this.removeAttribute('data-fallback-src');this.src=f;}else{this.style.display='none';}" />`
         : "";
 
       return `
@@ -601,6 +668,7 @@ export function setMobileData({ consoles, consoleId, games, loading }) {
   if (Array.isArray(games)) {
     allGames = games;
     populateRegionOptions();
+    populateSourceOptions();
   }
   if (typeof loading === "boolean") isLoading = loading;
 
@@ -936,7 +1004,9 @@ function bindEvents() {
         playSwitch();
         currentPage += pageBtn.dataset.mobilePage === "next" ? 1 : -1;
         renderMobileGames();
-        window.scrollTo({ top: 0, behavior: "smooth" });
+        const scrollEl = document.getElementById("mobile-content-scroll");
+        if (scrollEl) scrollEl.scrollTop = 0;
+        window.scrollTo({ top: 0, behavior: "auto" });
         return;
       }
 

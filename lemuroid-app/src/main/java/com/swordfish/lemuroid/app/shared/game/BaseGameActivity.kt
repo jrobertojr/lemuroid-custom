@@ -10,9 +10,27 @@ import android.view.MotionEvent
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -26,6 +44,19 @@ import com.swordfish.lemuroid.app.shared.ImmersiveActivity
 import com.swordfish.lemuroid.app.shared.coreoptions.CoreOption
 import com.swordfish.lemuroid.app.shared.coreoptions.LemuroidCoreOption
 import com.swordfish.lemuroid.app.shared.game.viewmodel.GameViewModelSideEffects
+import com.swordfish.lemuroid.app.shared.game.viewmodel.GameViewModelTouchControls
+import com.swordfish.lemuroid.app.shared.hub.HubConfigManager
+import com.swordfish.lemuroid.app.shared.hub.KailleraNetplaySession
+import com.swordfish.lemuroid.app.shared.hub.LanDiscoveryHelper
+import com.swordfish.lemuroid.app.shared.hub.MultiplayerNetplaySession
+import com.swordfish.lemuroid.app.shared.hub.MultiplayerProtocol
+import com.swordfish.lemuroid.app.shared.hub.MultiplayerSessionConfig
+import com.swordfish.lemuroid.app.shared.hub.NetplayFramePacer
+import com.swordfish.lemuroid.app.shared.hub.NetplayHudState
+import com.swordfish.lemuroid.app.shared.hub.NetplayRole
+import com.swordfish.lemuroid.app.shared.hub.NetplaySessionHandle
+import com.swordfish.lemuroid.app.shared.hub.PpssppAdhocDirectoryClient
+import com.swordfish.lemuroid.app.shared.hub.StateSyncCoordinator
 import com.swordfish.lemuroid.app.shared.input.InputDeviceManager
 import com.swordfish.lemuroid.app.shared.rumble.RumbleManager
 import com.swordfish.lemuroid.app.shared.settings.ControllerConfigsManager
@@ -35,6 +66,7 @@ import com.swordfish.lemuroid.common.coroutines.launchOnState
 import com.swordfish.lemuroid.common.displayToast
 import com.swordfish.lemuroid.common.dump
 import com.swordfish.lemuroid.common.kotlin.serializable
+import com.swordfish.lemuroid.lib.core.CoreVariable
 import com.swordfish.lemuroid.lib.core.CoreVariablesManager
 import com.swordfish.lemuroid.lib.game.GameLoader
 import com.swordfish.lemuroid.lib.library.CoreID
@@ -46,13 +78,18 @@ import com.swordfish.lemuroid.lib.library.db.entity.Game
 import com.swordfish.lemuroid.lib.saves.SavesManager
 import com.swordfish.lemuroid.lib.saves.StatesManager
 import com.swordfish.lemuroid.lib.saves.StatesPreviewManager
+import com.swordfish.libretrodroid.GLRetroView
 import com.swordfish.libretrodroid.Variable
 import com.swordfish.touchinput.radial.sensors.TiltConfiguration
 import dagger.Lazy
 import kotlinx.coroutines.DelicateCoroutinesApi
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import timber.log.Timber
 import javax.inject.Inject
 
@@ -103,21 +140,21 @@ abstract class BaseGameActivity : ImmersiveActivity() {
     private var isNdsPeekHeldByKey = false
     private var isNdsPeekHeldByAxis = false
 
-    private var multiplayerSession: com.swordfish.lemuroid.app.shared.hub.MultiplayerNetplaySession? = null
-    private val floatingNoticeState = androidx.compose.runtime.mutableStateOf<String?>(null)
+    private var multiplayerSession: NetplaySessionHandle? = null
+    private val activeMultiplayerSessionState = mutableStateOf<NetplaySessionHandle?>(null)
+    private val floatingNoticeState = mutableStateOf<String?>(null)
+    private var stateSyncCoordinator: StateSyncCoordinator? = null
+    private var netplayFramePacer: NetplayFramePacer? = null
+    private var netplayFrameObserverJob: Job? = null
+
+    @Volatile
+    private var isMultiplayerClientSession = false
 
     @Volatile
     private var isEmulationReady = false
 
     @Volatile
     private var isActivityResumed = false
-
-    private var mpLastHatUp = false
-    private var mpLastHatDown = false
-    private var mpLastHatLeft = false
-    private var mpLastHatRight = false
-    private var mpLastL2 = false
-    private var mpLastR2 = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -151,14 +188,27 @@ abstract class BaseGameActivity : ImmersiveActivity() {
 
         setContent {
             AppTheme {
-                androidx.compose.foundation.layout.Box(
-                    modifier = androidx.compose.ui.Modifier.fillMaxSize(),
+                Box(
+                    modifier = Modifier.fillMaxSize(),
                 ) {
                     BaseGameScreen(viewModel = baseGameScreenViewModel) {
                         GameScreen(viewModel)
                     }
+                    val activeHudSession = activeMultiplayerSessionState.value
+                    if (activeHudSession != null && HubConfigManager.getShowMultiplayerHud(this@BaseGameActivity)) {
+                        val hud by activeHudSession.hudState.collectAsState()
+                        MultiplayerHudPill(
+                            hud = hud,
+                            modifier =
+                                Modifier
+                                    .align(Alignment.TopEnd)
+                                    .statusBarsPadding()
+                                    .displayCutoutPadding()
+                                    .padding(top = 12.dp, end = 16.dp),
+                        )
+                    }
                     val notice = floatingNoticeState.value
-                    androidx.compose.runtime.LaunchedEffect(notice) {
+                    LaunchedEffect(notice) {
                         if (notice != null) {
                             delay(3800L)
                             if (floatingNoticeState.value == notice) {
@@ -167,26 +217,28 @@ abstract class BaseGameActivity : ImmersiveActivity() {
                         }
                     }
                     if (notice != null) {
-                        androidx.compose.material3.Surface(
-                            color = androidx.compose.ui.graphics.Color(0xE80D1320),
-                            shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                        Surface(
+                            color = Color(0xE80D1320),
+                            shape = RoundedCornerShape(14.dp),
                             border =
-                                androidx.compose.foundation.BorderStroke(
+                                BorderStroke(
                                     1.3.dp,
-                                    androidx.compose.ui.graphics.Color(0xFF38BDF8),
+                                    Color(0xFF38BDF8),
                                 ),
                             modifier =
-                                androidx.compose.ui.Modifier
-                                    .align(androidx.compose.ui.Alignment.TopCenter)
+                                Modifier
+                                    .align(Alignment.TopCenter)
+                                    .statusBarsPadding()
+                                    .displayCutoutPadding()
                                     .padding(top = 18.dp, start = 24.dp, end = 24.dp),
                         ) {
-                            androidx.compose.material3.Text(
+                            Text(
                                 text = notice,
-                                color = androidx.compose.ui.graphics.Color.White,
+                                color = Color.White,
                                 fontSize = 12.5.sp,
-                                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                                fontWeight = FontWeight.Bold,
                                 modifier =
-                                    androidx.compose.ui.Modifier.padding(
+                                    Modifier.padding(
                                         horizontal = 16.dp,
                                         vertical = 9.dp,
                                     ),
@@ -197,61 +249,203 @@ abstract class BaseGameActivity : ImmersiveActivity() {
             }
         }
 
-        val mpConfig =
-            intent.serializable<com.swordfish.lemuroid.app.shared.hub.MultiplayerSessionConfig>(
+        val rawMpConfig =
+            intent.serializable<MultiplayerSessionConfig>(
                 EXTRA_MULTIPLAYER_SESSION,
             )
-        if (mpConfig != null) {
-            val session =
-                com.swordfish.lemuroid.app.shared.hub.MultiplayerNetplaySession(
-                    config = mpConfig,
-                    onStatusNotice = { msg -> runOnUiThread { floatingNoticeState.value = msg } },
-                    onRemoteKeyEvent = { action, keyCode, port ->
-                        if (isEmulationReady && !finishTriggered) {
-                            baseGameScreenViewModel.retroGameView.retroGameView?.sendKeyEvent(action, keyCode, port)
-                        }
-                    },
-                    onRemoteMotionEvent = { source, x, y, port ->
-                        if (isEmulationReady && !finishTriggered) {
-                            baseGameScreenViewModel.retroGameView.retroGameView?.sendMotionEvent(source, x, y, port)
-                        }
-                    },
-                    onRequestSerializeState = {
-                        if (!isEmulationReady || !isActivityResumed || finishTriggered || isFinishing || baseGameScreenViewModel.loadingState.value) {
+        val mpToken = intent.getStringExtra(EXTRA_MULTIPLAYER_SESSION_TOKEN)
+        val mpConfig =
+            if (rawMpConfig != null && (mpToken == null || consumedSessionTokens.add(mpToken))) {
+                rawMpConfig
+            } else {
+                null
+            }
+        isMultiplayerClientSession = mpConfig != null && !mpConfig.isHost
+        if (mpConfig != null && mpConfig.protocol != MultiplayerProtocol.PPSSPP_ADHOC) {
+            stateSyncCoordinator =
+                StateSyncCoordinator(
+                    serializeBlock = {
+                        val view = baseGameScreenViewModel.retroGameView.retroGameView
+                        if (view == null || !isEmulationReady || !isActivityResumed || finishTriggered || isFinishing || isDestroyed || baseGameScreenViewModel.loadingState.value) {
                             null
                         } else {
-                            runCatching {
-                                baseGameScreenViewModel.retroGameView.retroGameView?.serializeState()
-                            }.getOrNull()
+                            runCatching { view.serializeState() }.getOrNull()
                         }
                     },
-                    onApplyRemoteState = { stateBytes ->
-                        if (isEmulationReady && isActivityResumed && !finishTriggered && !isFinishing && !baseGameScreenViewModel.loadingState.value) {
-                            runCatching {
-                                baseGameScreenViewModel.retroGameView.retroGameView?.unserializeState(stateBytes)
-                            }
+                    unserializeBlock = { bytes ->
+                        val view = baseGameScreenViewModel.retroGameView.retroGameView
+                        if (view == null || !isEmulationReady || !isActivityResumed || finishTriggered || isFinishing || isDestroyed || baseGameScreenViewModel.loadingState.value) {
+                            false
+                        } else {
+                            runCatching { view.unserializeState(bytes) }.getOrDefault(false)
                         }
                     },
                 )
-            multiplayerSession = session
+            netplayFramePacer =
+                NetplayFramePacer(
+                    onSetRenderMode = { mode ->
+                        runOnUiThread {
+                            baseGameScreenViewModel.retroGameView.retroGameView?.renderMode = mode
+                        }
+                    },
+                    onRequestRender = {
+                        baseGameScreenViewModel.retroGameView.retroGameView?.requestRender()
+                    },
+                    onQueueGlEvent = { block ->
+                        baseGameScreenViewModel.retroGameView.retroGameView?.queueEvent(block)
+                    },
+                )
+
+            val actualCoreName = systemCoreConfig.coreID.coreName
+            val initialConfig =
+                mpConfig.copy(
+                    coreName =
+                        if (mpConfig.isHost && (mpConfig.coreName.isBlank() || mpConfig.coreName.equals(game.systemId, ignoreCase = true))) {
+                            actualCoreName
+                        } else {
+                            mpConfig.coreName
+                        },
+                    localCoreName = actualCoreName,
+                    romFileUri = if (mpConfig.isHost) game.fileUri else mpConfig.romFileUri,
+                )
             lifecycleScope.launch {
-                baseGameScreenViewModel.retroGameView.waitGLEvent<com.swordfish.libretrodroid.GLRetroView.GLRetroEvents.FrameRendered>()
+                val resolvedConfig =
+                    if (initialConfig.isHost && initialConfig.gameCrcHex.isBlank()) {
+                        val crcHex =
+                            withContext(Dispatchers.IO) {
+                                LanDiscoveryHelper.computeRomCrc32Hex(
+                                    applicationContext,
+                                    game.fileUri,
+                                    isArcade = system.id == SystemID.FBNEO || system.id == SystemID.MAME2003PLUS,
+                                )
+                            }
+                        if (crcHex.isNotBlank()) initialConfig.copy(gameCrcHex = crcHex) else initialConfig
+                    } else {
+                        initialConfig
+                    }
+                val session: NetplaySessionHandle =
+                    if (resolvedConfig.protocol == MultiplayerProtocol.KAILLERA) {
+                        KailleraNetplaySession(
+                            config = resolvedConfig,
+                            onStatusNotice = { msg -> runOnUiThread { floatingNoticeState.value = msg } },
+                            onRemoteKeyEvent = { action, keyCode, port ->
+                                if (isEmulationReady && !finishTriggered) {
+                                    baseGameScreenViewModel.retroGameView.retroGameView?.sendKeyEvent(action, keyCode, port)
+                                }
+                            },
+                            onRemoteMotionEvent = { source, x, y, port ->
+                                if (isEmulationReady && !finishTriggered) {
+                                    baseGameScreenViewModel.retroGameView.retroGameView?.sendMotionEvent(source, x, y, port)
+                                }
+                            },
+                        )
+                    } else {
+                        MultiplayerNetplaySession(
+                            config = resolvedConfig,
+                            onStatusNotice = { msg -> runOnUiThread { floatingNoticeState.value = msg } },
+                            onRemoteKeyEvent = { action, keyCode, port ->
+                                if (isEmulationReady && !finishTriggered) {
+                                    baseGameScreenViewModel.retroGameView.retroGameView?.sendKeyEvent(action, keyCode, port)
+                                }
+                            },
+                            onRemoteMotionEvent = { source, x, y, port ->
+                                if (isEmulationReady && !finishTriggered) {
+                                    baseGameScreenViewModel.retroGameView.retroGameView?.sendMotionEvent(source, x, y, port)
+                                }
+                            },
+                            onRequestSerializeState = {
+                                stateSyncCoordinator?.serializeSafely()
+                            },
+                            onApplyRemoteState = { stateBytes ->
+                                stateSyncCoordinator?.unserializeSafely(stateBytes)
+                            },
+                            appContext = applicationContext,
+                            onStallRequested = { frames -> netplayFramePacer?.requestStall(frames) },
+                            onRemoteReset = {
+                                val view = baseGameScreenViewModel.retroGameView.retroGameView
+                                if (view != null && isEmulationReady && isActivityResumed && !finishTriggered && !isFinishing && !isDestroyed) {
+                                    runCatching { view.reset() }
+                                }
+                            },
+                            onLockstepModeChanged = { enabled ->
+                                netplayFramePacer?.setLockstepMode(enabled)
+                            },
+                            onStepLockstepFrame = { applyInputsBlock ->
+                                if (!isEmulationReady || !isActivityResumed || finishTriggered || isFinishing || isDestroyed) {
+                                    false
+                                } else {
+                                    netplayFramePacer?.stepLockstepFrame(applyInputsBlock) ?: false
+                                }
+                            },
+                        )
+                    }
+                if (finishTriggered || isFinishing || isDestroyed) {
+                    session.close()
+                    return@launch
+                }
+                multiplayerSession = session
+                activeMultiplayerSessionState.value = session
+                GameViewModelTouchControls.activeMultiplayerSession = session
+                baseGameScreenViewModel.retroGameView.waitGLEvent<GLRetroView.GLRetroEvents.FrameRendered>()
                 isEmulationReady = true
+                if (isActivityResumed && !finishTriggered) {
+                    stateSyncCoordinator?.setActive(true)
+                }
                 if (!finishTriggered && !isFinishing && !isDestroyed) {
                     session.start()
+                    netplayFrameObserverJob?.cancel()
+                    netplayFrameObserverJob =
+                        lifecycleScope.launch {
+                            baseGameScreenViewModel.retroGameView
+                                .retroGameViewFlow()
+                                .getGLRetroEvents()
+                                .filterIsInstance<GLRetroView.GLRetroEvents.FrameRendered>()
+                                .collect {
+                                    netplayFramePacer?.onGlFrameStepped()
+                                    multiplayerSession?.onEmulatorFrameRendered()
+                                }
+                        }
                 }
             }
         }
 
         lifecycleScope.launch {
+            val sessionVars = mutableListOf<CoreVariable>()
+            if (mpConfig != null) {
+                val mergedMap = LinkedHashMap<String, String>()
+                if (mpConfig.protocol == MultiplayerProtocol.PPSSPP_ADHOC) {
+                    val adhocHost = mpConfig.hostIp.ifBlank { mpConfig.relayHost }
+                    val adhocVars =
+                        withContext(Dispatchers.IO) {
+                            PpssppAdhocDirectoryClient.configurePpssppAdhocServer(
+                                applicationContext,
+                                adhocHost,
+                                mpConfig.enablePpssppBuiltinServer,
+                            )
+                            PpssppAdhocDirectoryClient.buildSessionCoreVariables(
+                                applicationContext,
+                                adhocHost,
+                                mpConfig.enablePpssppBuiltinServer,
+                            )
+                        }
+                    mergedMap.putAll(adhocVars)
+                    floatingNoticeState.value =
+                        "PPSSPP Ad-Hoc ativo ($adhocHost). Entre no modo Ad-Hoc/Multiplayer dentro do jogo."
+                }
+                mergedMap.putAll(mpConfig.sessionCoreVariables)
+                mergedMap.forEach { (key, value) ->
+                    sessionVars.add(CoreVariable(key, value))
+                }
+            }
             val shouldLoadSave =
-                intent.getBooleanExtra(EXTRA_LOAD_SAVE, false) && (mpConfig == null || mpConfig.isHost)
+                intent.getBooleanExtra(EXTRA_LOAD_SAVE, false) && mpConfig == null
             baseGameScreenViewModel.loadGame(
                 applicationContext,
                 game,
                 systemCoreConfig,
                 gameLoader,
                 shouldLoadSave,
+                sessionCoreVariables = sessionVars,
             )
         }
 
@@ -259,7 +453,11 @@ abstract class BaseGameActivity : ImmersiveActivity() {
             this,
             object : OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
-                    baseGameScreenViewModel.requestFinish()
+                    if (isMultiplayerClientSession) {
+                        performSuccessfulActivityFinish()
+                    } else {
+                        baseGameScreenViewModel.requestFinish()
+                    }
                 }
             },
         )
@@ -337,6 +535,17 @@ abstract class BaseGameActivity : ImmersiveActivity() {
                 this.putExtra(GameMenuContract.EXTRA_CURRENT_TILT_CONFIG, currentTiltConfiguration)
                 // TODO PADS... Make sure to avoid passing this if a physical pad is connected.
                 this.putExtra(GameMenuContract.EXTRA_TILT_ALL_CONFIGS, tiltConfigurations.toTypedArray())
+                val mpSession = multiplayerSession
+                val mpHud = mpSession?.hudState?.value
+                if (mpSession != null && mpHud != null) {
+                    this.putExtra(GameMenuContract.EXTRA_MULTIPLAYER_ACTIVE, true)
+                    this.putExtra(GameMenuContract.EXTRA_MULTIPLAYER_IS_HOST, mpSession.isHost)
+                    this.putExtra(GameMenuContract.EXTRA_MULTIPLAYER_IS_PLAYING, mpSession.isPlayingLocally)
+                    this.putExtra(GameMenuContract.EXTRA_MULTIPLAYER_STATUS, mpHud.statusText)
+                    this.putExtra(GameMenuContract.EXTRA_MULTIPLAYER_ADDRESS, mpHud.roomAddress)
+                    this.putExtra(GameMenuContract.EXTRA_MULTIPLAYER_PING_MS, mpHud.pingMs ?: -1)
+                    this.putExtra(GameMenuContract.EXTRA_MULTIPLAYER_CAN_RESYNC, mpHud.supportsSavestateSync)
+                }
             }
         startActivityForResult(intent, DIALOG_REQUEST)
         overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
@@ -483,44 +692,6 @@ abstract class BaseGameActivity : ImmersiveActivity() {
             }
         }
 
-        val mp = multiplayerSession
-        if (mp != null && mp.isPeerConnected && (event.source and InputDevice.SOURCE_JOYSTICK) != 0) {
-            val hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X)
-            val hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y)
-            val stickX = event.getAxisValue(MotionEvent.AXIS_X)
-            val stickY = event.getAxisValue(MotionEvent.AXIS_Y)
-            val upNow = hatY < -0.5f || stickY < -0.5f
-            val downNow = hatY > 0.5f || stickY > 0.5f
-            val leftNow = hatX < -0.5f || stickX < -0.5f
-            val rightNow = hatX > 0.5f || stickX > 0.5f
-            val l2Now = maxOf(event.getAxisValue(MotionEvent.AXIS_LTRIGGER), event.getAxisValue(MotionEvent.AXIS_BRAKE)) > 0.5f
-            val r2Now = maxOf(event.getAxisValue(MotionEvent.AXIS_RTRIGGER), event.getAxisValue(MotionEvent.AXIS_GAS)) > 0.5f
-
-            fun syncDigitalAxis(was: Boolean, now: Boolean, keyCode: Int): Boolean {
-                if (was != now) {
-                    val act = if (now) KeyEvent.ACTION_DOWN else KeyEvent.ACTION_UP
-                    if (mp.isPlayingLocally) {
-                        mp.sendLocalKey(act, keyCode)
-                        if (mp.localPortIndex > 0) {
-                            baseGameScreenViewModel.retroGameView.retroGameView?.sendKeyEvent(act, keyCode, mp.localPortIndex)
-                        }
-                    }
-                }
-                return now
-            }
-
-            mpLastHatUp = syncDigitalAxis(mpLastHatUp, upNow, KeyEvent.KEYCODE_DPAD_UP)
-            mpLastHatDown = syncDigitalAxis(mpLastHatDown, downNow, KeyEvent.KEYCODE_DPAD_DOWN)
-            mpLastHatLeft = syncDigitalAxis(mpLastHatLeft, leftNow, KeyEvent.KEYCODE_DPAD_LEFT)
-            mpLastHatRight = syncDigitalAxis(mpLastHatRight, rightNow, KeyEvent.KEYCODE_DPAD_RIGHT)
-            mpLastL2 = syncDigitalAxis(mpLastL2, l2Now, KeyEvent.KEYCODE_BUTTON_L2)
-            mpLastR2 = syncDigitalAxis(mpLastR2, r2Now, KeyEvent.KEYCODE_BUTTON_R2)
-
-            if (!mp.isPlayingLocally || mp.localPortIndex > 0) {
-                return true
-            }
-        }
-
         val handled = baseGameScreenViewModel.sendMotionEvent(event)
         if (handled) {
             return true
@@ -542,26 +713,6 @@ abstract class BaseGameActivity : ImmersiveActivity() {
             }
         }
 
-        val mp = multiplayerSession
-        if (mp != null && mp.isPeerConnected && mp.isGameplayKey(keyCode)) {
-            if (!mp.isPlayingLocally) {
-                return true
-            }
-            if (event.repeatCount == 0) {
-                mp.sendLocalKey(KeyEvent.ACTION_DOWN, keyCode)
-                if (mp.localPortIndex > 0) {
-                    baseGameScreenViewModel.retroGameView.retroGameView?.sendKeyEvent(
-                        KeyEvent.ACTION_DOWN,
-                        keyCode,
-                        mp.localPortIndex,
-                    )
-                }
-            }
-            if (mp.localPortIndex > 0) {
-                return true
-            }
-        }
-
         val handled = baseGameScreenViewModel.sendKeyEvent(keyCode, event)
         if (handled) {
             return true
@@ -579,22 +730,6 @@ abstract class BaseGameActivity : ImmersiveActivity() {
                 stopNdsScreenPeek()
             }
             return true
-        }
-
-        val mp = multiplayerSession
-        if (mp != null && mp.isPeerConnected && mp.isGameplayKey(keyCode)) {
-            if (!mp.isPlayingLocally) {
-                return true
-            }
-            mp.sendLocalKey(KeyEvent.ACTION_UP, keyCode)
-            if (mp.localPortIndex > 0) {
-                baseGameScreenViewModel.retroGameView.retroGameView?.sendKeyEvent(
-                    KeyEvent.ACTION_UP,
-                    keyCode,
-                    mp.localPortIndex,
-                )
-                return true
-            }
         }
 
         val handled = baseGameScreenViewModel.sendKeyEvent(keyCode, event)
@@ -647,33 +782,56 @@ abstract class BaseGameActivity : ImmersiveActivity() {
         overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
     }
 
+    private fun disconnectMultiplayerSession() {
+        netplayFrameObserverJob?.cancel()
+        netplayFrameObserverJob = null
+        val session = multiplayerSession
+        if (GameViewModelTouchControls.activeMultiplayerSession === session) {
+            GameViewModelTouchControls.activeMultiplayerSession = null
+        }
+        session?.close()
+        multiplayerSession = null
+        activeMultiplayerSessionState.value = null
+        netplayFramePacer?.release()
+        netplayFramePacer = null
+        isMultiplayerClientSession = false
+    }
+
     open fun onFinishTriggered() {
         finishTriggered = true
-        multiplayerSession?.close()
-        multiplayerSession = null
+        stateSyncCoordinator?.close()
+        stateSyncCoordinator = null
+        disconnectMultiplayerSession()
     }
 
     override fun onResume() {
         super.onResume()
         isActivityResumed = true
+        if (isEmulationReady && !finishTriggered) {
+            stateSyncCoordinator?.setActive(true)
+        }
+        multiplayerSession?.sendPause(false)
     }
 
     override fun onPause() {
         isActivityResumed = false
+        stateSyncCoordinator?.setActive(false)
+        multiplayerSession?.sendPause(true)
         stopNdsScreenPeek()
         super.onPause()
     }
 
     override fun onStop() {
-        if (!finishTriggered && !isFinishing && !isChangingConfigurations) {
+        if (!finishTriggered && !isFinishing && !isChangingConfigurations && !isMultiplayerClientSession && multiplayerSession == null) {
             baseGameScreenViewModel.requestBackgroundSave()
         }
         super.onStop()
     }
 
     override fun onDestroy() {
-        multiplayerSession?.close()
-        multiplayerSession = null
+        stateSyncCoordinator?.close()
+        stateSyncCoordinator = null
+        disconnectMultiplayerSession()
         if (!isChangingConfigurations) {
             GameService.requestTermination()
         }
@@ -691,6 +849,9 @@ abstract class BaseGameActivity : ImmersiveActivity() {
             if (data?.getBooleanExtra(GameMenuContract.RESULT_RESET, false) == true) {
                 GlobalScope.launch {
                     baseGameScreenViewModel.reset()
+                    if (multiplayerSession?.isHost == true) {
+                        multiplayerSession?.sendReset()
+                    }
                 }
             }
             if (data?.hasExtra(GameMenuContract.RESULT_SAVE) == true) {
@@ -701,10 +862,28 @@ abstract class BaseGameActivity : ImmersiveActivity() {
             if (data?.hasExtra(GameMenuContract.RESULT_LOAD) == true) {
                 GlobalScope.launch {
                     baseGameScreenViewModel.loadSlot(data.getIntExtra(GameMenuContract.RESULT_LOAD, 0))
+                    if (multiplayerSession?.isHost == true) {
+                        multiplayerSession?.requestResync()
+                    }
                 }
             }
+            if (data?.getBooleanExtra(GameMenuContract.RESULT_MP_RESYNC, false) == true) {
+                multiplayerSession?.requestResync()
+                floatingNoticeState.value = "Ressincronizando partida..."
+            }
+            if (data?.getBooleanExtra(GameMenuContract.RESULT_MP_TOGGLE_SPECTATOR, false) == true) {
+                multiplayerSession?.requestToggleSpectatorOrPlay()
+            }
+            if (data?.getBooleanExtra(GameMenuContract.RESULT_MP_DISCONNECT, false) == true) {
+                disconnectMultiplayerSession()
+                floatingNoticeState.value = "Desconectado da sala. Continuando localmente."
+            }
             if (data?.getBooleanExtra(GameMenuContract.RESULT_QUIT, false) == true) {
-                baseGameScreenViewModel.requestFinish()
+                if (isMultiplayerClientSession) {
+                    performSuccessfulActivityFinish()
+                } else {
+                    baseGameScreenViewModel.requestFinish()
+                }
             }
             if (data?.hasExtra(GameMenuContract.RESULT_CHANGE_DISK) == true) {
                 val index = data.getIntExtra(GameMenuContract.RESULT_CHANGE_DISK, 0)
@@ -739,6 +918,90 @@ abstract class BaseGameActivity : ImmersiveActivity() {
         }
     }
 
+    @Composable
+    private fun MultiplayerHudPill(
+        hud: NetplayHudState,
+        modifier: Modifier = Modifier,
+    ) {
+        val roleBadge =
+            when (hud.role) {
+                NetplayRole.HOST -> "HOST P1"
+                NetplayRole.SPECTATOR -> "ESPECTADOR"
+                NetplayRole.PLAYER -> "P${hud.localPortIndex + 1}"
+            }
+        val accentColor =
+            when {
+                hud.isPeerConnected -> Color(0xFF34D399)
+                hud.isConnecting -> Color(0xFFFBBF24)
+                else -> Color(0xFF38BDF8)
+            }
+        val showWaitingAddress =
+            hud.role == NetplayRole.HOST && !hud.isPeerConnected && hud.roomAddress.isNotBlank()
+
+        Surface(
+            color = Color(0xCC0B111E),
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(1.dp, accentColor.copy(alpha = 0.7f)),
+            modifier = modifier,
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = roleBadge,
+                        color = accentColor,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = "${hud.connectedPlayers}/${hud.maxPlayers}",
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    if (hud.transportMode.isNotBlank()) {
+                        val isLockstep = hud.transportMode.contains("LOCKSTEP", ignoreCase = true)
+                        Text(
+                            text = hud.transportMode,
+                            color = if (isLockstep) Color(0xFF22D3EE) else Color(0xFF93C5FD),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    val telemetryText =
+                        buildString {
+                            hud.pingMs?.let { append("${it}ms") }
+                            if (hud.delayFrames > 0) {
+                                if (isNotEmpty()) append(" • ")
+                                append("${hud.delayFrames}f")
+                            }
+                        }
+                    if (telemetryText.isNotEmpty()) {
+                        Text(
+                            text = telemetryText,
+                            color = Color(0xFFCBD5E1),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
+                if (showWaitingAddress) {
+                    Text(
+                        text = hud.roomAddress,
+                        color = Color(0xFF94A3B8),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+            }
+        }
+    }
+
     companion object {
         const val DIALOG_REQUEST = 100
 
@@ -747,6 +1010,9 @@ abstract class BaseGameActivity : ImmersiveActivity() {
         private const val EXTRA_LEANBACK = "LEANBACK"
         private const val EXTRA_SYSTEM_CORE_CONFIG = "EXTRA_SYSTEM_CORE_CONFIG"
         private const val EXTRA_MULTIPLAYER_SESSION = "EXTRA_MULTIPLAYER_SESSION"
+        private const val EXTRA_MULTIPLAYER_SESSION_TOKEN = "EXTRA_MULTIPLAYER_SESSION_TOKEN"
+
+        private val consumedSessionTokens = java.util.Collections.synchronizedSet(HashSet<String>())
 
         private const val DESMUME_SCREEN_LAYOUT_KEY = "desmume_screens_layout"
         private const val DESMUME_LAYOUT_TOP_ONLY = "top only"
@@ -773,6 +1039,7 @@ abstract class BaseGameActivity : ImmersiveActivity() {
             loadSave: Boolean,
             useLeanback: Boolean,
             multiplayerSession: com.swordfish.lemuroid.app.shared.hub.MultiplayerSessionConfig? = null,
+            multiplayerSessionToken: String? = null,
         ) {
             val gameActivity =
                 if (useLeanback) {
@@ -788,6 +1055,9 @@ abstract class BaseGameActivity : ImmersiveActivity() {
                     putExtra(EXTRA_SYSTEM_CORE_CONFIG, systemCoreConfig)
                     if (multiplayerSession != null) {
                         putExtra(EXTRA_MULTIPLAYER_SESSION, multiplayerSession)
+                        if (multiplayerSessionToken != null) {
+                            putExtra(EXTRA_MULTIPLAYER_SESSION_TOKEN, multiplayerSessionToken)
+                        }
                     }
                 },
                 REQUEST_PLAY_GAME,

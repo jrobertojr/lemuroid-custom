@@ -26,6 +26,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.flowWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
@@ -82,6 +85,7 @@ import dagger.Provides
 import de.charlex.compose.material3.HtmlText
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.GlobalScope
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @OptIn(DelicateCoroutinesApi::class)
@@ -148,6 +152,11 @@ class MainActivity : RetrogradeComponentActivity(), BusyActivity, DescriptionScr
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         applyImmersiveFullScreen()
 
+        com.swordfish.lemuroid.app.shared.hub.HubConfigManager.bindDatabase(retrogradeDb)
+        lifecycleScope.launch {
+            com.swordfish.lemuroid.app.shared.hub.HubConfigManager.ensureIndexedGamesLoaded(retrogradeDb)
+        }
+
         GlobalScope.safeLaunch {
             reviewManager.initialize(applicationContext)
         }
@@ -200,9 +209,9 @@ class MainActivity : RetrogradeComponentActivity(), BusyActivity, DescriptionScr
             }
 
             val mainUIState =
-                mainViewModel.state
-                    .collectAsState(MainViewModel.UiState())
-                    .value
+                remember {
+                    mainViewModel.state.flowWithLifecycle(lifecycle, Lifecycle.State.STARTED)
+                }.collectAsState(MainViewModel.UiState()).value
 
             val activeFrontendTheme = com.swordfish.lemuroid.app.mobile.shared.compose.ui.LocalFrontendTheme.current
             var activeHubSection by rememberSaveable { mutableStateOf("HUB") }
@@ -213,9 +222,11 @@ class MainActivity : RetrogradeComponentActivity(), BusyActivity, DescriptionScr
             val allSystemIds = remember { SystemID.entries.map { it.dbname } }
             val systemCounts by remember {
                 retrogradeDb.gameDao().selectSystemsWithCount()
+                    .flowWithLifecycle(lifecycle, Lifecycle.State.STARTED)
             }.collectAsState(initial = emptyList())
             val allGames by remember {
                 retrogradeDb.gameDao().selectBySystemsList(allSystemIds)
+                    .flowWithLifecycle(lifecycle, Lifecycle.State.STARTED)
             }.collectAsState(initial = emptyList())
 
             LaunchedEffect(allGames) {
@@ -301,7 +312,7 @@ class MainActivity : RetrogradeComponentActivity(), BusyActivity, DescriptionScr
                 com.swordfish.lemuroid.app.shared.hub.MultiplayerHubScreen(
                     activeTheme = activeFrontendTheme,
                     localGames = allGames,
-                    onLaunchGame = onGameClick,
+                    onLaunchGame = { game, token -> gameInteractor.onGamePlay(game, token) },
                     onBackToHub = { activeHubSection = "HUB" },
                     isTvMode = false,
                 )
@@ -318,20 +329,28 @@ class MainActivity : RetrogradeComponentActivity(), BusyActivity, DescriptionScr
                 runCatching { navController.navigateToRoute(target) }
             }
 
+            val isSettingsRoute = currentRoute.name.startsWith("SETTINGS")
             LaunchedEffect(currentRoute, returnToHubSettingsOnBack) {
-                if (returnToHubSettingsOnBack && currentRoute != MainRoute.HOME) visitedHubSettings = true
-            }
-            // Return to the hub only after the Settings destination has been observed.
-            LaunchedEffect(activeHubSection, currentRoute, returnToHubSettingsOnBack, pendingRouteAfterHub) {
-                if (activeHubSection == "PLAY" &&
-                    returnToHubSettingsOnBack && visitedHubSettings &&
-                    pendingRouteAfterHub == null &&
-                    currentRoute == MainRoute.HOME
-                ) {
+                if (returnToHubSettingsOnBack && isSettingsRoute) {
+                    visitedHubSettings = true
+                } else if (returnToHubSettingsOnBack && visitedHubSettings && !isSettingsRoute) {
+                    // User tapped a bottom navigation tab while in Settings; navigate normally without forcing Hub.
                     returnToHubSettingsOnBack = false
-                    openHubSettingsOnEnter = true
-                    activeHubSection = "HUB"
+                    visitedHubSettings = false
                 }
+            }
+            BackHandler(
+                enabled =
+                    activeHubSection == "PLAY" &&
+                        returnToHubSettingsOnBack &&
+                        visitedHubSettings &&
+                        currentRoute == MainRoute.SETTINGS,
+            ) {
+                returnToHubSettingsOnBack = false
+                visitedHubSettings = false
+                openHubSettingsOnEnter = true
+                navController.popBackStack(MainRoute.HOME.route, inclusive = false)
+                activeHubSection = "HUB"
             }
 
             Scaffold(

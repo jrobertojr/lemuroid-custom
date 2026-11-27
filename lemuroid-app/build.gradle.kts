@@ -130,6 +130,11 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
+
     namespace = "com.swordfish.lemuroid"
 }
 
@@ -221,6 +226,10 @@ dependencies {
 
     kapt(deps.libs.dagger.android.processor)
     kapt(deps.libs.dagger.compiler)
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.6.4")
+    testImplementation("net.sf.kxml:kxml2:2.3.0")
 }
 
 fun usePlayDynamicFeatures(): Boolean {
