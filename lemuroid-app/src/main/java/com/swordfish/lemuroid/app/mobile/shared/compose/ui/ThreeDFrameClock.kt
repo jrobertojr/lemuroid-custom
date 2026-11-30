@@ -25,7 +25,7 @@ fun rememberFrontend3DProfile(): PerformanceProfile {
     var profile by remember(context) { mutableStateOf(PerformanceProfileManager.getActiveProfile(context)) }
     DisposableEffect(preferences) {
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == PerformanceProfileManager.PREF_KEY_PERFORMANCE_PROFILE) {
+            if (key == null || key == PerformanceProfileManager.PREF_KEY_PERFORMANCE_PROFILE) {
                 profile = PerformanceProfileManager.getActiveProfile(context)
             }
         }

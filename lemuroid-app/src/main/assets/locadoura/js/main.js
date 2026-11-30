@@ -1093,7 +1093,7 @@ function handleInputAction(action) {
    BOOTSTRAP
    ========================================================================== */
 
-async function bootstrap() {
+async function prepareDashboard() {
   window.__lemuroidDispatchAction = (action) => handleInputAction(action);
   window.__lemuroidReloadSettings = () => reloadSettingsFromStorage();
   window.__lemuroidSyncLibrary = () => syncLocalLibrary().catch(() => {});
@@ -1204,11 +1204,26 @@ async function bootstrap() {
   });
   syncLocalLibrary().catch(() => {});
 
-  const splashEl = document.getElementById("app-splash");
-  if (splashEl) {
-    setTimeout(() => {
-      splashEl.classList.add("is-hidden");
-    }, 650);
+}
+
+async function bootstrap() {
+  try {
+    await prepareDashboard();
+  } catch (err) {
+    console.error("Locadora initialization failed", err);
+    try {
+      showToast(`Erro ao preparar a Locadora: ${err?.message || "tente abrir novamente"}`);
+    } catch (_) {
+      // Android Back remains available even if an incomplete DOM cannot show a toast.
+    }
+  } finally {
+    const splashEl = document.getElementById("app-splash");
+    if (splashEl) {
+      requestAnimationFrame(() => {
+        splashEl.classList.add("is-hidden");
+        splashEl.setAttribute("aria-hidden", "true");
+      });
+    }
   }
 }
 

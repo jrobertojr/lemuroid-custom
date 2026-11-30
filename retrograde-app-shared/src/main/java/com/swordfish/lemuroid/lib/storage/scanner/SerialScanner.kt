@@ -83,7 +83,7 @@ object SerialScanner {
 
     private val SEGA_CD_REGEX = Regex("([A-Z]+)?-?([0-9]+) ?-?([0-9]*)")
 
-    private val PS_SERIAL_REGEX = Regex("^([A-Z]+)-?([0-9]+)")
+    private val PS_SERIAL_REGEX = Regex("^([A-Z]+)-?([0-9]{5})(?![0-9])")
     private val PS_SERIAL_REGEX2 = Regex("^([A-Z]+)_?([0-9]{3})\\.([0-9]{2})")
 
     private const val PS_SERIAL_MAX_SIZE = 12
@@ -163,7 +163,8 @@ object SerialScanner {
         val detectedSystem =
             MAGIC_NUMBERS
                 .firstOrNull {
-                    header.copyOfRange(it.offset, it.offset + it.numbers.size).contentEquals(it.numbers)
+                    it.offset + it.numbers.size <= header.size &&
+                        header.copyOfRange(it.offset, it.offset + it.numbers.size).contentEquals(it.numbers)
                 }
                 ?.systemID
 
@@ -191,27 +192,27 @@ object SerialScanner {
     private fun extractInfoFor3DS(openedStream: InputStream): DiskInfo {
         Timber.d("Parsing 3DS game")
         openedStream.mark(0x2000)
-        openedStream.skip(0x1150)
+        skipFully(openedStream, 0x1150)
 
         val rawSerial = String(readByteArray(openedStream, ByteArray(10)), Charsets.US_ASCII)
 
         openedStream.reset()
 
         Timber.d("Found 3DS serial: $rawSerial")
-        return DiskInfo(rawSerial, SystemID.NINTENDO_3DS)
+        return DiskInfo(rawSerial.takeIf { it.length == 10 && it.startsWith("CTR-") }, SystemID.NINTENDO_3DS)
     }
 
     private fun extractInfoForSegaCD(openedStream: InputStream): DiskInfo {
         Timber.d("Parsing SegaCD game")
         openedStream.mark(20000)
-        openedStream.skip(0x193)
+        skipFully(openedStream, 0x193)
 
         val rawSerial = String(readByteArray(openedStream, ByteArray(16)), Charsets.US_ASCII)
 
         Timber.d("Detected SegaCD raw serial read: $rawSerial")
 
         openedStream.reset()
-        openedStream.skip(0x200)
+        skipFully(openedStream, 0x200)
 
         val regionID = String(readByteArray(openedStream, ByteArray(1)), Charsets.US_ASCII)
 
@@ -245,9 +246,6 @@ object SerialScanner {
 
     private fun extractInfoForPSX(openedStream: InputStream): DiskInfo {
         val headerSize = 64.kiloBytes()
-        if (openedStream.available() < headerSize) {
-            return DiskInfo(null, null)
-        }
 
         return textSearch(PSX_BASE_SERIALS, openedStream, PS_SERIAL_MAX_SIZE, headerSize)
             .mapNotNull { serial -> parsePSXSerial(serial) }
@@ -257,9 +255,6 @@ object SerialScanner {
 
     private fun extractInfoForPSP(openedStream: InputStream): DiskInfo {
         val headerSize = 64.kiloBytes()
-        if (openedStream.available() < headerSize) {
-            return DiskInfo(null, null)
-        }
 
         return textSearch(PSP_BASE_SERIALS, openedStream, PS_SERIAL_MAX_SIZE, headerSize)
             .mapNotNull { serial -> parsePSXSerial(serial) }
@@ -269,9 +264,6 @@ object SerialScanner {
 
     private fun extractInfoForPBP(openedStream: InputStream): DiskInfo {
         val headerSize = 2.megaBytes()
-        if (openedStream.available() < headerSize) {
-            return DiskInfo(null, null)
-        }
 
         val queries = (PSP_BASE_SERIALS + PSX_BASE_SERIALS)
 
@@ -314,7 +306,7 @@ object SerialScanner {
                     .map { serial to it }
             }
             .map { (bytes, index) ->
-                val serialBytes = bytes.copyOfRange(index, index + resultSize)
+                val serialBytes = bytes.copyOfRange(index, minOf(index + resultSize, bytes.size))
                 String(serialBytes, charset)
             }
             .filterNotNull()
@@ -326,22 +318,44 @@ object SerialScanner {
         windowSkip: Long,
     ) = sequence {
         val buffer = ByteArray(windowSize)
-        do {
+        while (true) {
             inputStream.mark(windowSize)
-            yield(readByteArray(inputStream, buffer))
+            val bytes = readByteArray(inputStream, buffer)
+            if (bytes.isEmpty()) break
+            yield(bytes)
             inputStream.reset()
-        } while (inputStream.skip(windowSkip) != 0L)
+            if (skipFully(inputStream, windowSkip) < windowSkip) break
+        }
+    }
+
+    private fun skipFully(inputStream: InputStream, count: Long): Long {
+        var skipped = 0L
+        while (skipped < count) {
+            val step = inputStream.skip(count - skipped)
+            if (step > 0) skipped += step else {
+                if (inputStream.read() < 0) break
+                skipped++
+            }
+        }
+        return skipped
     }
 
     private fun readByteArray(
         inputStream: InputStream,
         byteArray: ByteArray,
     ): ByteArray {
-        val readBytes = inputStream.read(byteArray)
-        return if (readBytes < byteArray.size) {
-            byteArray.copyOf(readBytes)
-        } else {
-            byteArray
+        var readBytes = 0
+        while (readBytes < byteArray.size) {
+            val count = inputStream.read(byteArray, readBytes, byteArray.size - readBytes)
+            if (count < 0) break
+            if (count == 0) {
+                val next = inputStream.read()
+                if (next < 0) break
+                byteArray[readBytes++] = next.toByte()
+            } else {
+                readBytes += count
+            }
         }
+        return if (readBytes == byteArray.size) byteArray else byteArray.copyOf(readBytes)
     }
 }

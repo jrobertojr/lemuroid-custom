@@ -186,6 +186,7 @@ fun MultiplayerHubScreen(
     var directPort by remember { mutableIntStateOf(HubConfigManager.getCustomDirectPort(context)) }
 
     var rooms by remember { mutableStateOf<List<MultiplayerRoom>>(emptyList()) }
+    var roomsServer by remember { mutableStateOf<MultiplayerServerPreset?>(null) }
     var matchingRoomIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var recentlyDownloadedRoomIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var downloadSyncRevision by remember { mutableIntStateOf(0) }
@@ -195,7 +196,7 @@ fun MultiplayerHubScreen(
                 MultiplayerRomSyncManager.matchingRoomIds(localGames, rooms)
             }
     }
-    var isLoadingRooms by remember { mutableStateOf(false) }
+    var isLoadingRooms by remember { mutableStateOf(true) }
     var roomError by remember { mutableStateOf<String?>(null) }
     var selectedRowIndex by remember { mutableIntStateOf(0) }
 
@@ -248,34 +249,49 @@ fun MultiplayerHubScreen(
             matchingRoomIds + recentlyDownloadedRoomIds
         }
 
+    // Read the current state for async ping completion, rather than a captured list from refresh.
+    fun visibleRooms(pings: Map<String, Int?>): List<MultiplayerRoom> {
+        val query = roomSearchQuery.trim().lowercase(Locale.ROOT)
+        val readyRoomIds = matchingRoomIds + recentlyDownloadedRoomIds
+        val base =
+            rooms.filter { room ->
+                val matchesQuick =
+                    when (roomQuickFilter) {
+                        RoomQuickFilter.ALL -> true
+                        RoomQuickFilter.READY -> room.id in readyRoomIds
+                        RoomQuickFilter.NO_PASSWORD -> !room.hasPassword && !room.hasSpectatePassword
+                    }
+                val matchesConsole =
+                    roomConsoleFilter == null ||
+                        room.consoleId.equals(roomConsoleFilter, ignoreCase = true)
+                val matchesQuery =
+                    query.isEmpty() ||
+                        room.gameName.lowercase(Locale.ROOT).contains(query) ||
+                        room.hostName.lowercase(Locale.ROOT).contains(query) ||
+                        room.coreName.lowercase(Locale.ROOT).contains(query) ||
+                        room.consoleId.lowercase(Locale.ROOT).contains(query)
+                matchesQuick && matchesConsole && matchesQuery
+            }
+        return if (sortByLowestPing) {
+            base.sortedBy { pings[it.id] ?: it.pingMs ?: Int.MAX_VALUE }
+        } else {
+            base
+        }
+    }
+
     val filteredRooms =
         remember(rooms, effectiveMatchingRoomIds, roomQuickFilter, roomConsoleFilter, roomSearchQuery, roomPings, sortByLowestPing) {
-            val query = roomSearchQuery.trim().lowercase(Locale.ROOT)
-            val base =
-                rooms.filter { room ->
-                    val matchesQuick =
-                        when (roomQuickFilter) {
-                            RoomQuickFilter.ALL -> true
-                            RoomQuickFilter.READY -> room.id in effectiveMatchingRoomIds
-                            RoomQuickFilter.NO_PASSWORD -> !room.hasPassword && !room.hasSpectatePassword
-                        }
-                    val matchesConsole =
-                        roomConsoleFilter == null ||
-                            room.consoleId.equals(roomConsoleFilter, ignoreCase = true)
-                    val matchesQuery =
-                        query.isEmpty() ||
-                            room.gameName.lowercase(Locale.ROOT).contains(query) ||
-                            room.hostName.lowercase(Locale.ROOT).contains(query) ||
-                            room.coreName.lowercase(Locale.ROOT).contains(query) ||
-                            room.consoleId.lowercase(Locale.ROOT).contains(query)
-                    matchesQuick && matchesConsole && matchesQuery
-                }
-            if (sortByLowestPing) {
-                base.sortedBy { roomPings[it.id] ?: it.pingMs ?: Int.MAX_VALUE }
-            } else {
-                base
-            }
+            visibleRooms(roomPings)
         }
+
+    fun applyMeasuredRoomPings(pings: Map<String, Int?>) {
+        if (activeTab == MultiplayerTab.ROOMS && sortByLowestPing) {
+            val selectedId = visibleRooms(roomPings).getOrNull(selectedRowIndex)?.id
+            val nextIndex = visibleRooms(pings).indexOfFirst { it.id == selectedId }
+            if (nextIndex >= 0) selectedRowIndex = nextIndex
+        }
+        roomPings = pings
+    }
 
     val availableCreateConsoles =
         remember(localGames) {
@@ -401,8 +417,11 @@ fun MultiplayerHubScreen(
         roomsJob?.cancel()
         pingJob?.cancel()
         val requestedServer = activeServer
-        rooms = emptyList()
-        roomPings = emptyMap()
+        if (roomsServer != requestedServer) {
+            rooms = emptyList()
+            roomPings = emptyMap()
+        }
+        roomsServer = requestedServer
         isMeasuringRoomPings = false
         selectedRowIndex = 0
         roomsJob =
@@ -424,7 +443,7 @@ fun MultiplayerHubScreen(
                             scope.launch {
                                 val measured = MultiplayerRomSyncManager.measureRoomPings(distinctRooms)
                                 if (activeServer == requestedServer) {
-                                    roomPings = preSeeded + measured
+                                    applyMeasuredRoomPings(preSeeded + measured)
                                     isMeasuringRoomPings = false
                                 }
                             }
@@ -1367,10 +1386,8 @@ private fun MultiplayerTvConsoleLayout(
             ) {
                 when (activeTab) {
                     MultiplayerTab.ROOMS -> {
-                        if (isLoadingRooms) {
-                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                CircularProgressIndicator(color = visuals.accent)
-                            }
+                        if (isLoadingRooms && rooms.isEmpty()) {
+                            com.swordfish.lemuroid.app.shared.ui.PixelLoadingScreen("Buscando salas online…")
                         } else if (rooms.isEmpty()) {
                             EmptyRoomsNotice(
                                 roomError =
@@ -2059,10 +2076,8 @@ private fun MultiplayerMobileTouchLayout(
                         )
                     }
 
-                    if (isLoadingRooms) {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(color = visuals.accent)
-                        }
+                    if (isLoadingRooms && rooms.isEmpty()) {
+                        com.swordfish.lemuroid.app.shared.ui.PixelLoadingScreen("Buscando salas online…")
                     } else if (rooms.isEmpty()) {
                         EmptyRoomsNotice(
                             roomError =

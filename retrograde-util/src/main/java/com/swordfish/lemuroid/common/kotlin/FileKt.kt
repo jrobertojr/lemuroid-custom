@@ -24,6 +24,7 @@ import androidx.documentfile.provider.DocumentFile
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FilterOutputStream
 import java.io.InputStream
 import java.io.PushbackInputStream
 import java.security.MessageDigest
@@ -112,7 +113,8 @@ fun File.writeBytesAtomic(data: ByteArray) {
     val atomicFile = AtomicFile(this)
     val outputStream = atomicFile.startWrite()
     try {
-        outputStream.use { it.write(data) }
+        // AtomicFile owns this stream and must sync it before closing it.
+        outputStream.write(data)
         atomicFile.finishWrite(outputStream)
     } catch (e: Throwable) {
         atomicFile.failWrite(outputStream)
@@ -131,7 +133,7 @@ fun File.writeTextAtomic(text: String) {
     val atomicFile = AtomicFile(this)
     val outputStream = atomicFile.startWrite()
     try {
-        outputStream.writer().use { it.write(text) }
+        outputStream.write(text.toByteArray(Charsets.UTF_8))
         atomicFile.finishWrite(outputStream)
     } catch (e: Throwable) {
         atomicFile.failWrite(outputStream)
@@ -144,8 +146,13 @@ fun File.writeBytesCompressedAtomic(array: ByteArray) {
     val atomicFile = AtomicFile(this)
     val outputStream = atomicFile.startWrite()
     try {
+        // Closing gzip must finish compression/release its deflater without closing
+        // AtomicFile's descriptor before finishWrite has synced it.
+        val compressionTarget = object : FilterOutputStream(outputStream) {
+            override fun close() = flush()
+        }
         ByteArrayInputStream(array).use { input ->
-            GZIPOutputStream(outputStream).use { usedOutput ->
+            GZIPOutputStream(compressionTarget).use { usedOutput ->
                 input.copyTo(usedOutput)
             }
         }

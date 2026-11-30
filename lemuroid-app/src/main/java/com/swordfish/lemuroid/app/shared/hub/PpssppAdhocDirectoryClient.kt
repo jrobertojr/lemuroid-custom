@@ -240,10 +240,12 @@ object PpssppAdhocDirectoryClient {
                                 } else {
                                     loc.take(6).uppercase(Locale.ROOT).ifBlank { "PSP" }
                                 }
-                            merged.putIfAbsent(
-                                host.lowercase(Locale.ROOT),
-                                Triple(name.ifBlank { host }, host, code),
-                            )
+                            val key = host.lowercase(Locale.ROOT)
+                            // This map belongs exclusively to this coroutine;
+                            // ordinary lookup/insertion preserves the fallback entry.
+                            if (!merged.containsKey(key)) {
+                                merged[key] = Triple(name.ifBlank { host }, host, code)
+                            }
                         }
                     }
                     merged.values.toList()
@@ -487,7 +489,9 @@ object PpssppAdhocDirectoryClient {
             if (conn.responseCode !in 200..299) {
                 throw IllegalStateException("HTTP ${conn.responseCode}")
             }
-            conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            conn.inputStream.use {
+                String(it.readBoundedBytes(8L * 1024L * 1024L), Charsets.UTF_8)
+            }
         } finally {
             conn.disconnect()
         }

@@ -1,8 +1,11 @@
 package com.swordfish.lemuroid.app.shared.hub
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.Image
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.layout.ContentScale
 import com.swordfish.lemuroid.R
 import android.view.KeyEvent
@@ -29,12 +32,14 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -54,7 +59,9 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -63,6 +70,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -70,6 +81,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.KeyEventType
@@ -131,6 +144,7 @@ fun InitialHubScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
     val visuals = remember(activeTheme) { HubConfigManager.visualsFor(activeTheme) }
     val activeServer = remember(context) { HubConfigManager.getSelectedMultiplayerServer(context) }
 
@@ -151,6 +165,7 @@ fun InitialHubScreen(
     var updateProgressText by remember { mutableStateOf<String?>(null) }
 
     var selectedCardIndex by rememberSaveable { mutableIntStateOf(0) }
+    var cardsAreVertical by remember { mutableStateOf(false) }
     var focusedRow by rememberSaveable { mutableIntStateOf(1) } // 0 = top bar, 1 = cards
     var topBarFocusIndex by rememberSaveable { mutableIntStateOf(0) } // 0 = Configurações, 1 = Sair
     var overlayState by rememberSaveable { mutableStateOf(HubOverlayState.NONE) }
@@ -162,15 +177,36 @@ fun InitialHubScreen(
     var sawSyncRunning by remember { mutableStateOf(false) }
     var syncCompletedNotice by remember { mutableStateOf<String?>(null) }
 
-    // Silent background check for newer GitHub Release on cold start
-    LaunchedEffect(Unit) {
-        if (GitHubReleaseUpdater.cachedRelease == null) {
-            GitHubReleaseUpdater.checkLatestRelease(context).onSuccess { info ->
-                availableRelease = info
-                if (info.isNewer) {
-                    syncCompletedNotice =
-                        "Nova versão ${info.tagName} disponível! Abra Configurações → Atualização."
+    // Observe lifecycle explicitly: the Central can be composed from an Activity onResume.
+    var isResumed by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val lifecycle = lifecycleOwner.lifecycle
+        val observer = LifecycleEventObserver { _, _ ->
+            isResumed = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        }
+        lifecycle.addObserver(observer)
+        isResumed = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    // Leaving RESUMED cancels polling. Failures retain the last successful result and back off.
+    LaunchedEffect(lifecycleOwner, isResumed) {
+        if (isResumed) {
+            while (true) {
+                var retryDelay = GitHubReleaseUpdater.nextRefreshDelayMs()
+                if (GitHubReleaseUpdater.shouldRefreshRelease()) {
+                    val result = GitHubReleaseUpdater.checkLatestRelease(context)
+                    result.onSuccess { info ->
+                        availableRelease = info
+                        if (info.canDownload) {
+                            syncCompletedNotice =
+                                "Nova versão ${info.tagName} disponível! Abra Configurações → Atualização."
+                        }
+                    }
+                    retryDelay = if (result.isSuccess) GitHubReleaseUpdater.nextRefreshDelayMs() else RELEASE_CACHE_TTL_MS
                 }
+                delay(retryDelay.coerceAtLeast(1000L))
             }
         }
     }
@@ -178,7 +214,7 @@ fun InitialHubScreen(
     fun handleCheckOrInstallUpdate() {
         if (isUpdatingApp) return
         val cached = availableRelease
-        if (cached != null && cached.isNewer) {
+        if (cached != null && cached.canDownload && !GitHubReleaseUpdater.shouldRefreshRelease()) {
             isUpdatingApp = true
             updateProgressPct = 0
             updateProgressText = "Preparando atualização ${cached.tagName}..."
@@ -205,9 +241,12 @@ fun InitialHubScreen(
             updateProgressText = null
             res.onSuccess { info ->
                 availableRelease = info
-                if (info.isNewer) {
+                if (info.canDownload) {
                     syncCompletedNotice = "Nova versão ${info.tagName} encontrada! Iniciando download..."
                     handleCheckOrInstallUpdate()
+                } else if (info.hasMissingApk) {
+                    syncCompletedNotice =
+                        "A versão ${info.tagName} foi publicada, mas o APK ainda não está disponível. Tente novamente mais tarde."
                 } else if (info.hasIncompatibleAssets) {
                     syncCompletedNotice =
                         "Nenhum APK compatível encontrado para a arquitetura deste dispositivo."
@@ -436,8 +475,12 @@ fun InitialHubScreen(
                             when (code) {
                                 KeyEvent.KEYCODE_DPAD_UP -> {
                                     if (focusedRow == 1) {
-                                        focusedRow = 0
-                                        topBarFocusIndex = topBarFocusIndex.coerceIn(0, topBarItemCount - 1)
+                                        if (cardsAreVertical && selectedCardIndex > 0) {
+                                            selectedCardIndex -= 1
+                                        } else {
+                                            focusedRow = 0
+                                            topBarFocusIndex = topBarFocusIndex.coerceIn(0, topBarItemCount - 1)
+                                        }
                                         FrontendSoundEngine.playNavigate(context, activeTheme)
                                     }
                                     true
@@ -445,6 +488,9 @@ fun InitialHubScreen(
                                 KeyEvent.KEYCODE_DPAD_DOWN -> {
                                     if (focusedRow == 0) {
                                         focusedRow = 1
+                                        FrontendSoundEngine.playNavigate(context, activeTheme)
+                                    } else if (cardsAreVertical && selectedCardIndex < cards.lastIndex) {
+                                        selectedCardIndex += 1
                                         FrontendSoundEngine.playNavigate(context, activeTheme)
                                     }
                                     true
@@ -539,6 +585,7 @@ fun InitialHubScreen(
                     .padding(horizontal = if (isTvMode) 24.dp else 18.dp, vertical = if (isTvMode) 18.dp else 16.dp),
         ) {
             val isLandscape = maxWidth >= maxHeight
+            SideEffect { cardsAreVertical = !isLandscape }
 
             Column(
                 modifier = Modifier.fillMaxSize(),
@@ -823,7 +870,7 @@ fun InitialHubScreen(
             )
         }
 
-        // CINEMATIC COLD-START SPLASH SCREEN (Once per app launch, skippable on tap)
+        // Pixel-art splash, once per process and skippable on tap.
         if (showSplash) {
             Box(
                 modifier =
@@ -837,9 +884,12 @@ fun InitialHubScreen(
                 contentAlignment = Alignment.Center,
             ) {
                 Image(
-                    painter = painterResource(R.drawable.splash_videogame),
+                    bitmap = ImageBitmap.imageResource(R.drawable.splash_videogame),
                     contentDescription = "VideoGame",
+                    // Portrait artwork is supplied by drawable-port-nodpi; center crop
+                    // fills mobile and TV viewports without stretching the pixel art.
                     contentScale = ContentScale.Crop,
+                    filterQuality = FilterQuality.None,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -896,9 +946,10 @@ private fun HubSystemCard(
             HubModule.MULTIPLAYER -> R.drawable.dashboard_module_multiplayer
         }
         Image(
-            painter = painterResource(artwork),
+            bitmap = ImageBitmap.imageResource(artwork),
             contentDescription = null,
             contentScale = ContentScale.FillWidth,
+            filterQuality = FilterQuality.None,
             alignment = Alignment.TopCenter,
             modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter),
         )
@@ -986,6 +1037,7 @@ private fun HubSystemCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun HubSettingsMenuOverlay(
     visuals: HubThemeVisuals,
@@ -996,10 +1048,15 @@ private fun HubSettingsMenuOverlay(
     onDismiss: () -> Unit,
 ) {
     val updateSubtitle =
-        if (availableRelease?.isNewer == true) {
-            "Nova versão ${availableRelease.tagName} disponível! Pressione A para baixar e atualizar"
-        } else {
-            "Versão instalada v${GitHubReleaseUpdater.currentInstalledVersion()} • Verificar no GitHub"
+        when {
+            availableRelease?.canDownload == true ->
+                "Nova versão ${availableRelease.tagName} disponível! Pressione A para baixar e atualizar"
+            availableRelease?.hasMissingApk == true ->
+                "Versão ${availableRelease.tagName} publicada • APK ainda não disponível"
+            availableRelease?.hasIncompatibleAssets == true ->
+                "Versão ${availableRelease.tagName} publicada • sem APK compatível com este dispositivo"
+            else ->
+                "Versão instalada v${GitHubReleaseUpdater.currentInstalledVersion()} • Verificar no GitHub"
         }
     val items =
         listOf(
@@ -1058,11 +1115,16 @@ private fun HubSettingsMenuOverlay(
 
             items.forEachIndexed { idx, (icon, title, subtitle) ->
                 val isFocused = idx == focusedIndex
+                val bringIntoView = remember { BringIntoViewRequester() }
+                LaunchedEffect(isFocused) {
+                    if (isFocused) bringIntoView.bringIntoView()
+                }
                 val shape = RoundedCornerShape(14.dp)
                 Row(
                     modifier =
                         Modifier
                             .fillMaxWidth()
+                            .bringIntoViewRequester(bringIntoView)
                             .clip(shape)
                             .background(if (isFocused) visuals.accent.copy(alpha = 0.22f) else Color(0xFF1A2232))
                             .border(
@@ -1092,7 +1154,7 @@ private fun HubSettingsMenuOverlay(
                             text = subtitle,
                             color = Color(0xFF94A3B8),
                             fontSize = 11.5.sp,
-                            maxLines = 1,
+                            maxLines = 3,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
@@ -1116,6 +1178,10 @@ private fun HubThemePickerOverlay(
     onDismiss: () -> Unit,
 ) {
     val themes = FrontendTheme.entries
+    val gridState = rememberLazyGridState()
+    LaunchedEffect(focusedIndex) {
+        gridState.animateScrollToItem(focusedIndex.coerceIn(0, themes.lastIndex))
+    }
     val currentVisuals = HubConfigManager.visualsFor(activeTheme)
 
     Box(
@@ -1142,7 +1208,7 @@ private fun HubThemePickerOverlay(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "TEMA DO SISTEMA (3-EM-1)",
                         color = Color.White,
@@ -1171,10 +1237,12 @@ private fun HubThemePickerOverlay(
 
             LazyVerticalGrid(
                 columns = GridCells.Fixed(3),
+                state = gridState,
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .height(276.dp),
+                        .weight(1f, fill = false)
+                        .heightIn(max = 276.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(2.dp),

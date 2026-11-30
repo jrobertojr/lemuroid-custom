@@ -21,7 +21,6 @@ import androidx.compose.material.icons.filled.Height
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.RotateLeft
 import androidx.compose.material3.Card
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -218,12 +217,9 @@ fun MobileGameScreen(viewModel: BaseGameScreenViewModel) {
                 .value
 
         if (isLoading) {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center,
-            ) {
-                CircularProgressIndicator()
-            }
+            com.swordfish.lemuroid.app.shared.ui.PixelLoadingScreen(
+                androidx.compose.ui.res.stringResource(com.swordfish.lemuroid.R.string.game_loading_preparing_game),
+            )
         }
     }
 }

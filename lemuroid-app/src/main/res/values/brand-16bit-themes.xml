@@ -1,0 +1,8 @@
+<resources>
+    <style name="LemuroidMaterialTheme.Launcher" parent="LemuroidMaterialTheme">
+        <item name="android:windowBackground">@drawable/brand_16bit_start_background</item>
+    </style>
+    <style name="LemuroidLeanbackTheme.Launcher" parent="LemuroidLeanbackTheme">
+        <item name="android:windowBackground">@drawable/brand_16bit_start_background</item>
+    </style>
+</resources>

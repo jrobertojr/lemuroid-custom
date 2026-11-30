@@ -2,7 +2,6 @@ package com.swordfish.lemuroid.app.tv.game
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
@@ -36,11 +35,8 @@ fun TVGameScreen(viewModel: BaseGameScreenViewModel) {
             .value
 
     if (isLoading) {
-        Box(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.Center,
-        ) {
-            CircularProgressIndicator()
-        }
+        com.swordfish.lemuroid.app.shared.ui.PixelLoadingScreen(
+            androidx.compose.ui.res.stringResource(com.swordfish.lemuroid.R.string.game_loading_preparing_game),
+        )
     }
 }

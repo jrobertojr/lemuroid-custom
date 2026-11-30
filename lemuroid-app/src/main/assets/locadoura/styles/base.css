@@ -143,6 +143,7 @@ img {
   height: 34px;
   border-radius: 10px;
   object-fit: cover;
+  image-rendering: pixelated;
   border: 1px solid var(--border-color);
   flex-shrink: 0;
 }
@@ -1478,9 +1479,9 @@ img {
   z-index: 200;
   background: #060b16;
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: center;
-  padding-bottom: calc(48px + env(safe-area-inset-bottom, 0px));
+  padding: 24px;
   transition: opacity 0.35s ease, visibility 0.35s ease;
 }
 
@@ -1495,14 +1496,21 @@ img {
   inset: 0;
   width: 100%;
   height: 100%;
-  object-fit: contain;
+  object-fit: cover;
   object-position: center;
+  image-rendering: pixelated;
+}
+
+.app-splash-logo {
+  width: 112px;
+  height: 112px;
+  image-rendering: pixelated;
 }
 
 .app-splash-scrim {
   position: absolute;
   inset: 0;
-  background: linear-gradient(180deg, rgba(6, 11, 22, 0.08) 0%, rgba(6, 11, 22, 0.72) 100%);
+  background: rgba(6, 11, 22, 0.65);
 }
 
 .app-splash-content {
@@ -1516,12 +1524,12 @@ img {
 }
 
 .app-splash-title {
-  font-family: var(--font-display);
+  font-family: monospace;
   font-size: clamp(1.5rem, 4vw, 2.4rem);
   font-weight: 900;
   letter-spacing: 0.22em;
   color: #f8fafc;
-  text-shadow: 0 2px 24px rgba(34, 211, 238, 0.45);
+  text-shadow: 2px 2px #020431;
 }
 
 .app-splash-sub {
@@ -1534,7 +1542,7 @@ img {
   width: 160px;
   height: 3px;
   margin-top: 6px;
-  border-radius: 999px;
+  border-radius: 0;
   background: rgba(255, 255, 255, 0.14);
   overflow: hidden;
 }
@@ -1543,9 +1551,9 @@ img {
   display: block;
   width: 45%;
   height: 100%;
-  background: linear-gradient(90deg, #22d3ee, #ec4899);
-  border-radius: 999px;
-  animation: splashLoad 1.1s ease-in-out infinite;
+  background: #ffd46a;
+  border-radius: 0;
+  animation: splashLoad 1.1s steps(8) infinite;
 }
 
 @keyframes splashLoad {

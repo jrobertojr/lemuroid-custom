@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import java.security.SecureRandom
+import java.io.IOException
 import java.util.Locale
 
 /**
@@ -350,16 +351,15 @@ object HubConfigManager {
                 ?.takeIf { it.isNotBlank() }
         if (fromDefault != null) return fromDefault
 
-        // Fallback: infer the exact SAF tree URI directly from Lemuroid's indexed games!
+        // Recover older installations only when the indexed library identifies one
+        // unambiguous tree that is still accessible. Never persist an inferred choice.
         refreshIndexedGamesIfNeeded()
-        for (game in indexedGamesSnapshot) {
-            val raw = game.fileUri
-            val docIdx = raw.indexOf("/document/")
-            if (docIdx > 0 && raw.contains("/tree/")) {
-                return raw.substring(0, docIdx)
-            }
+        return recoverReadableRomTree(indexedGamesSnapshot.asSequence().map { it.fileUri }) { raw ->
+            runCatching {
+                val directory = DocumentFile.fromTreeUri(context, Uri.parse(raw))
+                directory != null && directory.isDirectory && directory.canRead()
+            }.getOrDefault(false)
         }
-        return null
     }
 
     fun getReadableGlobalRomFolder(context: Context): String {
@@ -624,8 +624,10 @@ object HubConfigManager {
         consoleId: String,
     ): DocumentFile? {
         val specificUri = getConsoleFolderUri(context, consoleId) ?: return null
-        val root = DocumentFile.fromTreeUri(context, Uri.parse(specificUri)) ?: return null
-        if (!root.canWrite()) return null
+        val root = DocumentFile.fromTreeUri(context, Uri.parse(specificUri))
+        if (root == null || !root.isDirectory || !root.canWrite()) {
+            throw IOException("A pasta de jogos não está acessível para escrita. Reconecte a pasta em Configurações → Pastas Globais.")
+        }
 
         val globalUri = getGlobalRomFolderUri(context)
         if (specificUri != globalUri) {
@@ -652,22 +654,17 @@ object HubConfigManager {
                     break
                 }
             }
-            if (allFound && cursor.canWrite()) {
+            if (allFound) {
+                if (!cursor.canWrite()) {
+                    throw IOException("A subpasta $discoveredPath não permite escrita. Reconecte a pasta em Configurações → Pastas Globais.")
+                }
                 return cursor
             }
         }
 
         // 2. Fallback: find or create default folder name inside global SAF root
         val folderName = mapConsoleToFolderName(consoleId)
-        val existing =
-            root.findFile(folderName)
-                ?: root.listFiles().firstOrNull {
-                    it.isDirectory && it.name.equals(folderName, ignoreCase = true)
-                }
-        if (existing != null && existing.isDirectory) {
-            return existing
-        }
-        return root.createDirectory(folderName) ?: root
+        return requireWritableConsoleSubdirectory(root, folderName)
     }
 
     fun mapConsoleToFolderName(consoleId: String): String =
@@ -989,4 +986,39 @@ object HubConfigManager {
 
     @Suppress("unused")
     fun safProviderClassName(): String = StorageAccessFrameworkProvider::class.java.simpleName
+}
+
+/** A stale or mixed library must not silently select a download destination. */
+internal fun recoverReadableRomTree(
+    fileUris: Sequence<String>,
+    isReadableTree: (String) -> Boolean,
+): String? {
+    val trees = fileUris.mapNotNull { raw ->
+        val documentIndex = raw.indexOf("/document/")
+        if (raw.startsWith("content://") && raw.contains("/tree/") && documentIndex > 0) {
+            raw.substring(0, documentIndex)
+        } else {
+            null
+        }
+    }.distinct().take(2).toList()
+    return trees.singleOrNull()?.takeIf(isReadableTree)
+}
+
+/** Never turn a failed subfolder resolution into a successful write to the root. */
+internal fun requireWritableConsoleSubdirectory(root: DocumentFile, folderName: String): DocumentFile {
+    if (folderName.isBlank() || folderName == "." || folderName == ".." || '/' in folderName || '\\' in folderName) {
+        throw IOException("Nome de subpasta de console inválido.")
+    }
+    val message = "Não foi possível acessar ou criar a subpasta $folderName. Verifique a pasta em Configurações → Pastas Globais."
+    return try {
+        val directory = root.findFile(folderName)
+            ?: root.listFiles().firstOrNull { it.name.equals(folderName, ignoreCase = true) }
+            ?: root.createDirectory(folderName)
+        if (directory == null || !directory.isDirectory || !directory.canWrite()) {
+            throw IOException(message)
+        }
+        directory
+    } catch (error: SecurityException) {
+        throw IOException(message, error)
+    }
 }

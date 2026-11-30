@@ -1,24 +1,25 @@
 package com.swordfish.lemuroid.app.shared.game.viewmodel
 
 import android.content.Context
-import com.swordfish.lemuroid.R
 import com.swordfish.lemuroid.app.mobile.feature.settings.SettingsManager
 import com.swordfish.lemuroid.common.graphics.GraphicsUtils
 import com.swordfish.lemuroid.common.graphics.takeScreenshot
+import com.swordfish.lemuroid.lib.library.db.entity.Game
 import com.swordfish.lemuroid.lib.library.GameSystem
 import com.swordfish.lemuroid.lib.library.SystemCoreConfig
-import com.swordfish.lemuroid.lib.library.db.entity.Game
 import com.swordfish.lemuroid.lib.saves.IncompatibleStateException
-import com.swordfish.lemuroid.lib.saves.SaveState
 import com.swordfish.lemuroid.lib.saves.SavesManager
+import com.swordfish.lemuroid.lib.saves.SaveState
 import com.swordfish.lemuroid.lib.saves.StatesManager
 import com.swordfish.lemuroid.lib.saves.StatesPreviewManager
+import com.swordfish.lemuroid.R
 import com.swordfish.libretrodroid.GLRetroView
-import kotlinx.coroutines.Dispatchers
+import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import timber.log.Timber
-import kotlin.math.roundToInt
 
 class GameViewModelSaves(
     private val appContext: Context,
@@ -37,14 +38,22 @@ class GameViewModelSaves(
     data class SaveSnapshot(
         val sram: ByteArray,
         val autoSave: SaveState?,
+        val autoSaveFailure: Exception? = null,
     )
 
     suspend fun saveSlot(index: Int) {
-        getCurrentSaveState()?.let {
-            statesManager.setSlotSave(game, it, systemCoreConfig.coreID, index)
-            runCatching {
-                takeScreenshotPreview(index)
-            }
+        val state = getCurrentSaveState()
+        if (state == null) {
+            sideEffects.showToast(appContext.getString(R.string.game_toast_save_state_failed))
+            return
+        }
+        statesManager.setSlotSave(game, state, systemCoreConfig.coreID, index)
+        try {
+            takeScreenshotPreview(index)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.w(e, "State was saved, but its preview could not be captured")
         }
     }
 
@@ -60,7 +69,9 @@ class GameViewModelSaves(
                     sideEffects.showToast(appContext.getString(R.string.game_toast_load_state_failed))
                 }
             }
-        } catch (e: Throwable) {
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
             val errorMessageId =
                 when (e) {
                     is IncompatibleStateException -> R.string.error_message_incompatible_state
@@ -73,8 +84,17 @@ class GameViewModelSaves(
     suspend fun captureSaveSnapshot(useEmulationThread: Boolean): SaveSnapshot? {
         val retroGameView = retroGameView.retroGameView ?: return null
         val sramState = retroGameView.serializeSRAM(useEmulationThread)
-        val autoSaveState = if (isAutoSaveEnabled()) getCurrentSaveState(useEmulationThread) else null
-        return SaveSnapshot(sramState, autoSaveState)
+        var autoSaveFailure: Exception? = null
+        val autoSaveState = try {
+            if (isAutoSaveEnabled()) getCurrentSaveState(useEmulationThread) else null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // A declined save state must not discard the independently captured native save.
+            autoSaveFailure = e
+            null
+        }
+        return SaveSnapshot(sramState, autoSaveState, autoSaveFailure)
     }
 
     suspend fun writeSaveSnapshot(snapshot: SaveSnapshot?) {
@@ -88,6 +108,7 @@ class GameViewModelSaves(
         )
         savesManager.setSaveRAM(game, snapshot.sram)
         snapshot.autoSave?.let { statesManager.setAutoSave(game, systemCoreConfig.coreID, it) }
+        snapshot.autoSaveFailure?.let { throw it }
     }
 
     // On some cores unserialize fails with no reason. So we need to try multiple times.
@@ -99,7 +120,9 @@ class GameViewModelSaves(
         try {
             retroGameView.waitGLEvent<GLRetroView.GLRetroEvents.FrameRendered>()
             restoreQuickSave(saveState)
-        } catch (e: Throwable) {
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
             Timber.e(e, "Error while loading auto-save")
         }
     }
@@ -112,8 +135,12 @@ class GameViewModelSaves(
             } else {
                 0
             }
+        if (!systemCoreConfig.statesSupported) return null
+        val state = retroGameView.serializeState(useEmulationThread)
+        // A core can decline serialization. Never replace a valid save with no state.
+        check(state.isNotEmpty()) { "Core returned an empty save state" }
         return SaveState(
-            retroGameView.serializeState(useEmulationThread),
+            state,
             SaveState.Metadata(currentDisk, systemCoreConfig.statesVersion),
         )
     }
@@ -133,12 +160,12 @@ class GameViewModelSaves(
 
     // Now that we wait for the first rendered frame this is probably no longer needed, but we'll keep it just to be sure
     private suspend fun restoreQuickSave(saveState: SaveState) {
-        var times = 10
-
-        while (!loadSaveState(saveState) && times > 0) {
-            delay(200)
-            times--
+        repeat(10) { attempt ->
+            if (loadSaveState(saveState)) return
+            if (attempt < 9) delay(200)
         }
+        Timber.w("Core rejected auto-save after repeated restore attempts")
+        sideEffects.showToast(appContext.getString(R.string.game_toast_load_state_failed))
     }
 
     private fun loadSaveState(saveState: SaveState): Boolean {
@@ -159,12 +186,28 @@ class GameViewModelSaves(
     }
 
     fun saveQuickSave() {
-        currentQuickSave = getCurrentSaveState()
-        sideEffects.showToast(appContext.getString(R.string.game_toast_quick_save_saved))
+        try {
+            val save = getCurrentSaveState()
+            if (save != null) {
+                currentQuickSave = save
+                sideEffects.showToast(appContext.getString(R.string.game_toast_quick_save_saved))
+            } else {
+                sideEffects.showToast(appContext.getString(R.string.game_toast_save_state_failed))
+            }
+        } catch (e: Exception) {
+            Timber.e(e, "Could not quick save")
+            sideEffects.showToast(appContext.getString(R.string.game_toast_save_state_failed))
+        }
     }
 
     fun loadQuickSave() {
-        loadSaveState(currentQuickSave ?: return)
-        sideEffects.showToast(appContext.getString(R.string.game_toast_quick_save_loaded))
+        try {
+            val loaded = loadSaveState(currentQuickSave ?: return)
+            val message = if (loaded) R.string.game_toast_quick_save_loaded else R.string.game_toast_load_state_failed
+            sideEffects.showToast(appContext.getString(message))
+        } catch (e: Exception) {
+            Timber.e(e, "Could not quick load")
+            sideEffects.showToast(appContext.getString(R.string.game_toast_load_state_failed))
+        }
     }
 }

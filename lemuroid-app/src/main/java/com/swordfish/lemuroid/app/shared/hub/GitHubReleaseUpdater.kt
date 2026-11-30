@@ -2,12 +2,18 @@ package com.swordfish.lemuroid.app.shared.hub
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.PackageInfo
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import com.swordfish.lemuroid.BuildConfig
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import timber.log.Timber
@@ -15,7 +21,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
-import java.util.Locale
+import java.util.zip.ZipFile
 
 data class GitHubReleaseInfo(
     val tagName: String,
@@ -26,7 +32,10 @@ data class GitHubReleaseInfo(
     val assetSizeBytes: Long,
     val isNewer: Boolean,
     val hasIncompatibleAssets: Boolean = false,
-)
+    val hasMissingApk: Boolean = false,
+) {
+    val canDownload: Boolean get() = isNewer && downloadUrl.isNotBlank()
+}
 
 object GitHubReleaseUpdater {
     private const val REPO_OWNER = "jrobertojr"
@@ -37,6 +46,15 @@ object GitHubReleaseUpdater {
     @Volatile
     var cachedRelease: GitHubReleaseInfo? = null
         private set
+
+    @Volatile
+    private var checkedAtElapsedMs: Long? = null
+
+    fun shouldRefreshRelease(): Boolean =
+        cachedRelease == null || releaseCacheExpired(checkedAtElapsedMs, SystemClock.elapsedRealtime())
+
+    fun nextRefreshDelayMs(): Long =
+        releaseCacheRemainingMs(checkedAtElapsedMs, SystemClock.elapsedRealtime())
 
     fun currentInstalledVersion(): String =
         BuildConfig.VERSION_NAME.substringBefore('-').trim()
@@ -78,7 +96,7 @@ object GitHubReleaseUpdater {
                         if (code !in 200..299) {
                             throw IllegalStateException("GitHub respondeu HTTP $code")
                         }
-                        conn.inputStream.bufferedReader().use { it.readText() }
+                        conn.inputStream.use { String(it.readBoundedBytes(2L * 1024L * 1024L), Charsets.UTF_8) }
                     } finally {
                         conn.disconnect()
                     }
@@ -102,9 +120,10 @@ object GitHubReleaseUpdater {
                     }
                 }
 
-                val bestAsset = pickBestApkForDevice(apkAssets)
+                val bestAsset = selectReleaseApk(apkAssets, Build.SUPPORTED_ABIS.toList()) { it.first }
                 val installed = currentInstalledVersion()
                 val isNewer = isRemoteVersionNewer(tag, installed)
+                val availability = releaseAvailability(isNewer, apkAssets.size, bestAsset != null)
                 val info =
                     GitHubReleaseInfo(
                         tagName = tag.ifBlank { installed },
@@ -113,10 +132,12 @@ object GitHubReleaseUpdater {
                         assetName = bestAsset?.first.orEmpty(),
                         downloadUrl = bestAsset?.second.orEmpty(),
                         assetSizeBytes = bestAsset?.third ?: 0L,
-                        isNewer = isNewer && bestAsset != null,
-                        hasIncompatibleAssets = isNewer && bestAsset == null && apkAssets.isNotEmpty(),
+                        isNewer = isNewer,
+                        hasIncompatibleAssets = availability == ReleaseAvailability.INCOMPATIBLE,
+                        hasMissingApk = availability == ReleaseAvailability.MISSING_APK,
                     )
                 cachedRelease = info
+                checkedAtElapsedMs = SystemClock.elapsedRealtime()
                 Timber.i(
                     "GitHubReleaseUpdater: installed=%s latest=%s isNewer=%s asset=%s",
                     installed,
@@ -125,7 +146,7 @@ object GitHubReleaseUpdater {
                     info.assetName,
                 )
                 info
-            }
+            }.onFailure { if (it is CancellationException) throw it }
         }
 
     suspend fun downloadAndLaunchInstaller(
@@ -177,15 +198,17 @@ object GitHubReleaseUpdater {
                     if (conn.responseCode !in 200..299) {
                         throw IllegalStateException("Falha ao baixar APK (HTTP ${conn.responseCode})")
                     }
-                    val total = conn.contentLengthLong.takeIf { it > 0L } ?: release.assetSizeBytes
+                    val total = conn.contentLengthCompat.takeIf { it > 0L } ?: release.assetSizeBytes
                     var downloaded = 0L
                     var lastPct = -1
                     conn.inputStream.use { input ->
                         FileOutputStream(outFile).use { output ->
                             val buf = ByteArray(16 * 1024)
                             while (true) {
+                                currentCoroutineContext().ensureActive()
                                 val read = input.read(buf)
-                                if (read <= 0) break
+                                if (read < 0) break
+                                if (read == 0) continue
                                 output.write(buf, 0, read)
                                 downloaded += read
                                 val pct =
@@ -203,6 +226,11 @@ object GitHubReleaseUpdater {
                             }
                         }
                     }
+                    check(downloaded > 0L && (total <= 0L || downloaded == total)) {
+                        "Download incompleto: $downloaded de $total bytes. Tente novamente."
+                    }
+                    currentCoroutineContext().ensureActive()
+                    validateDownloadedApk(context, outFile)
                     downloadSucceeded = true
                 } catch (t: Throwable) {
                     runCatching { outFile.delete() }
@@ -229,42 +257,64 @@ object GitHubReleaseUpdater {
                     onProgress(100, "Abrindo instalador da versão ${release.tagName}...")
                     context.startActivity(installIntent)
                 }
-            }
+            }.onFailure { if (it is CancellationException) throw it }
         }
 
-    private fun pickBestApkForDevice(
-        assets: List<Triple<String, String, Long>>,
-    ): Triple<String, String, Long>? {
-        if (assets.isEmpty()) return null
-        val abis = Build.SUPPORTED_ABIS.map { it.lowercase(Locale.ROOT) }
-        for (abi in abis) {
-            val match =
-                when {
-                    abi.contains("arm64") ->
-                        assets.firstOrNull {
-                            val n = it.first.lowercase(Locale.ROOT)
-                            "arm64" in n || "64bit" in n
-                        }
-                    abi.contains("armeabi-v7a") ->
-                        assets.firstOrNull {
-                            val n = it.first.lowercase(Locale.ROOT)
-                            "armeabi-v7a" in n || "armv7" in n || "32bit" in n
-                        }
-                    abi.contains("x86_64") ->
-                        assets.firstOrNull {
-                            val n = it.first.lowercase(Locale.ROOT)
-                            "x86_64" in n || "x64" in n
-                        }
-                    abi == "x86" ->
-                        assets.firstOrNull {
-                            val n = it.first.lowercase(Locale.ROOT)
-                            ("x86" in n) && ("x86_64" !in n)
-                        }
-                    else -> null
-                }
-            if (match != null) return match
+    // The Android installer remains the final authority. Fail early with a useful explanation
+    // instead of presenting a different app, a downgrade, or an incompatible native build.
+    private fun validateDownloadedApk(context: Context, apk: File) {
+        val pm = context.packageManager
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            PackageManager.GET_SIGNATURES
         }
-        return assets.firstOrNull { "universal" in it.first.lowercase(Locale.ROOT) }
+        val incoming = pm.getPackageArchiveInfo(apk.absolutePath, flags)
+            ?: error("O arquivo baixado não é um APK válido.")
+        check(incoming.packageName == context.packageName) {
+            "O APK pertence a outro aplicativo (${incoming.packageName}); a instalação foi interrompida."
+        }
+        val installed = pm.getPackageInfo(context.packageName, flags)
+        fun code(info: PackageInfo): Long = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            info.longVersionCode
+        } else {
+            info.versionCode.toLong()
+        }
+        check(code(incoming) > code(installed)) {
+            "O APK não possui um código de versão superior ao instalado. A release precisa ser corrigida."
+        }
+        val signatureMatches = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val currentSigners = installed.signingInfo?.apkContentsSigners.orEmpty()
+            val incomingInfo = incoming.signingInfo
+            val acceptedSigners = if (incomingInfo?.hasMultipleSigners() == true) {
+                incomingInfo.apkContentsSigners.orEmpty()
+            } else {
+                incomingInfo?.signingCertificateHistory.orEmpty()
+            }
+            currentSigners.isNotEmpty() && if (currentSigners.size > 1 || incomingInfo?.hasMultipleSigners() == true) {
+                currentSigners.toSet() == acceptedSigners.toSet()
+            } else {
+                acceptedSigners.contains(currentSigners.single())
+            }
+        } else {
+            val installedSigners = installed.signatures.orEmpty().toSet()
+            installedSigners.isNotEmpty() && installedSigners == incoming.signatures.orEmpty().toSet()
+        }
+        check(signatureMatches) {
+            "A assinatura deste APK é diferente da instalação atual. Seus dados foram preservados."
+        }
+        val nativeAbis = ZipFile(apk).use { zip ->
+            val abis = mutableSetOf<String>()
+            val entries = zip.entries()
+            while (entries.hasMoreElements()) {
+                val path = entries.nextElement().name.split('/')
+                if (path.size == 3 && path[0] == "lib" && path[2].endsWith(".so")) abis += path[1]
+            }
+            abis
+        }
+        check(nativeAbis.isNotEmpty() && Build.SUPPORTED_ABIS.any { it in nativeAbis }) {
+            "O APK não contém bibliotecas compatíveis com a arquitetura deste dispositivo."
+        }
     }
 
     fun isRemoteVersionNewer(

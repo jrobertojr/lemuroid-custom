@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@drawable/ic_videogame_bg" />
+    <item>
+        <bitmap
+            android:src="@mipmap/ic_videogame_fg"
+            android:gravity="center"
+            android:filter="false" />
+    </item>
+</layer-list>

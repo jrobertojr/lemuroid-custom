@@ -31,6 +31,7 @@ import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
+import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -111,6 +112,14 @@ object MultiplayerRomSyncManager {
     private val aliasesLoaded = AtomicBoolean(false)
     private val downloadedAliasesByRoomKey = ConcurrentHashMap<String, MutableSet<String>>()
 
+    private fun aliasesForRoomKey(key: String): MutableSet<String> {
+        downloadedAliasesByRoomKey[key]?.let { return it }
+        val candidate = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
+        // ConcurrentMap.putIfAbsent is available before API 24. Always use the
+        // winning set so simultaneous downloads cannot lose each other's aliases.
+        return downloadedAliasesByRoomKey.putIfAbsent(key, candidate) ?: candidate
+    }
+
     private fun ensureAliasesLoaded(context: Context?) {
         val ctx = (context ?: appContext)?.applicationContext ?: return
         appContext = ctx
@@ -127,7 +136,7 @@ object MultiplayerRomSyncManager {
             while (keys.hasNext()) {
                 val roomKey = keys.next()
                 val arr = obj.optJSONArray(roomKey) ?: continue
-                val set = downloadedAliasesByRoomKey.computeIfAbsent(roomKey) { ConcurrentHashMap.newKeySet() }
+                val set = aliasesForRoomKey(roomKey)
                 for (i in 0 until arr.length()) {
                     val alias = arr.optString(i, "").trim()
                     if (alias.isNotEmpty()) set.add(alias)
@@ -197,7 +206,7 @@ object MultiplayerRomSyncManager {
         val keys = buildRoomAliasKeys(room)
         if (keys.isEmpty()) return
         for (key in keys) {
-            val set = downloadedAliasesByRoomKey.computeIfAbsent(key) { ConcurrentHashMap.newKeySet() }
+            val set = aliasesForRoomKey(key)
             set.addAll(aliases)
         }
         persistAliases(context)
@@ -315,7 +324,9 @@ object MultiplayerRomSyncManager {
                         if (conn.responseCode !in 200..299) {
                             throw IllegalStateException("Servidor respondeu HTTP ${conn.responseCode}")
                         }
-                        conn.inputStream.bufferedReader().use { it.readText() }
+                        conn.inputStream.use {
+                            String(it.readBoundedBytes(8L * 1024L * 1024L), Charsets.UTF_8)
+                        }
                     } finally {
                         conn.disconnect()
                     }
@@ -1278,7 +1289,7 @@ object MultiplayerRomSyncManager {
                         return@withContext Result.failure(IllegalStateException("Erro HTTP $code ao baixar ROM."))
                     }
 
-                    total = conn.contentLengthLong.coerceAtLeast(0L)
+                    total = conn.contentLengthCompat.coerceAtLeast(0L)
 
                     conn.inputStream.use { input ->
                         val stream =

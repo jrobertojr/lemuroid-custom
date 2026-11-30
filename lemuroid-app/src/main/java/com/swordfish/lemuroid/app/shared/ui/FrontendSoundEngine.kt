@@ -5,17 +5,18 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.os.SystemClock
-import com.swordfish.lemuroid.R
 import com.swordfish.lemuroid.app.mobile.shared.compose.ui.FrontendTheme
 import com.swordfish.lemuroid.lib.preferences.SharedPreferencesHelper
+import com.swordfish.lemuroid.R
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
-import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.min
+import kotlin.math.PI
 import kotlin.math.sin
+import timber.log.Timber
 
 object FrontendSoundEngine {
     private const val SAMPLE_RATE = 22050
@@ -116,9 +117,13 @@ object FrontendSoundEngine {
                     if (!isEnabled(appContext)) return@runCatching
                     val samples = getOrSynthesize(soundType, profile)
                     playSamplesOnAudioThread(samples)
+                }.onFailure {
+                    Timber.w(it, "Frontend sound playback failed")
+                    // A disconnected route/dead track must not mute all later UI events.
+                    releaseTrackOnAudioThread()
                 }
             }
-        }
+        }.onFailure { Timber.w(it, "Could not schedule frontend sound") }
     }
 
     private fun isEnabled(context: Context): Boolean {
@@ -164,7 +169,7 @@ object FrontendSoundEngine {
         }
 
         track.play()
-        track.write(samples, 0, samples.size, AudioTrack.WRITE_BLOCKING)
+        if (!writeSamples(track, samples, samples.size)) return
 
         // Pad with silence up to buffer size so AudioFlinger starts immediately without stalling
         val padCount = trackBufferShorts - samples.size
@@ -172,7 +177,7 @@ object FrontendSoundEngine {
             if (silenceBuffer.size < padCount) {
                 silenceBuffer = ShortArray(padCount)
             }
-            track.write(silenceBuffer, 0, padCount, AudioTrack.WRITE_NON_BLOCKING)
+            if (!writeSamples(track, silenceBuffer, padCount)) return
         }
 
         releaseFuture =
@@ -181,6 +186,20 @@ object FrontendSoundEngine {
                 IDLE_RELEASE_MS,
                 TimeUnit.MILLISECONDS,
             )
+    }
+
+    private fun writeSamples(track: AudioTrack, samples: ShortArray, count: Int): Boolean {
+        var offset = 0
+        while (offset < count) {
+            val written = track.write(samples, offset, count - offset, AudioTrack.WRITE_BLOCKING)
+            if (written <= 0) {
+                Timber.w("Frontend AudioTrack write failed: %s", written)
+                releaseTrackOnAudioThread()
+                return false
+            }
+            offset += written
+        }
+        return true
     }
 
     private fun ensureAudioTrack(): AudioTrack? {

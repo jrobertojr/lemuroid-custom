@@ -21,7 +21,9 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import androidx.activity.ComponentActivity
+import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AlertDialog
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.documentfile.provider.DocumentFile
 import com.swordfish.lemuroid.app.shared.library.LibraryIndexScheduler
@@ -43,13 +45,18 @@ import java.util.concurrent.atomic.AtomicBoolean
  *   Locadora visually follows the theme selected on the Initial Hub.
  * - Releases the page on exit before entering emulation on memory-constrained TVs.
  */
-class LocadoraWebActivity : ComponentActivity() {
+class LocadoraWebActivity : AppCompatActivity() {
     private var webView: WebView? = null
+    private var loadingView: View? = null
     private val ioExecutor = Executors.newFixedThreadPool(4)
     private val cancelFlags = ConcurrentHashMap<String, AtomicBoolean>()
     private val activeConnections = ConcurrentHashMap<String, HttpURLConnection>()
     private var pendingPickCallbackId: String? = null
-    private var backDownInActivity = false
+    private val backKeyPressTracker = BackKeyPressTracker()
+    private var backDispatchInFlight = false
+    private var exitDialog: AlertDialog? = null
+    // Guarded by cancelFlags so closing cannot race a newly queued download.
+    private var exitCommitted = false
     private lateinit var repoStore: LocadoraRepoStore
     private lateinit var httpBridge: LocadoraHttpBridge
 
@@ -80,6 +87,12 @@ class LocadoraWebActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         applyImmersiveFullScreen()
+        onBackPressedDispatcher.addCallback(
+            this,
+            object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() = handleBackNavigation()
+            },
+        )
 
         repoStore = LocadoraRepoStore(this)
         httpBridge = LocadoraHttpBridge(this, repoStore)
@@ -145,6 +158,36 @@ class LocadoraWebActivity : ComponentActivity() {
                             }
                         }
 
+                        override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                            super.onPageStarted(view, url, favicon)
+                            loadingView?.visibility = View.VISIBLE
+                        }
+
+                        override fun onPageCommitVisible(view: WebView?, url: String?) {
+                            super.onPageCommitVisible(view, url)
+                            loadingView?.visibility = View.GONE
+                            view?.requestFocus()
+                        }
+
+                        override fun onReceivedError(
+                            view: WebView?,
+                            request: WebResourceRequest?,
+                            error: android.webkit.WebResourceError?,
+                        ) {
+                            super.onReceivedError(view, request, error)
+                            // Let WebView expose the failure instead of trapping Back behind a spinner.
+                            if (request?.isForMainFrame == true) loadingView?.visibility = View.GONE
+                        }
+
+                        override fun onReceivedHttpError(
+                            view: WebView?,
+                            request: WebResourceRequest?,
+                            errorResponse: WebResourceResponse?,
+                        ) {
+                            super.onReceivedHttpError(view, request, errorResponse)
+                            if (request?.isForMainFrame == true) loadingView?.visibility = View.GONE
+                        }
+
                         override fun onPageFinished(
                             view: WebView?,
                             url: String?,
@@ -160,7 +203,21 @@ class LocadoraWebActivity : ComponentActivity() {
         webView = wv
         wv.isFocusable = true
         wv.isFocusableInTouchMode = true
-        setContentView(wv)
+        val content = android.widget.FrameLayout(this)
+        content.addView(wv)
+        val loading = androidx.compose.ui.platform.ComposeView(this).apply {
+            // Do not let touches activate unseen catalog entries while its first frame is pending.
+            isClickable = true
+            setViewCompositionStrategy(androidx.compose.ui.platform.ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            setContent {
+                com.swordfish.lemuroid.app.shared.ui.PixelLoadingScreen("Preparando a Locadora…")
+            }
+        }
+        loadingView = loading
+        content.addView(loading, android.widget.FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
+        ))
+        setContentView(content)
         wv.requestFocus()
         val initialMode = resolveEffectiveUiMode(resources.configuration)
         wv.loadUrl("https://$LOCAL_HOST/index.html?mode=$initialMode")
@@ -390,7 +447,7 @@ class LocadoraWebActivity : ComponentActivity() {
         ) {
             val args = runCatching { JSONObject(argsJson) }.getOrElse { JSONObject() }
             when (method) {
-                "closeLocadora" -> runOnUiThread { finish() }
+                "closeLocadora" -> runOnUiThread { requestCloseLocadora() }
 
                 "pickFolder" -> {
                     runOnUiThread {
@@ -469,10 +526,25 @@ class LocadoraWebActivity : ComponentActivity() {
                     }
 
                     val flag = AtomicBoolean(false)
-                    cancelFlags[id] = flag
+                    synchronized(cancelFlags) {
+                        if (exitCommitted) {
+                            rejectJsPromise(cbId, "A Locadora está sendo fechada. Abra-a novamente para baixar.")
+                            return
+                        }
+                        if (cancelFlags.putIfAbsent(id, flag) != null) {
+                            rejectJsPromise(cbId, "Já existe um download ativo com este identificador.")
+                            return
+                        }
+                    }
                     emitDownloadProgress(id, filename, "queued", 0L, 0L, null)
-                    ioExecutor.execute {
-                        downloadIntoSaf(cbId, id, urlStr, filename, treeUriStr, consoleId, flag, sourceId)
+                    try {
+                        ioExecutor.execute {
+                            downloadIntoSaf(cbId, id, urlStr, filename, treeUriStr, consoleId, flag, sourceId)
+                        }
+                    } catch (_: java.util.concurrent.RejectedExecutionException) {
+                        cancelFlags.remove(id, flag)
+                        emitDownloadProgress(id, filename, "cancelled", 0L, 0L, null)
+                        rejectJsPromise(cbId, "A Locadora foi fechada antes de iniciar o download.")
                     }
                 }
 
@@ -716,6 +788,7 @@ class LocadoraWebActivity : ComponentActivity() {
     ) {
         var conn: HttpURLConnection? = null
         var target: DocumentFile? = null
+        var committed = false
         try {
             val globalUri = HubConfigManager.getGlobalRomFolderUri(this)
             val targetDir =
@@ -752,15 +825,18 @@ class LocadoraWebActivity : ComponentActivity() {
                 return
             }
 
-            targetDir.findFile(filename)?.delete()
-            target = targetDir.createFile("application/octet-stream", filename)
+            check(targetDir.findFile(filename) == null) {
+                "O arquivo $filename já existe. O download foi interrompido para preservar a cópia local."
+            }
+            // Incomplete downloads must never replace a working ROM or enter the scanner.
+            target = targetDir.createFile("application/octet-stream", "$filename.${java.util.UUID.randomUUID()}.part")
             if (target == null) {
                 emitDownloadProgress(id, filename, "failed", 0L, 0L, "Falha ao criar arquivo na pasta.")
                 rejectJsPromise(cbId, "Falha ao criar arquivo na pasta.")
                 return
             }
 
-            val totalBytes = conn.contentLengthLong.coerceAtLeast(0L)
+            val totalBytes = conn.contentLengthCompat.coerceAtLeast(0L)
             var downloaded = 0L
             var lastEmitMs = 0L
             var wasCancelled = false
@@ -778,7 +854,8 @@ class LocadoraWebActivity : ComponentActivity() {
                             break
                         }
                         val read = input.read(buffer)
-                        if (read <= 0) break
+                        if (read < 0) break
+                        if (read == 0) continue
                         output.write(buffer, 0, read)
                         downloaded += read
                         val now = System.currentTimeMillis()
@@ -793,11 +870,21 @@ class LocadoraWebActivity : ComponentActivity() {
                 }
             }
 
-            if (wasCancelled) {
+            if (wasCancelled || cancelFlag.get()) {
                 runCatching { target.delete() }
                 emitDownloadProgress(id, filename, "cancelled", downloaded, totalBytes, null)
                 resolveJsPromise(cbId, JSONObject().put("cancelled", true).put("id", id))
                 return
+            }
+
+            check(downloaded > 0L && (totalBytes <= 0L || downloaded == totalBytes)) {
+                "Download incompleto: $downloaded de $totalBytes bytes. Tente novamente."
+            }
+            synchronized(cancelFlags) {
+                check(!cancelFlag.get()) { "Download cancelado." }
+                check(targetDir.findFile(filename) == null) { "O arquivo $filename já existe na pasta." }
+                check(target.renameTo(filename)) { "Não foi possível concluir o arquivo $filename." }
+                committed = true
             }
 
             emitDownloadProgress(id, filename, "completed", downloaded, totalBytes, null)
@@ -812,7 +899,7 @@ class LocadoraWebActivity : ComponentActivity() {
                     .put("bytesDownloaded", downloaded),
             )
         } catch (e: Exception) {
-            runCatching { target?.delete() }
+            if (!committed) runCatching { target?.delete() }
             if (cancelFlag.get()) {
                 emitDownloadProgress(id, filename, "cancelled", 0L, 0L, null)
                 resolveJsPromise(cbId, JSONObject().put("cancelled", true).put("id", id))
@@ -929,15 +1016,10 @@ class LocadoraWebActivity : ComponentActivity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val keyCode = event.keyCode
         if (keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_BUTTON_B) {
-            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-                backDownInActivity = true
-            } else if (event.action == KeyEvent.ACTION_UP && backDownInActivity) {
-                backDownInActivity = false
-                webView?.evaluateJavascript(
-                    "Boolean(window.__lemuroidHandleBack && window.__lemuroidHandleBack())",
-                ) { handled ->
-                    if (handled != "true" && !isFinishing) finish()
-                } ?: finish()
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                backKeyPressTracker.down(keyCode, event.repeatCount)
+            } else if (event.action == KeyEvent.ACTION_UP && backKeyPressTracker.up(keyCode, event.isCanceled)) {
+                handleBackNavigation()
             }
             return true
         }
@@ -986,8 +1068,58 @@ class LocadoraWebActivity : ComponentActivity() {
         return super.dispatchKeyEvent(event)
     }
 
+    private fun handleBackNavigation() {
+        if (backDispatchInFlight || isFinishing || isDestroyed || exitDialog != null) return
+        val view = webView
+        if (view == null) {
+            requestCloseLocadora()
+            return
+        }
+        backDispatchInFlight = true
+        view.evaluateJavascript(
+            "Boolean(window.__lemuroidHandleBack && window.__lemuroidHandleBack())",
+        ) { handled ->
+            backDispatchInFlight = false
+            if (handled != "true") requestCloseLocadora()
+        }
+    }
+
+    private fun requestCloseLocadora() {
+        if (isFinishing || isDestroyed || exitDialog != null) return
+        val activeCount =
+            synchronized(cancelFlags) {
+                cancelFlags.size.also { if (it == 0) exitCommitted = true }
+            }
+        if (activeCount == 0) {
+            finish()
+            return
+        }
+        val dialog =
+            AlertDialog.Builder(this)
+                .setTitle("Downloads em andamento")
+                .setMessage(
+                    "Há $activeCount download(s) na fila ou em andamento. " +
+                        "Mantenha a Locadora aberta até a conclusão. Sair agora cancela as transferências incompletas; " +
+                        "os arquivos já concluídos serão preservados.",
+                )
+                .setNegativeButton("Continuar baixando", null)
+                .setPositiveButton("Cancelar downloads e sair") { _, _ ->
+                    synchronized(cancelFlags) {
+                        exitCommitted = true
+                        cancelFlags.values.forEach { it.set(true) }
+                    }
+                    finish()
+                }
+                .create()
+        exitDialog = dialog
+        dialog.setOnDismissListener { exitDialog = null }
+        dialog.setOnShowListener { dialog.getButton(AlertDialog.BUTTON_NEGATIVE).requestFocus() }
+        dialog.show()
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) backKeyPressTracker.reset()
         if (hasFocus) applyImmersiveFullScreen()
     }
 
@@ -1005,14 +1137,19 @@ class LocadoraWebActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        backKeyPressTracker.reset()
         webView?.evaluateJavascript("window.dispatchEvent(new Event('blur'));", null)
         webView?.onPause()
         super.onPause()
     }
 
     override fun onDestroy() {
-        cancelFlags.values.forEach { it.set(true) }
-        cancelFlags.clear()
+        exitDialog?.dismiss()
+        synchronized(cancelFlags) {
+            exitCommitted = true
+            cancelFlags.values.forEach { it.set(true) }
+            cancelFlags.clear()
+        }
         activeConnections.values.forEach { runCatching { it.disconnect() } }
         activeConnections.clear()
         runCatching { httpBridge.shutdown() }

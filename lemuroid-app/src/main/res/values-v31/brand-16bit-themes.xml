@@ -1,0 +1,12 @@
+<resources>
+    <style name="LemuroidMaterialTheme.Launcher" parent="LemuroidMaterialTheme">
+        <item name="android:windowBackground">@drawable/brand_16bit_start_background</item>
+        <item name="android:windowSplashScreenBackground">#020431</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/brand_16bit_start_icon</item>
+    </style>
+    <style name="LemuroidLeanbackTheme.Launcher" parent="LemuroidLeanbackTheme">
+        <item name="android:windowBackground">@drawable/brand_16bit_start_background</item>
+        <item name="android:windowSplashScreenBackground">#020431</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/brand_16bit_start_icon</item>
+    </style>
+</resources>

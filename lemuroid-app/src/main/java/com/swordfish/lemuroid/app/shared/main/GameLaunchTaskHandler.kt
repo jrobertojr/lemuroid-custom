@@ -12,6 +12,7 @@ import com.swordfish.lemuroid.ext.feature.review.ReviewManager
 import com.swordfish.lemuroid.lib.library.db.RetrogradeDatabase
 import com.swordfish.lemuroid.lib.library.db.entity.Game
 import kotlinx.coroutines.delay
+import timber.log.Timber
 
 class GameLaunchTaskHandler(
     private val reviewManager: ReviewManager,
@@ -33,7 +34,9 @@ class GameLaunchTaskHandler(
             BaseGameActivity.RESULT_ERROR ->
                 handleUnsuccessfulGameFinish(
                     activity,
-                    data?.getStringExtra(BaseGameActivity.PLAY_GAME_RESULT_ERROR)!!,
+                    data?.getStringExtra(BaseGameActivity.PLAY_GAME_RESULT_ERROR)
+                        ?.takeIf { it.isNotBlank() }
+                        ?: activity.getString(R.string.lemuroid_crash_disclamer),
                     null,
                 )
             BaseGameActivity.RESULT_UNEXPECTED_ERROR ->
@@ -70,10 +73,14 @@ class GameLaunchTaskHandler(
         enableRatingFlow: Boolean,
         data: Intent?,
     ) {
+        val game = data?.extras?.getSerializable(BaseGameActivity.PLAY_GAME_RESULT_GAME) as? Game
+        if (game == null) {
+            Timber.w("Game activity returned success without a valid game; skipping history update")
+            return
+        }
         val duration =
             data?.extras?.getLong(BaseGameActivity.PLAY_GAME_RESULT_SESSION_DURATION)
                 ?: 0L
-        val game = data?.extras?.getSerializable(BaseGameActivity.PLAY_GAME_RESULT_GAME) as Game
 
         updateGamePlayedTimestamp(game)
         if (enableRatingFlow) {

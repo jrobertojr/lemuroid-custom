@@ -8,6 +8,7 @@ import android.text.format.Formatter
 import com.swordfish.lemuroid.common.kotlin.gigaBytes
 import com.swordfish.lemuroid.common.kotlin.megaBytes
 import com.swordfish.lemuroid.lib.storage.local.LocalStorageProvider
+import com.swordfish.lemuroid.lib.storage.local.CacheMigrationManager
 import com.swordfish.lemuroid.lib.storage.local.StorageAccessFrameworkProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -46,6 +47,11 @@ object CacheCleaner {
         withContext(Dispatchers.IO) {
             Timber.i("Running cache cleanup everything task")
             appContext.cacheDir.listFiles()?.forEach { it.deleteRecursively() }
+            val activeRoot = CacheMigrationManager.getActiveCacheRoot(appContext)
+            if (activeRoot.canonicalFile != appContext.cacheDir.canonicalFile) {
+                // A user-selected directory may also hold unrelated user files.
+                managedFolders(activeRoot).forEach { it.deleteRecursively() }
+            }
         }
 
     suspend fun clean(
@@ -56,11 +62,11 @@ object CacheCleaner {
             Timber.i("Running cache cleanup lru task")
             val cacheLimit = getClosestCacheLimit(requestedLimit)
 
-            val cacheFoldersSequence =
-                sequenceOf(
-                    File(appContext.cacheDir, StorageAccessFrameworkProvider.SAF_CACHE_SUBFOLDER).walkBottomUp(),
-                    File(appContext.cacheDir, LocalStorageProvider.LOCAL_STORAGE_CACHE_SUBFOLDER).walkBottomUp(),
-                )
+            val roots = listOf(appContext.cacheDir, CacheMigrationManager.getActiveCacheRoot(appContext))
+                .distinctBy { it.canonicalPath }
+            val cacheFoldersSequence = roots.asSequence().flatMap { root ->
+                managedFolders(root).asSequence().map { it.walkBottomUp() }
+            }
 
             val cacheFiles =
                 cacheFoldersSequence.flatten()
@@ -79,7 +85,7 @@ object CacheCleaner {
 
             Timber.i("Freeing cache space: ${printSize(appContext, spaceToBeDeleted)}")
 
-            while (spaceToBeDeleted > 0) {
+            while (spaceToBeDeleted > 0 && cacheFiles.isNotEmpty()) {
                 val deletedFile = cacheFiles.removeAt(0)
                 val size = deletedFile.length()
 
@@ -88,7 +94,13 @@ object CacheCleaner {
                     Timber.i("Cache file deleted ${deletedFile.name}, size: ${printSize(appContext, size)}")
                 }
             }
+            if (spaceToBeDeleted > 0) Timber.w("Cache cleanup could not free %s bytes", spaceToBeDeleted)
         }
+
+    private fun managedFolders(root: File): List<File> = listOf(
+        File(root, StorageAccessFrameworkProvider.SAF_CACHE_SUBFOLDER),
+        File(root, LocalStorageProvider.LOCAL_STORAGE_CACHE_SUBFOLDER),
+    )
 
     private fun printSize(
         appContext: Context,
@@ -97,5 +109,6 @@ object CacheCleaner {
         return Formatter.formatFileSize(appContext, size)
     }
 
-    private fun retrieveLastAccess(file: File) = Os.lstat(file.absolutePath).st_atime
+    private fun retrieveLastAccess(file: File) = runCatching { Os.lstat(file.absolutePath).st_atime }
+        .getOrElse { file.lastModified() / 1000 }
 }

@@ -2,7 +2,6 @@ package com.swordfish.lemuroid.app.shared.hub
 
 import android.content.Context
 import android.net.wifi.WifiManager
-import android.util.Base64
 import android.view.KeyEvent
 import com.swordfish.libretrodroid.GLRetroView
 import kotlinx.coroutines.CoroutineScope
@@ -46,7 +45,6 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.LockSupport
 import java.util.zip.Deflater
-import java.util.zip.Inflater
 
 /**
  * Audited RetroArch Netplay Protocol (v5-v8) + Official MITM Relay (`RATS`/`RATL`/`RATP`)
@@ -1013,7 +1011,7 @@ class MultiplayerNetplaySession(
                     if (payload.size >= 4) {
                         val f = readBeInt(payload, 0)
                         if (!isVideoGameLockstepActive) {
-                            hostFrame.updateAndGet { maxOf(it, f) }
+                            hostFrame.updateWithCas { maxOf(it, f) }
                         }
                     }
                 }
@@ -1898,7 +1896,7 @@ class MultiplayerNetplaySession(
                                 clientInputWords = sumInputWordsForDevices(devices, configDevices)
                                 clientSendFrame.set(modeFrame)
                                 lastClientSentFrame.set(modeFrame - 1)
-                                hostFrame.updateAndGet { maxOf(it, modeFrame) }
+                                hostFrame.updateWithCas { maxOf(it, modeFrame) }
                                 clientIsPlaying = true
                                 if (!isVideoGameLockstepActive) {
                                     submitTx { pumpClientFrameInput() }
@@ -1944,8 +1942,8 @@ class MultiplayerNetplaySession(
                         } else {
                             val frame = readBeInt(payload, 0)
                             val expectedRawSize = readBeInt(payload, 4)
-                            hostFrame.updateAndGet { maxOf(it, frame) }
-                            clientSendFrame.updateAndGet { maxOf(it, frame + 1) }
+                            hostFrame.updateWithCas { maxOf(it, frame) }
+                            clientSendFrame.updateWithCas { maxOf(it, frame + 1) }
                             val stateData = payload.copyOfRange(8, payload.size)
                             val inflated: ByteArray? =
                                 if (peerUsesZlib && expectedRawSize > 0 && stateData.size != expectedRawSize) {
@@ -2217,7 +2215,7 @@ class MultiplayerNetplaySession(
         if (closed.get() || !isPeerConnected || !clientIsPlaying || isRemotePaused || isVideoGameLockstepActive) return
         val out = clientOutputStream ?: return
         val currentHost = hostFrame.get()
-        clientSendFrame.updateAndGet { maxOf(it, currentHost) }
+        clientSendFrame.updateWithCas { maxOf(it, currentHost) }
         val targetMax = currentHost + 12
         if (clientSendFrame.get() <= targetMax) {
             sendSequentialClientInput(out)
@@ -2228,7 +2226,7 @@ class MultiplayerNetplaySession(
         val frame = clientSendFrame.getAndIncrement()
         val prevSent = lastClientSentFrame.get()
         if (frame <= prevSent) {
-            clientSendFrame.updateAndGet { maxOf(it, prevSent + 1) }
+            clientSendFrame.updateWithCas { maxOf(it, prevSent + 1) }
             return
         }
         lastClientSentFrame.set(frame)
@@ -2340,9 +2338,9 @@ class MultiplayerNetplaySession(
         val bit = androidKeyToRetroPadBit(keyCode)
         if (bit < 0) return
         if (action == KeyEvent.ACTION_DOWN) {
-            localJoypadMask.updateAndGet { it or (1 shl bit) }
+            localJoypadMask.updateWithCas { it or (1 shl bit) }
         } else {
-            localJoypadMask.updateAndGet { it and (1 shl bit).inv() }
+            localJoypadMask.updateWithCas { it and (1 shl bit).inv() }
         }
     }
 
@@ -2659,10 +2657,10 @@ class MultiplayerNetplaySession(
         updateHudState()
 
         if (activePeers.isNotEmpty() || (cOut != null && cSock != null && wasConnected)) {
-            Thread {
+            val sockets = activePeers.map { it.socket } + listOfNotNull(cSock)
+            closeConnectionsWithDeadline(sockets) {
                 for (peer in activePeers) {
                     runCatching {
-                        peer.socket.soTimeout = 300
                         synchronized(peer.writeLock) {
                             peer.output.writeInt(CMD_DISCONNECT)
                             peer.output.writeInt(0)
@@ -2673,7 +2671,6 @@ class MultiplayerNetplaySession(
                 }
                 if (cOut != null && cSock != null && wasConnected) {
                     runCatching {
-                        cSock.soTimeout = 300
                         synchronized(clientWriteLock) {
                             cOut.writeInt(CMD_DISCONNECT)
                             cOut.writeInt(0)
@@ -2682,9 +2679,6 @@ class MultiplayerNetplaySession(
                     }
                     runCatching { cSock.close() }
                 }
-            }.apply {
-                isDaemon = true
-                start()
             }
         } else {
             runCatching { cSock?.close() }
@@ -2746,11 +2740,7 @@ class MultiplayerNetplaySession(
         }
     }
 
-    private fun encodeBase64NoWrap(bytes: ByteArray): String {
-        val androidEncoded = runCatching { Base64.encodeToString(bytes, Base64.NO_WRAP) }.getOrNull()
-        if (!androidEncoded.isNullOrEmpty()) return androidEncoded
-        return java.util.Base64.getEncoder().encodeToString(bytes)
-    }
+    private fun encodeBase64NoWrap(bytes: ByteArray): String = encodeNetplayBase64(bytes)
 
     private fun decodeMitmSession(raw: String): ByteArray? =
         runCatching {
@@ -2761,12 +2751,7 @@ class MultiplayerNetplaySession(
                     3 -> "$normalized="
                     else -> normalized
                 }
-            val androidDecoded = runCatching { Base64.decode(padded, Base64.DEFAULT) }.getOrNull()
-            if (androidDecoded != null && androidDecoded.isNotEmpty()) {
-                androidDecoded
-            } else {
-                java.util.Base64.getDecoder().decode(padded)
-            }
+            decodeNetplayBase64(padded)
         }.getOrNull()
 
     private fun sumInputWordsForDevices(
@@ -2873,41 +2858,8 @@ class MultiplayerNetplaySession(
         }
     }
 
-    private fun inflateZlib(
-        compressed: ByteArray,
-        expectedSize: Int,
-    ): ByteArray? {
-        if (expectedSize <= 0 || expectedSize > MAX_DECOMPRESSED_STATE_BYTES) return null
-        val inflater = Inflater()
-        return try {
-            inflater.setInput(compressed)
-            val bos = ByteArrayOutputStream(expectedSize.coerceIn(1024, MAX_PACKET_BYTES))
-            val buf = ByteArray(8192)
-            var totalOut = 0
-            while (!inflater.finished()) {
-                val n = inflater.inflate(buf)
-                if (n > 0) {
-                    totalOut += n
-                    if (totalOut > MAX_DECOMPRESSED_STATE_BYTES) {
-                        Timber.w(
-                            "MultiplayerNetplay: Zlib savestate exceeded max size (%d bytes)",
-                            MAX_DECOMPRESSED_STATE_BYTES,
-                        )
-                        return null
-                    }
-                    bos.write(buf, 0, n)
-                } else {
-                    break
-                }
-            }
-            if (totalOut == 0) null else bos.toByteArray()
-        } catch (e: Exception) {
-            Timber.w(e, "MultiplayerNetplay: Zlib inflate failed")
-            null
-        } finally {
-            inflater.end()
-        }
-    }
+    private fun inflateZlib(compressed: ByteArray, expectedSize: Int): ByteArray? =
+        inflateNetplayState(compressed, expectedSize, MAX_DECOMPRESSED_STATE_BYTES)
 
     private fun isAnalogSystem(consoleId: String): Boolean =
         when (consoleId.lowercase(Locale.ROOT)) {

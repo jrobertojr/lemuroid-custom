@@ -93,6 +93,38 @@ class KailleraProtocolTest {
     }
 
     @Test
+    fun remotePulseBetweenFramesIsHeldUntilTheEmulatorSamplesIt() {
+        val events = mutableListOf<Triple<Int, Int, Int>>()
+        val session = KailleraNetplaySession(
+            config = MultiplayerSessionConfig(
+                isHost = true,
+                protocol = MultiplayerProtocol.KAILLERA,
+                hostIp = "127.0.0.1",
+                port = 27888,
+                hostDisplayName = "HostPlayer",
+                gameTitle = "Street Fighter II",
+            ),
+            onStatusNotice = {},
+            onRemoteKeyEvent = { action, keyCode, port -> events += Triple(action, keyCode, port) },
+        )
+        try {
+            val down = Triple(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BUTTON_A, 1)
+            val up = Triple(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BUTTON_A, 1)
+            session.applyGameDataPayload(byteArrayOf(0, 0, 0, 1))
+            session.applyGameDataPayload(byteArrayOf(0, 0, 0, 0))
+            assertEquals("A short network pulse must reach an emulator frame", listOf(down), events)
+
+            session.onEmulatorFrameRendered()
+            assertEquals("The sampled pulse must release at the frame boundary", listOf(down, up), events)
+
+            session.onEmulatorFrameRendered()
+            assertEquals("Later frames must not duplicate the release", listOf(down, up), events)
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
     fun kailleraUdpLoopbackHandshakeSelfJoinIgnoredStartGameCacheAndDropReleasesKeys() {
         val helloSock = DatagramSocket(0, InetAddress.getByName("127.0.0.1"))
         val gameSock = DatagramSocket(0, InetAddress.getByName("127.0.0.1"))
@@ -252,6 +284,9 @@ class KailleraProtocolTest {
                     remoteKeyEvents.any { it.first == KeyEvent.ACTION_DOWN && it.second == KeyEvent.KEYCODE_BUTTON_A && it.third == 1 }
                 },
             )
+            // The emulator must sample the press before network releases may clear
+            // its pulse latch. A UDP-only test otherwise leaves A latched forever.
+            session.onEmulatorFrameRendered()
 
             // 4. Send 0x12 GAME_DATA (slot 1 in incomingCache): P0=0, P1=BUTTON_B (bit 0 -> 0x0001)
             val dataSlot1 = byteArrayOf(0, 4, 0, 0x00, 0x00, 0x01, 0x00)
@@ -263,6 +298,7 @@ class KailleraProtocolTest {
                         remoteKeyEvents.any { it.first == KeyEvent.ACTION_DOWN && it.second == KeyEvent.KEYCODE_BUTTON_B && it.third == 1 }
                 },
             )
+            session.onEmulatorFrameRendered()
 
             // 5. Send 0x13 GAME_CACHE_DATA pointing to cache index 0 -> replays BUTTON_A down, BUTTON_B up!
             remoteKeyEvents.clear()
@@ -274,6 +310,7 @@ class KailleraProtocolTest {
                         remoteKeyEvents.any { it.first == KeyEvent.ACTION_UP && it.second == KeyEvent.KEYCODE_BUTTON_B && it.third == 1 }
                 },
             )
+            session.onEmulatorFrameRendered()
 
             // 6. Send 0x14 PLAYER_DROPPED -> releases held BUTTON_A on port 1
             remoteKeyEvents.clear()

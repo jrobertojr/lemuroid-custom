@@ -12,6 +12,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import okhttp3.ResponseBody
 import org.json.JSONArray
 import org.json.JSONObject
 import org.xmlpull.v1.XmlPullParser
@@ -83,26 +84,37 @@ class LocadoraHttpBridge(
                 .put("error", "Método HTTP '$cleanMethod' não permitido. Suportados: GET, HEAD.")
         }
 
-        if (urlStr.isBlank()) {
+        if (urlStr.toHttpUrlOrNull() == null) {
             return JSONObject()
                 .put("ok", false)
                 .put("status", 0)
                 .put("body", "")
                 .put("fromCache", false)
                 .put("contentType", "")
-                .put("error", "URL vazia.")
+                .put("error", "URL HTTP/HTTPS inválida.")
         }
 
-        val cacheKey = sha256Hex(urlStr)
+        val payloadLimit = maxBytes.coerceIn(0L, DEFAULT_MAX_BYTES)
+        val authHeaders = repoStore.resolveAuthHeaders(sourceId)
+        val requestHeaders = sortedMapOf<String, String>()
+        headers?.let { h ->
+            h.keys().forEach { key -> requestHeaders[key.lowercase(java.util.Locale.ROOT)] = h.optString(key, "") }
+        }
+        authHeaders.forEach { (key, value) -> requestHeaders[key.lowercase(java.util.Locale.ROOT)] = value }
+        // Isolate authenticated catalogs and header-dependent representations without persisting secrets.
+        val cacheKey = sha256Hex(JSONObject().put("url", urlStr).put("headers", JSONObject(requestHeaders)).toString())
+        val useCache = cacheTtlSec > 0 && cleanMethod == "GET"
         val bodyFile = File(cacheDir, "$cacheKey.body")
         val metaFile = File(cacheDir, "$cacheKey.meta")
         val now = System.currentTimeMillis()
 
         // Check valid cache entry
-        if (cacheTtlSec > 0 && bodyFile.exists() && metaFile.exists()) {
+        if (useCache && bodyFile.exists() && metaFile.exists()) {
             val meta = readCacheMeta(metaFile)
             if (meta != null && now < meta.expiresAt) {
-                val cachedBody = runCatching { bodyFile.readText(Charsets.UTF_8) }.getOrNull()
+                val cachedBody = runCatching {
+                    bodyFile.inputStream().use { String(it.readBoundedBytes(payloadLimit), Charsets.UTF_8) }
+                }.getOrNull()
                 if (cachedBody != null) {
                     return JSONObject()
                         .put("ok", true)
@@ -127,11 +139,10 @@ class LocadoraHttpBridge(
         }
 
         // Inject source authentication
-        val authHeaders = repoStore.resolveAuthHeaders(sourceId)
         authHeaders.forEach { (k, v) -> reqBuilder.header(k, v) }
 
         // If cached expired but has ETag / Last-Modified, use conditional request
-        val existingMeta = if (metaFile.exists()) readCacheMeta(metaFile) else null
+        val existingMeta = if (useCache && bodyFile.exists() && metaFile.exists()) readCacheMeta(metaFile) else null
         if (existingMeta != null) {
             if (existingMeta.etag.isNotBlank()) {
                 reqBuilder.header("If-None-Match", existingMeta.etag)
@@ -159,7 +170,7 @@ class LocadoraHttpBridge(
                     // Not Modified - refresh TTL and serve cached body
                     val newExpiresAt = now + (cacheTtlSec * 1000L)
                     writeCacheMeta(metaFile, existingMeta.copy(expiresAt = newExpiresAt))
-                    val cachedBody = bodyFile.readText(Charsets.UTF_8)
+                    val cachedBody = bodyFile.inputStream().use { String(it.readBoundedBytes(payloadLimit), Charsets.UTF_8) }
                     return JSONObject()
                         .put("ok", true)
                         .put("status", 200)
@@ -169,7 +180,7 @@ class LocadoraHttpBridge(
                 }
 
                 if (!res.isSuccessful) {
-                    val errBody = runCatching { res.body?.string().orEmpty() }.getOrDefault("")
+                    val errBody = runCatching { res.body?.readBoundedText(payloadLimit).orEmpty() }.getOrDefault("")
                     return JSONObject()
                         .put("ok", false)
                         .put("status", code)
@@ -180,30 +191,20 @@ class LocadoraHttpBridge(
                 }
 
                 val contentLength = res.body?.contentLength() ?: -1L
-                if (contentLength > maxBytes) {
+                if (cleanMethod != "HEAD" && contentLength > payloadLimit) {
                     return JSONObject()
                         .put("ok", false)
                         .put("status", code)
                         .put("body", "")
                         .put("fromCache", false)
                         .put("contentType", contentType)
-                        .put("error", "Resposta excedeu o tamanho máximo ($contentLength > $maxBytes bytes).")
+                        .put("error", "Resposta excedeu o tamanho máximo ($contentLength > $payloadLimit bytes).")
                 }
 
-                val bodyBytes = res.body?.bytes() ?: ByteArray(0)
-                if (bodyBytes.size > maxBytes) {
-                    return JSONObject()
-                        .put("ok", false)
-                        .put("status", code)
-                        .put("body", "")
-                        .put("fromCache", false)
-                        .put("contentType", contentType)
-                        .put("error", "Resposta excedeu o tamanho máximo (${bodyBytes.size} > $maxBytes bytes).")
-                }
-
+                val bodyBytes = res.body?.byteStream()?.use { it.readBoundedBytes(payloadLimit) } ?: ByteArray(0)
                 val bodyStr = String(bodyBytes, Charsets.UTF_8)
 
-                if (cacheTtlSec > 0 && cleanMethod == "GET") {
+                if (useCache) {
                     runCatching {
                         bodyFile.writeBytes(bodyBytes)
                         writeCacheMeta(
@@ -238,6 +239,9 @@ class LocadoraHttpBridge(
                 .put("error", e.message ?: "Erro de rede")
         }
     }
+
+    private fun ResponseBody.readBoundedText(limit: Long = DEFAULT_MAX_BYTES): String =
+        byteStream().use { String(it.readBoundedBytes(limit), contentType()?.charset(Charsets.UTF_8) ?: Charsets.UTF_8) }
 
     fun clearHttpCache(): JSONObject {
         var cleared = 0L
@@ -328,7 +332,7 @@ class LocadoraHttpBridge(
                         .put("ok", false)
                         .put("error", "Erro WebDAV PROPFIND HTTP $code")
                 }
-                val xmlStr = res.body?.string().orEmpty()
+                val xmlStr = res.body?.readBoundedText().orEmpty()
                 val entries = parseWebDavXml(xmlStr, targetUrl)
                 JSONObject().put("ok", true).put("entries", entries)
             }
@@ -435,7 +439,7 @@ class LocadoraHttpBridge(
                         .put("ok", false)
                         .put("error", "HTTP ${res.code} ao obter gamelist.xml")
                 }
-                val xmlStr = res.body?.string().orEmpty()
+                val xmlStr = res.body?.readBoundedText().orEmpty()
                 val games = parseGamelistXml(xmlStr)
                 JSONObject().put("ok", true).put("games", games)
             }
@@ -615,7 +619,7 @@ class LocadoraHttpBridge(
 
                 client.newCall(req).execute().use { res ->
                     if (res.isSuccessful) {
-                        val bodyStr = res.body?.string().orEmpty()
+                        val bodyStr = res.body?.readBoundedText().orEmpty()
                         val resJson = runCatching { JSONObject(bodyStr) }.getOrNull()
                         if (resJson != null) {
                             val matchedTitle = resJson.optString("title", "").ifBlank {
@@ -659,7 +663,7 @@ class LocadoraHttpBridge(
                 val req = Request.Builder().url(urlBuilder.build()).header("User-Agent", USER_AGENT).build()
                 client.newCall(req).execute().use { res ->
                     if (res.isSuccessful) {
-                        val bodyStr = res.body?.string().orEmpty()
+                        val bodyStr = res.body?.readBoundedText().orEmpty()
                         val resJson = runCatching { JSONObject(bodyStr) }.getOrNull()
                         val jeu = resJson?.optJSONObject("response")?.optJSONObject("jeu")
                         if (jeu != null) {
@@ -738,7 +742,7 @@ class LocadoraHttpBridge(
 
                 client.newCall(searchReq).execute().use { res ->
                     if (res.isSuccessful) {
-                        val searchJson = JSONObject(res.body?.string().orEmpty())
+                        val searchJson = JSONObject(res.body?.readBoundedText().orEmpty())
                         val dataArr = searchJson.optJSONArray("data")
                         if (dataArr != null && dataArr.length() > 0) {
                             val gameId = dataArr.optJSONObject(0)?.optInt("id", 0) ?: 0
@@ -751,7 +755,7 @@ class LocadoraHttpBridge(
                                     .build()
                                 client.newCall(heroUrlReq).execute().use { heroRes ->
                                     if (heroRes.isSuccessful) {
-                                        val hJson = JSONObject(heroRes.body?.string().orEmpty())
+                                        val hJson = JSONObject(heroRes.body?.readBoundedText().orEmpty())
                                         heroUrl = hJson.optJSONArray("data")?.optJSONObject(0)?.optString("url", "")?.takeIf { it.isNotBlank() }
                                     }
                                 }
@@ -764,7 +768,7 @@ class LocadoraHttpBridge(
                                     .build()
                                 client.newCall(logoUrlReq).execute().use { logoRes ->
                                     if (logoRes.isSuccessful) {
-                                        val lJson = JSONObject(logoRes.body?.string().orEmpty())
+                                        val lJson = JSONObject(logoRes.body?.readBoundedText().orEmpty())
                                         logoUrl = lJson.optJSONArray("data")?.optJSONObject(0)?.optString("url", "")?.takeIf { it.isNotBlank() }
                                     }
                                 }
@@ -816,7 +820,7 @@ class LocadoraHttpBridge(
             var matchedPageTitle: String? = null
             client.newCall(searchReq).execute().use { res ->
                 if (res.isSuccessful) {
-                    val json = JSONObject(res.body?.string().orEmpty())
+                    val json = JSONObject(res.body?.readBoundedText().orEmpty())
                     val searchArr = json.optJSONObject("query")?.optJSONArray("search")
                     if (searchArr != null) {
                         for (i in 0 until searchArr.length()) {
@@ -837,7 +841,7 @@ class LocadoraHttpBridge(
 
             client.newCall(sumReq).execute().use { res ->
                 if (res.isSuccessful) {
-                    val sJson = JSONObject(res.body?.string().orEmpty())
+                    val sJson = JSONObject(res.body?.readBoundedText().orEmpty())
                     val extract = sJson.optString("extract", "").trim()
                     if (extract.isNotBlank()) {
                         WikiSummaryResult(extract, lang)

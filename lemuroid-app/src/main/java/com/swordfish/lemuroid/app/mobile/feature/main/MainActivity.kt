@@ -6,6 +6,7 @@ import android.app.Activity
 import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -91,11 +92,46 @@ import javax.inject.Inject
 @OptIn(DelicateCoroutinesApi::class)
 class MainActivity : RetrogradeComponentActivity(), BusyActivity, DescriptionScrollHost {
     override val descriptionScroll = DescriptionScrollInput()
+    private val unhandledControllerBack = com.swordfish.lemuroid.app.shared.hub.BackKeyPressTracker()
+    private var unhandledControllerBackDownTime: Long? = null
 
-    override fun dispatchGenericMotionEvent(event: android.view.MotionEvent): Boolean =
-        descriptionScroll.dispatch(event) || super.dispatchGenericMotionEvent(event)
+    // Activity key callbacks are reached only after focused Views/Compose decline the event.
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode != KeyEvent.KEYCODE_BUTTON_B) return super.onKeyDown(keyCode, event)
+        if (event.repeatCount == 0) {
+            resetUnhandledControllerBack()
+            if (!event.isCanceled) {
+                unhandledControllerBack.down(keyCode, event.repeatCount)
+                unhandledControllerBackDownTime = event.downTime
+            }
+        }
+        return true
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode != KeyEvent.KEYCODE_BUTTON_B) return super.onKeyUp(keyCode, event)
+        // A prior release can have been consumed by a View. Match this physical press, too.
+        val samePress = unhandledControllerBackDownTime == event.downTime
+        val navigateBack = unhandledControllerBack.up(keyCode, event.isCanceled || !samePress)
+        unhandledControllerBackDownTime = null
+        if (navigateBack) onBackPressedDispatcher.onBackPressed()
+        return true
+    }
+
+    private fun resetUnhandledControllerBack() {
+        unhandledControllerBack.reset()
+        unhandledControllerBackDownTime = null
+    }
+
+    override fun dispatchGenericMotionEvent(event: android.view.MotionEvent): Boolean {
+        val handledDescription = descriptionScroll.dispatch(event)
+        // One joystick event can carry both sticks. Always deliver navigation axes as well.
+        val handledNavigation = super.dispatchGenericMotionEvent(event)
+        return handledDescription || handledNavigation
+    }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
+        if (!hasFocus) resetUnhandledControllerBack()
         if (!hasFocus) descriptionScroll.stop()
         if (hasFocus) applyImmersiveFullScreen()
         super.onWindowFocusChanged(hasFocus)
@@ -109,6 +145,7 @@ class MainActivity : RetrogradeComponentActivity(), BusyActivity, DescriptionScr
     }
 
     override fun onPause() {
+        resetUnhandledControllerBack()
         descriptionScroll.stop()
         super.onPause()
     }
@@ -224,10 +261,11 @@ class MainActivity : RetrogradeComponentActivity(), BusyActivity, DescriptionScr
                 retrogradeDb.gameDao().selectSystemsWithCount()
                     .flowWithLifecycle(lifecycle, Lifecycle.State.STARTED)
             }.collectAsState(initial = emptyList())
-            val allGames by remember {
+            val librarySnapshot by remember {
                 retrogradeDb.gameDao().selectBySystemsList(allSystemIds)
                     .flowWithLifecycle(lifecycle, Lifecycle.State.STARTED)
-            }.collectAsState(initial = emptyList())
+            }.collectAsState<List<Game>, List<Game>?>(initial = null)
+            val allGames = librarySnapshot.orEmpty()
 
             LaunchedEffect(allGames) {
                 com.swordfish.lemuroid.app.shared.hub.HubConfigManager
@@ -304,6 +342,15 @@ class MainActivity : RetrogradeComponentActivity(), BusyActivity, DescriptionScr
                     },
                     onRequestExit = { showDashboardExit = true },
                     isTvMode = false,
+                )
+                return@AppTheme
+            }
+
+            // A missing emission means the library is still being read, not an empty library.
+            // Back remains active above while the real query is pending.
+            if (librarySnapshot == null && pendingRouteAfterHub == null && currentRoute == MainRoute.HOME) {
+                com.swordfish.lemuroid.app.shared.ui.PixelLoadingScreen(
+                    if (activeHubSection == "MULTIPLAYER") "Preparando o modo online…" else "Carregando sua biblioteca…",
                 )
                 return@AppTheme
             }

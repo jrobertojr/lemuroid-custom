@@ -38,6 +38,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import java.io.File
 import java.io.InputStream
+import java.io.IOException
 import java.util.zip.ZipInputStream
 
 class LocalStorageProvider(
@@ -73,10 +74,9 @@ class LocalStorageProvider(
 
             while (directories.isNotEmpty()) {
                 val directory = directories.removeAt(0)
-                val groups =
-                    directory.listFiles()
-                        ?.filterNot { it.name.startsWith(".") }
-                        ?.groupBy { it.isDirectory } ?: mapOf()
+                val children = directory.listFiles()
+                    ?: throw IOException("Cannot list ROM directory: $directory")
+                val groups = children.filterNot { it.name.startsWith(".") }.groupBy { it.isDirectory }
 
                 val newDirectories = groups[true] ?: listOf()
                 val newFiles = groups[false] ?: listOf()

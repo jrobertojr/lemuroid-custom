@@ -13,6 +13,7 @@ import dagger.Binds
 import dagger.android.AndroidInjector
 import dagger.multibindings.IntoMap
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 import javax.inject.Inject
@@ -43,7 +44,9 @@ class LibraryIndexWork(context: Context, workerParams: WorkerParameters) :
             }
 
         result.exceptionOrNull()?.let {
-            Timber.e("Library indexing work terminated with an exception:", it)
+            if (it is CancellationException) throw it
+            Timber.e(it, "Library indexing work terminated with an exception")
+            return Result.failure()
         }
 
         LibraryIndexScheduler.scheduleCoreUpdate(applicationContext)

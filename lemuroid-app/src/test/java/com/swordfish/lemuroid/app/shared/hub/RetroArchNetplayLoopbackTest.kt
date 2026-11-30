@@ -378,9 +378,14 @@ class RetroArchNetplayLoopbackTest {
             client.start()
             assertTrue("Client did not connect", awaitUntil { client.isPeerConnected && client.isPlayingLocally })
 
-            // CMD_RESET from Host -> triggers onRemoteReset on Client
+            // A VideoGame peer without savestate sync first resets into the lockstep epoch.
+            // The handler publishes local injection only after that initial reset callback.
+            assertTrue("Client did not enter its initial lockstep epoch", awaitUntil { client.handlesLocalInputInjection })
+            val resetsBeforeRequest = resetCount.get()
+
+            // The explicit reset must deliver exactly one additional callback.
             host.sendReset()
-            assertTrue("Client onRemoteReset was not triggered", awaitUntil { resetCount.get() == 1 })
+            assertTrue("Client onRemoteReset was not triggered", awaitUntil { resetCount.get() == resetsBeforeRequest + 1 })
 
             // CMD_PING_REQUEST / CMD_PING_RESPONSE runs every 2000ms -> verify hudState.pingMs is populated
             assertTrue(

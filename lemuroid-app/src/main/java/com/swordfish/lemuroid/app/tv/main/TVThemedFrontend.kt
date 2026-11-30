@@ -172,7 +172,7 @@ private fun Modifier.tvConfirmKeyAction(onConfirm: () -> Unit): Modifier =
             KeyEvent.KEYCODE_NUMPAD_ENTER,
             KeyEvent.KEYCODE_BUTTON_A,
             -> {
-                if (keyEvent.type == KeyEventType.KeyUp) {
+                if (keyEvent.type == KeyEventType.KeyUp && !keyEvent.nativeKeyEvent.isCanceled) {
                     onConfirm()
                 }
                 true
@@ -279,12 +279,14 @@ private fun TVThemedFrontendContent(
     val context = LocalContext.current
     val gameDao = remember(retrogradeDb) { retrogradeDb.gameDao() }
 
-    val systemCounts by remember(gameDao) { gameDao.selectSystemsWithCount() }.collectAsState(initial = emptyList())
-    val systemIds = remember(systemCounts) { systemCounts.map { it.systemId } }
+    val systemCountsSnapshot by remember(gameDao) { gameDao.selectSystemsWithCount() }.collectAsState(initial = null)
+    val systemCounts = systemCountsSnapshot.orEmpty()
+    val systemIds = remember { SystemID.entries.map { it.dbname } }
 
-    val allGames by remember(systemIds) {
-        if (systemIds.isEmpty()) flowOf(emptyList()) else gameDao.selectBySystemsList(systemIds)
-    }.collectAsState(initial = emptyList())
+    val librarySnapshot by remember(systemIds) {
+        gameDao.selectBySystemsList(systemIds)
+    }.collectAsState<List<Game>, List<Game>?>(initial = null)
+    val allGames = librarySnapshot.orEmpty()
 
     val recentGames by remember(gameDao) { gameDao.selectFirstUnfavoriteRecents(12) }.collectAsState(initial = emptyList())
     val favoriteGames by remember(gameDao) { gameDao.selectFirstFavorites(20) }.collectAsState(initial = emptyList())
@@ -591,7 +593,9 @@ private fun TVThemedFrontendContent(
 
     val switchFilterByDelta: (Int) -> Unit = { delta ->
         if (availableFilters.size > 1) {
-            val targetIdx = (safeTabIndex + delta + availableFilters.size) % availableFilters.size
+            val current = availableFilters.indexOfFirst { it.selectionKey() == selectedTabKey }
+                .takeIf { it >= 0 } ?: selectedTabIndex.coerceIn(0, availableFilters.lastIndex)
+            val targetIdx = (current + delta + availableFilters.size) % availableFilters.size
             selectedTabIndex = targetIdx
             selectedTabKey = availableFilters.getOrNull(targetIdx)?.selectionKey()
             filterSwitchToken++
@@ -628,18 +632,19 @@ private fun TVThemedFrontendContent(
     val moveGridVertical: (Int, Int) -> Unit = { rowDelta, columns ->
         val count = filteredEntries.size
         if (count > 0) {
-            val target = safeGameIndex + rowDelta * columns
+            val current = selectedGameIndex.coerceIn(0, count - 1)
+            val target = current + rowDelta * columns
             val next =
                 when {
                     target in 0 until count -> target
-                    rowDelta > 0 -> safeGameIndex % columns
+                    rowDelta > 0 -> current % columns
                     else -> {
-                        val col = safeGameIndex % columns
+                        val col = current % columns
                         val lastRowStart = ((count - 1) / columns) * columns
                         (lastRowStart + col).coerceAtMost(count - 1)
                     }
                 }
-            if (next != safeGameIndex) {
+            if (next != current) {
                 returnToGameId = null
                 selectedGameIndex = next
                 FrontendSoundEngine.playNavigate(context, theme)
@@ -650,6 +655,11 @@ private fun TVThemedFrontendContent(
     val canReturnToConsoleSelector =
         (theme == FrontendTheme.LOCADORA && locadoraSelectedConsoleKey != null) ||
             (theme == FrontendTheme.CONSOLE && consoleRoomSelectedKey != null)
+
+    if (systemCountsSnapshot == null || librarySnapshot == null) {
+        com.swordfish.lemuroid.app.shared.ui.PixelLoadingScreen("Carregando sua biblioteca…")
+        return
+    }
 
     Surface(
         modifier =
@@ -664,10 +674,10 @@ private fun TVThemedFrontendContent(
                         KeyEvent.KEYCODE_DPAD_LEFT -> {
                             if (keyEvent.type == KeyEventType.KeyDown) {
                                 if (theme == FrontendTheme.NETFLIX) {
-                                    val rowSize = activeNetflixRowGames.size
+                                    val rowSize = netflixRows.getOrNull(netflixRowIndex.coerceIn(0, (netflixRows.size - 1).coerceAtLeast(0)))?.games?.size ?: 0
                                     if (rowSize > 0) {
                                         returnToGameId = null
-                                        netflixColIndex = (safeNetflixCol - 1 + rowSize) % rowSize
+                                        netflixColIndex = (netflixColIndex.coerceIn(0, rowSize - 1) - 1 + rowSize) % rowSize
                                         FrontendSoundEngine.playNavigate(context, theme)
                                     }
                                 } else {
@@ -680,10 +690,10 @@ private fun TVThemedFrontendContent(
                         KeyEvent.KEYCODE_DPAD_RIGHT -> {
                             if (keyEvent.type == KeyEventType.KeyDown) {
                                 if (theme == FrontendTheme.NETFLIX) {
-                                    val rowSize = activeNetflixRowGames.size
+                                    val rowSize = netflixRows.getOrNull(netflixRowIndex.coerceIn(0, (netflixRows.size - 1).coerceAtLeast(0)))?.games?.size ?: 0
                                     if (rowSize > 0) {
                                         returnToGameId = null
-                                        netflixColIndex = (safeNetflixCol + 1) % rowSize
+                                        netflixColIndex = (netflixColIndex.coerceIn(0, rowSize - 1) + 1) % rowSize
                                         FrontendSoundEngine.playNavigate(context, theme)
                                     }
                                 } else {
@@ -699,12 +709,12 @@ private fun TVThemedFrontendContent(
                                     FrontendTheme.NETFLIX -> {
                                         val rowCount = netflixRows.size
                                         if (rowCount > 0) {
-                                            val nextRow = (safeNetflixRow - 1 + rowCount) % rowCount
+                                            val nextRow = (netflixRowIndex.coerceIn(0, rowCount - 1) - 1 + rowCount) % rowCount
                                             returnToGameId = null
                                             netflixRowIndex = nextRow
                                             val nextSize = netflixRows[nextRow].games.size
                                             returnToGameId = null
-                                            netflixColIndex = if (nextSize > 0) safeNetflixCol.coerceAtMost(nextSize - 1) else 0
+                                            netflixColIndex = if (nextSize > 0) netflixColIndex.coerceIn(0, nextSize - 1) else 0
                                             FrontendSoundEngine.playNavigate(context, theme)
                                         }
                                     }
@@ -724,12 +734,12 @@ private fun TVThemedFrontendContent(
                                     FrontendTheme.NETFLIX -> {
                                         val rowCount = netflixRows.size
                                         if (rowCount > 0) {
-                                            val nextRow = (safeNetflixRow + 1) % rowCount
+                                            val nextRow = (netflixRowIndex.coerceIn(0, rowCount - 1) + 1) % rowCount
                                             returnToGameId = null
                                             netflixRowIndex = nextRow
                                             val nextSize = netflixRows[nextRow].games.size
                                             returnToGameId = null
-                                            netflixColIndex = if (nextSize > 0) safeNetflixCol.coerceAtMost(nextSize - 1) else 0
+                                            netflixColIndex = if (nextSize > 0) netflixColIndex.coerceIn(0, nextSize - 1) else 0
                                             FrontendSoundEngine.playNavigate(context, theme)
                                         }
                                     }
@@ -748,7 +758,7 @@ private fun TVThemedFrontendContent(
                         KeyEvent.KEYCODE_NUMPAD_ENTER,
                         KeyEvent.KEYCODE_BUTTON_A,
                         -> {
-                            if (keyEvent.type == KeyEventType.KeyUp) {
+                            if (keyEvent.type == KeyEventType.KeyUp && !keyEvent.nativeKeyEvent.isCanceled) {
                                 activeEntry?.let { onEntryConfirm(it) }
                             }
                             true
@@ -759,7 +769,7 @@ private fun TVThemedFrontendContent(
                         KeyEvent.KEYCODE_ESCAPE,
                         -> {
                             if (canReturnToConsoleSelector) {
-                                if (keyEvent.type == KeyEventType.KeyUp) {
+                                if (keyEvent.type == KeyEventType.KeyUp && !keyEvent.nativeKeyEvent.isCanceled) {
                                     FrontendSoundEngine.playBack(context, theme)
                                     if (theme == FrontendTheme.LOCADORA) {
                                         locadoraSelectedConsoleKey = null
@@ -769,7 +779,7 @@ private fun TVThemedFrontendContent(
                                 }
                                 true
                             } else {
-                                if (keyEvent.type == KeyEventType.KeyUp) onRequestExit()
+                                if (keyEvent.type == KeyEventType.KeyUp && !keyEvent.nativeKeyEvent.isCanceled) onRequestExit()
                                 true
                             }
                         }
@@ -797,7 +807,7 @@ private fun TVThemedFrontendContent(
                         KeyEvent.KEYCODE_BUTTON_START,
                         KeyEvent.KEYCODE_MENU,
                         -> {
-                            if (keyEvent.type == KeyEventType.KeyUp) {
+                            if (keyEvent.type == KeyEventType.KeyUp && !keyEvent.nativeKeyEvent.isCanceled) {
                                 FrontendSoundEngine.playConfirm(context, theme)
                                 onOpenSettings()
                             }
@@ -805,7 +815,7 @@ private fun TVThemedFrontendContent(
                         }
 
                         KeyEvent.KEYCODE_BUTTON_SELECT -> {
-                            if (keyEvent.type == KeyEventType.KeyUp) {
+                            if (keyEvent.type == KeyEventType.KeyUp && !keyEvent.nativeKeyEvent.isCanceled) {
                                 FrontendSoundEngine.playConfirm(context, theme)
                                 onRescan()
                             }
@@ -813,7 +823,7 @@ private fun TVThemedFrontendContent(
                         }
 
                         KeyEvent.KEYCODE_BUTTON_Y -> {
-                            if (keyEvent.type == KeyEventType.KeyUp) {
+                            if (keyEvent.type == KeyEventType.KeyUp && !keyEvent.nativeKeyEvent.isCanceled) {
                                 activeGame?.let { target ->
                                     gameInteractor.onFavoriteToggle(target, !target.isFavorite)
                                     FrontendSoundEngine.playFavorite(context, theme)
@@ -823,7 +833,7 @@ private fun TVThemedFrontendContent(
                         }
 
                         KeyEvent.KEYCODE_BUTTON_X -> {
-                            if (keyEvent.type == KeyEventType.KeyUp) {
+                            if (keyEvent.type == KeyEventType.KeyUp && !keyEvent.nativeKeyEvent.isCanceled) {
                                 (activeEntry as? GroupedGameEntry.Single)?.let { entry ->
                                     FrontendSoundEngine.playConfirm(context, theme)
                                     returnToGameId = entry.game.id
@@ -2792,7 +2802,7 @@ private fun TVGroupedGameSelectionDialog(
                     keyEvent.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BACK ||
                     keyEvent.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ESCAPE
                 ) {
-                    if (keyEvent.type == KeyEventType.KeyUp) {
+                    if (keyEvent.type == KeyEventType.KeyUp && !keyEvent.nativeKeyEvent.isCanceled) {
                         onDismiss()
                     }
                     true
@@ -2835,7 +2845,7 @@ private fun TVGroupedGameSelectionDialog(
                         modifier = Modifier.optionalFocusRequester(if (index == 0) firstDiscFocus else null)
                             .onPreviewKeyEvent { event ->
                                 if (event.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BUTTON_X) {
-                                    if (event.type == KeyEventType.KeyUp) onConfigure(disc)
+                                    if (event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) onConfigure(disc)
                                     true
                                 } else false
                             },
@@ -2880,7 +2890,7 @@ private fun TVGameActionDialog(
                     keyEvent.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BACK ||
                     keyEvent.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ESCAPE
                 ) {
-                    if (keyEvent.type == KeyEventType.KeyUp) {
+                    if (keyEvent.type == KeyEventType.KeyUp && !keyEvent.nativeKeyEvent.isCanceled) {
                         onDismiss()
                     }
                     true

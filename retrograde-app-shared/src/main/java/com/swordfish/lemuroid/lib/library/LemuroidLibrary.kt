@@ -55,13 +55,10 @@ class LemuroidLibrary(
     suspend fun indexLibrary() {
         val startedAtMs = System.currentTimeMillis()
 
-        try {
-            indexProviders(startedAtMs)
-        } catch (e: Throwable) {
-            Timber.e(e, "Library indexing stopped due to exception")
-        } finally {
-            cleanUp(startedAtMs)
-        }
+        // A failed/cancelled scan has not visited every game. Treating those games as
+        // deleted would also discard their library history and custom covers.
+        indexProviders(startedAtMs)
+        cleanUp(startedAtMs)
 
         val executionTime = System.currentTimeMillis() - startedAtMs
         Timber.i("Library indexing completed in: $executionTime ms")

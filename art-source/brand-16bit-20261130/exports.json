@@ -1,0 +1,72 @@
+[
+  {
+    "file": "lemuroid-app\\src\\main\\res\\drawable-nodpi\\dashboard_module_play.webp",
+    "size": [
+      320,
+      180
+    ],
+    "colors": 64,
+    "bytes": 31584,
+    "sha256": "b6ca20cce8af9f6ac369500e851547dd2ecd20fb184e0ff886c1cf8d4ee5c829"
+  },
+  {
+    "file": "lemuroid-app\\src\\main\\res\\drawable-nodpi\\dashboard_module_locadora.webp",
+    "size": [
+      320,
+      180
+    ],
+    "colors": 64,
+    "bytes": 29022,
+    "sha256": "a8c7531d9b3e3c05d6a7a9a4551a14247dde9053071ff12aa53175fd6866fc75"
+  },
+  {
+    "file": "lemuroid-app\\src\\main\\res\\drawable-nodpi\\dashboard_module_multiplayer.webp",
+    "size": [
+      320,
+      180
+    ],
+    "colors": 64,
+    "bytes": 29780,
+    "sha256": "0d069b381a2b57f1563b367e9b1bdc70be8dcd89259ec1b2c2c57fb917b2ffa0"
+  },
+  {
+    "file": "lemuroid-app\\src\\main\\res\\drawable-nodpi\\splash_videogame.webp",
+    "size": [
+      320,
+      240
+    ],
+    "colors": 64,
+    "bytes": 31896,
+    "sha256": "a64a58921ae9eb5ebe5ed4358c5d0b0a9780b33c62bc7dec31fd33dd75cccff1"
+  },
+  {
+    "file": "lemuroid-app\\src\\main\\res\\drawable-port-nodpi\\splash_videogame.webp",
+    "size": [
+      216,
+      480
+    ],
+    "colors": 64,
+    "bytes": 43302,
+    "sha256": "1fd9055e6a42464f5c8f6869d7bd330b502c8fefa4f78eba7b4849053bf1e545"
+  },
+  {
+    "file": "lemuroid-app\\src\\main\\res\\drawable-nodpi\\loading_16bit.webp",
+    "size": [
+      320,
+      180
+    ],
+    "colors": 64,
+    "bytes": 31584,
+    "sha256": "b6ca20cce8af9f6ac369500e851547dd2ecd20fb184e0ff886c1cf8d4ee5c829"
+  },
+  {
+    "file": "lemuroid-app\\src\\main\\res\\drawable-nodpi\\brand_16bit.png",
+    "size": [
+      128,
+      128
+    ],
+    "colors": 48,
+    "bytes": 13924,
+    "sha256": "7f97df7e5ce787a6ea40425fbe2a0acab62c8622a8ad927f9acc963653e97b4a"
+  }
+]

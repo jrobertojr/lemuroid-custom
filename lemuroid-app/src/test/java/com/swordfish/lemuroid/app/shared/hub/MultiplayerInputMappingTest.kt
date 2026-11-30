@@ -255,11 +255,13 @@ class MultiplayerInputMappingTest {
             NetplayFramePacer(
                 onSetRenderMode = { mode ->
                     modes += mode
-                    if (mode == GLSurfaceView.RENDERMODE_CONTINUOUSLY) {
-                        restoredLatch.countDown()
-                    }
                 },
-                onRequestRender = { requestRenderCount.incrementAndGet() },
+                onRequestRender = {
+                    requestRenderCount.incrementAndGet()
+                    // Restoration changes the mode before requesting a frame. Await the
+                    // final callback so assertions cannot race the scheduler between them.
+                    restoredLatch.countDown()
+                },
             )
 
         try {

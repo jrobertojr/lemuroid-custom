@@ -100,7 +100,9 @@ class Hardware3DRenderer(
     private var activeShellColor: FloatArray? = null
     private var meshDirty: Boolean = true
 
-    private var pendingCoverBitmap: Bitmap? = null
+    // Keep one bounded, renderer-owned copy to restore the texture after EGL context loss.
+    private var coverBitmap: Bitmap? = null
+    private var released = false
     private var hasPendingBitmap: Boolean = false
     private var hasUploadedTexture: Boolean = false
 
@@ -165,7 +167,7 @@ class Hardware3DRenderer(
      * Thread-safely queues a cover [Bitmap] to be uploaded to OpenGL on the next frame.
      * The source bitmap is letterboxed onto a clean 512x512 dark canvas so cover artwork
      * is never stretched or cropped regardless of its original aspect ratio.
-     * Any superseded pending letterboxed bitmap is immediately recycled to prevent leaks.
+     * The latest prepared copy survives EGL context loss; superseded copies are recycled.
      */
     fun setCoverBitmap(bitmap: Bitmap?) {
         val prepared =
@@ -175,8 +177,12 @@ class Hardware3DRenderer(
                 null
             }
         synchronized(stateLock) {
-            val previous = pendingCoverBitmap
-            pendingCoverBitmap = prepared
+            if (released) {
+                prepared?.recycle()
+                return
+            }
+            val previous = coverBitmap
+            coverBitmap = prepared
             hasPendingBitmap = true
             if (previous != null && previous !== prepared && !previous.isRecycled) {
                 previous.recycle()
@@ -185,17 +191,18 @@ class Hardware3DRenderer(
     }
 
     /**
-     * Recycles any pending cover bitmap that has not yet been uploaded to OpenGL.
+     * Recycles the renderer-owned cover copy, including an already uploaded texture source.
      * Call when the hosting [GLSurfaceView] is released.
      */
     fun release() {
         synchronized(stateLock) {
-            pendingCoverBitmap?.let { bmp ->
+            released = true
+            coverBitmap?.let { bmp ->
                 if (!bmp.isRecycled) {
                     bmp.recycle()
                 }
             }
-            pendingCoverBitmap = null
+            coverBitmap = null
             hasPendingBitmap = false
         }
     }
@@ -241,6 +248,7 @@ class Hardware3DRenderer(
 
         synchronized(stateLock) {
             meshDirty = true
+            hasPendingBitmap = !released
         }
         lastFrameNanos = System.nanoTime()
     }
@@ -265,8 +273,6 @@ class Hardware3DRenderer(
         val shellColor: FloatArray
         val spinning: Boolean
         val rebuildMesh: Boolean
-        val bitmapToUpload: Bitmap?
-        val shouldProcessBitmap: Boolean
 
         synchronized(stateLock) {
             type = pendingType
@@ -279,10 +285,6 @@ class Hardware3DRenderer(
                 activeShellColor == null ||
                 !activeShellColor!!.contentEquals(shellColor)
             meshDirty = false
-            shouldProcessBitmap = hasPendingBitmap
-            bitmapToUpload = pendingCoverBitmap
-            pendingCoverBitmap = null
-            hasPendingBitmap = false
         }
 
         if (rebuildMesh) {
@@ -292,20 +294,19 @@ class Hardware3DRenderer(
             activeShellColor = shellColor.copyOf()
         }
 
-        if (shouldProcessBitmap) {
-            if (bitmapToUpload != null && !bitmapToUpload.isRecycled) {
-                try {
+        // Hold ownership through the upload so replacement/release cannot recycle its source.
+        synchronized(stateLock) {
+            if (hasPendingBitmap) {
+                val bitmap = coverBitmap
+                if (bitmap != null && !bitmap.isRecycled) {
                     GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textureId)
-                    GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmapToUpload, 0)
+                    GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0)
                     hasUploadedTexture = true
-                } finally {
-                    if (!bitmapToUpload.isRecycled) {
-                        bitmapToUpload.recycle()
-                    }
+                } else {
+                    uploadSolidFallbackTexture()
+                    hasUploadedTexture = false
                 }
-            } else {
-                uploadSolidFallbackTexture()
-                hasUploadedTexture = false
+                hasPendingBitmap = false
             }
         }
 

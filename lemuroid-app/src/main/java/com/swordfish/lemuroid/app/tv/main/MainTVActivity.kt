@@ -71,11 +71,16 @@ import javax.inject.Inject
 class MainTVActivity : BaseTVActivity(), BusyActivity, DescriptionScrollHost {
     override val descriptionScroll = DescriptionScrollInput()
 
-    override fun dispatchGenericMotionEvent(event: android.view.MotionEvent): Boolean =
-        (activeHubSection.value == TVHubSection.PLAY &&
-            activeFrontendTheme.value != FrontendTheme.DEFAULT &&
-            hasWindowFocus() &&
-            descriptionScroll.dispatch(event)) || super.dispatchGenericMotionEvent(event)
+    override fun dispatchGenericMotionEvent(event: android.view.MotionEvent): Boolean {
+        val handledDescription =
+            activeHubSection.value == TVHubSection.PLAY &&
+                activeFrontendTheme.value != FrontendTheme.DEFAULT &&
+                hasWindowFocus() &&
+                descriptionScroll.dispatch(event)
+        // One joystick event can carry both sticks. Always deliver navigation axes as well.
+        val handledNavigation = super.dispatchGenericMotionEvent(event)
+        return handledDescription || handledNavigation
+    }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         if (!hasFocus) descriptionScroll.stop()
@@ -259,11 +264,12 @@ class MainTVActivity : BaseTVActivity(), BusyActivity, DescriptionScrollHost {
                             .flowWithLifecycle(lifecycle, Lifecycle.State.RESUMED)
                         else kotlinx.coroutines.flow.flowOf(emptyList())
                     }.collectAsState(initial = emptyList())
-                    val allGames by remember(needsHubData) {
+                    val librarySnapshot by remember(needsHubData) {
                         if (needsHubData) retrogradeDb.gameDao().selectBySystemsList(allSystemIds)
                             .flowWithLifecycle(lifecycle, Lifecycle.State.RESUMED)
                         else kotlinx.coroutines.flow.flowOf(emptyList())
-                    }.collectAsState(initial = emptyList())
+                    }.collectAsState(initial = null)
+                    val allGames = librarySnapshot.orEmpty()
 
                     androidx.compose.runtime.LaunchedEffect(allGames) {
                         if (needsHubData) {
@@ -342,7 +348,9 @@ class MainTVActivity : BaseTVActivity(), BusyActivity, DescriptionScrollHost {
                                         }
                                     }
 
-                                    TVHubSection.MULTIPLAYER -> browserState.SaveableStateProvider("multiplayer") {
+                                    TVHubSection.MULTIPLAYER -> if (librarySnapshot == null) {
+                                        com.swordfish.lemuroid.app.shared.ui.PixelLoadingScreen("Preparando o modo online…")
+                                    } else browserState.SaveableStateProvider("multiplayer") {
                                         MultiplayerHubScreen(
                                             activeTheme = activeFrontendTheme.value,
                                             localGames = allGames,
