@@ -26,6 +26,7 @@ import {
   invalidateCatalogCache,
 } from "./catalog.js";
 import { fetchEnrichedMetadata, verifyLocalRomHash } from "./metadata-api.js";
+import { initStorageStatus, refreshStorageStatus, setStorageConsole } from "./storage-status.js";
 import {
   syncLocalLibrary,
   subscribeLibrarySync,
@@ -164,6 +165,7 @@ function showCatalogSourceStatus(loading) {
 async function selectConsole(consoleId) {
   const loadSequence = ++consoleLoadSequence;
   currentConsoleId = consoleId;
+  setStorageConsole(consoleId);
   setMobileData({ consoles, consoleId, loading: true });
   setTvData({ consoles, consoleId, loading: true });
 
@@ -598,6 +600,8 @@ function closeGameModal() {
 let activeUtilityTab = null; // "library" | "downloads" | null
 let utilityModalSeq = 0;
 let tvLibraryCache = [];
+let libraryPage = 0;
+const LIBRARY_PAGE_SIZE = 24;
 let pendingDeleteAction = null;
 
 function closeConfirmModal() {
@@ -624,6 +628,7 @@ export function confirmDeleteGame(consoleId, game, match, onDeleted) {
       if (ok) {
         playConfirm();
         showToast(`Excluído: ${match.localName}`);
+        refreshStorageStatus();
         if (typeof onDeleted === "function") onDeleted();
       } else {
         playError();
@@ -701,13 +706,14 @@ function renderUtilityDownloads() {
   `;
 }
 
-async function openUtilityModal(tab) {
+async function openUtilityModal(tab, { keepPage = false } = {}) {
   const modal = document.getElementById("utility-modal");
   const titleEl = document.getElementById("utility-modal-title");
   const bodyEl = document.getElementById("utility-modal-body");
   if (!modal || !bodyEl) return;
 
   activeUtilityTab = tab;
+  if (!keepPage) libraryPage = 0;
   modal.classList.remove("hidden");
 
   if (tab === "downloads") {
@@ -724,10 +730,11 @@ async function openUtilityModal(tab) {
     return;
   }
   tvLibraryCache = res.items || [];
+  libraryPage = Math.min(libraryPage, Math.max(0, Math.ceil(tvLibraryCache.length / LIBRARY_PAGE_SIZE) - 1));
 
   if (tvLibraryCache.length === 0) {
     bodyEl.innerHTML = `
-      <p class="sb-desc">Nenhum jogo encontrado nas pastas configuradas. Configure em Opções → Pastas.</p>
+      <p class="sb-desc">${res.error ? escapeHtml(res.error) : "Nenhum jogo indexado. Configure a pasta de jogos na Tela Inicial e sincronize a biblioteca."}</p>
       <button type="button" class="sb-btn-secondary" data-util-action="sync-lib" data-focusable="true" data-focus-group="modal-utility" style="margin-top:10px;">🔄 Sincronizar Agora</button>
     `;
     focusFirst(modal, { silent: true });
@@ -741,20 +748,28 @@ async function openUtilityModal(tab) {
     </div>
     <div class="game-modal-clones-list">
       ${tvLibraryCache
-        .slice(0, 80)
+        .slice(libraryPage * LIBRARY_PAGE_SIZE, (libraryPage + 1) * LIBRARY_PAGE_SIZE)
         .map((entry, idx) => {
           const isMod = entry.match.kind === "mod" || entry.match.kind === "variant";
           return `
-            <button type="button" class="clone-row" data-util-lib-idx="${idx}" data-focusable="true" data-focus-group="modal-utility" style="text-align:left;">
+            <div class="library-entry">
+            <button type="button" class="clone-row" data-util-lib-idx="${libraryPage * LIBRARY_PAGE_SIZE + idx}" data-focusable="true" data-focus-group="modal-utility" style="text-align:left;">
               <div>
                 <strong>${escapeHtml(entry.game.title || entry.match.localName)}</strong>
                 <div class="sb-desc">${escapeHtml(entry.consoleName)} • ${escapeHtml(entry.match.localName)}</div>
               </div>
               <span class="badge ${isMod ? "badge-warn" : "badge-accent"}">${isMod ? "✓ Mod/BR" : "✓ Baixado"}</span>
             </button>
+            <button type="button" class="sb-btn-secondary" data-util-delete-idx="${libraryPage * LIBRARY_PAGE_SIZE + idx}" data-focusable="true" data-focus-group="modal-utility" aria-label="Excluir ${escapeHtml(entry.game.title || entry.match.localName)}">Excluir</button>
+            </div>
           `;
         })
         .join("")}
+    </div>
+    <div class="library-pager">
+      <button type="button" class="sb-btn-secondary" data-util-action="library-prev" data-focusable="true" data-focus-group="modal-utility" ${libraryPage === 0 ? "disabled" : ""}>Anterior</button>
+      <span>${libraryPage * LIBRARY_PAGE_SIZE + 1}–${Math.min((libraryPage + 1) * LIBRARY_PAGE_SIZE, tvLibraryCache.length)} de ${tvLibraryCache.length}</span>
+      <button type="button" class="sb-btn-secondary" data-util-action="library-next" data-focusable="true" data-focus-group="modal-utility" ${(libraryPage + 1) * LIBRARY_PAGE_SIZE >= tvLibraryCache.length ? "disabled" : ""}>Próxima</button>
     </div>
   `;
   focusFirst(modal, { silent: true });
@@ -973,6 +988,12 @@ function bindModalEvents() {
   }
   if (utilBody) {
     utilBody.addEventListener("click", async (e) => {
+      const deleteButton = e.target.closest("[data-util-delete-idx]");
+      if (deleteButton) {
+        const entry = tvLibraryCache[Number(deleteButton.dataset.utilDeleteIdx)];
+        if (entry) confirmDeleteGame(entry.consoleId, entry.game, entry.match, () => openUtilityModal("library", { keepPage: true }));
+        return;
+      }
       const libBtn = e.target.closest("[data-util-lib-idx]");
       if (libBtn) {
         const entry = tvLibraryCache[Number(libBtn.dataset.utilLibIdx)];
@@ -986,7 +1007,10 @@ function bindModalEvents() {
       const actBtn = e.target.closest("[data-util-action]");
       if (!actBtn) return;
       const act = actBtn.dataset.utilAction;
-      if (act === "cancel-dl") {
+      if (act === "library-prev" || act === "library-next") {
+        libraryPage += act === "library-next" ? 1 : -1;
+        await openUtilityModal("library", { keepPage: true });
+      } else if (act === "cancel-dl") {
         playSwitch();
         await cancelDownloadItem(actBtn.dataset.dlId);
         renderUtilityDownloads();
@@ -1150,6 +1174,7 @@ async function prepareDashboard() {
     return true;
   };
   syncAppMode(getSettings());
+  initStorageStatus();
 
   window.addEventListener("resize", () => {
     if (getSettings().mode === "auto") {
@@ -1158,6 +1183,7 @@ async function prepareDashboard() {
   });
 
   subscribeSettings((nextSettings) => {
+    refreshStorageStatus();
     syncAppMode(nextSettings);
     renderTvPrompts();
     refreshMobileCatalog();
@@ -1216,7 +1242,7 @@ async function prepareDashboard() {
 
   let observedLibraryRevision = -1;
   subscribeLibrarySync((snapshot) => {
-    if (snapshot?.isSyncing && snapshot.revision === observedLibraryRevision) return;
+    if (snapshot?.revision === observedLibraryRevision) return;
     observedLibraryRevision = snapshot?.revision;
     invalidateMobileLibrary();
     refreshMobileCatalog();
@@ -1226,6 +1252,7 @@ async function prepareDashboard() {
   });
   initDownloadQueueBridge();
   subscribeDownloadQueue(() => {
+    refreshStorageStatus();
     const active = getActiveDownloadCount();
     const tvBadge = document.getElementById("tv-dl-badge");
     if (tvBadge) {
@@ -1237,6 +1264,14 @@ async function prepareDashboard() {
     }
   });
   syncLocalLibrary().catch(() => {});
+  // Room can finish indexing after the first WebView snapshot. Refresh the local
+  // view without rescanning storage or waiting for remote catalogue requests.
+  setInterval(() => {
+    if (!document.hidden) syncLocalLibrary().catch(() => {});
+  }, 15000);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) syncLocalLibrary().catch(() => {});
+  });
 
   try {
     consoles = await loadConsoles();

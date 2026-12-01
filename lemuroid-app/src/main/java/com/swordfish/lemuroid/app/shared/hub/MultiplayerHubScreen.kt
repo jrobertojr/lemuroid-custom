@@ -232,6 +232,7 @@ fun MultiplayerHubScreen(
     var pendingDownloadRoom by remember { mutableStateOf<MultiplayerRoom?>(null) }
     var pendingCatalogMatch by remember { mutableStateOf<CatalogRomMatch?>(null) }
     var pendingLocalMismatchNotice by remember { mutableStateOf<String?>(null) }
+    var pendingLocalMismatchGame by remember { mutableStateOf<Game?>(null) }
     var pendingJoinIntent by remember { mutableStateOf<Any?>(null) }
     var pendingJoinServer by remember { mutableStateOf<MultiplayerServerPreset?>(null) }
     var isSearchingCatalog by remember { mutableStateOf(false) }
@@ -335,20 +336,30 @@ fun MultiplayerHubScreen(
             }
         }
 
-    // Post-download auto-ready detection
+    // Post-download auto-ready detection (verifies compatible core + CRC before declaring ready)
     LaunchedEffect(localGames, recentlyDownloadedRoom, filteredRooms) {
         val targetRoom = recentlyDownloadedRoom ?: return@LaunchedEffect
-        val matched =
-            withContext(Dispatchers.Default) {
-                MultiplayerRomSyncManager.findMatchingLocalGame(localGames, targetRoom)
-            }
-        if (matched != null) {
+        val compatible =
+            localGames.filter { MultiplayerRomSyncManager.supportsRoomCoreForGame(targetRoom, it, processAbis) }
+        val resolution =
+            MultiplayerRomSyncManager.resolveVerifiedLocalGameForRoom(
+                context = context,
+                localGames = compatible,
+                room = targetRoom,
+            )
+        if (resolution.match != null) {
             matchingRoomIds = matchingRoomIds + targetRoom.id
             statusBanner = "ROM pronta na biblioteca! Pressione A para entrar na sala."
             val idx = filteredRooms.indexOfFirst { it.id == targetRoom.id }
             if (idx >= 0 && activeTab == MultiplayerTab.ROOMS) {
                 selectedRowIndex = idx
             }
+            recentlyDownloadedRoom = null
+        } else if (resolution.mismatchedLocalGame != null) {
+            matchingRoomIds = matchingRoomIds + targetRoom.id
+            statusBanner =
+                "ROM baixada («${resolution.mismatchedLocalGame.fileName}»), mas o CRC " +
+                    "(${resolution.mismatchedLocalCrcHex}) difere da sala (${resolution.expectedRoomCrcHex})."
             recentlyDownloadedRoom = null
         }
     }
@@ -629,15 +640,41 @@ fun MultiplayerHubScreen(
             onLaunchGame(localMatch, token)
         }
 
-        fun openCatalogLookupForRoom(localMismatchNotice: String? = null) {
+        fun openCatalogLookupForRoom(
+            localMismatchNotice: String? = null,
+            localMismatchGame: Game? = null,
+            localMismatchCrcHex: String = "",
+        ) {
             pendingDownloadRoom = room
             pendingCatalogMatch = null
             pendingLocalMismatchNotice = localMismatchNotice
+            pendingLocalMismatchGame = localMismatchGame
             isSearchingCatalog = true
             catalogJob?.cancel()
+            val excludedNames =
+                if (localMismatchGame != null) {
+                    buildSet {
+                        add(localMismatchGame.fileName)
+                        val decodedUriName =
+                            runCatching {
+                                android.net.Uri.parse(localMismatchGame.fileUri).lastPathSegment
+                                    ?.substringAfterLast('/')
+                                    .orEmpty()
+                            }.getOrDefault("")
+                        if (decodedUriName.isNotBlank()) add(decodedUriName)
+                    }
+                } else {
+                    emptySet()
+                }
             catalogJob =
                 scope.launch {
-                    val match = MultiplayerRomSyncManager.findCatalogMatch(context, room)
+                    val match =
+                        MultiplayerRomSyncManager.findCatalogMatch(
+                            context = context,
+                            room = room,
+                            alreadyPresentMismatchedFilenames = excludedNames,
+                            alreadyPresentMismatchCrcHex = localMismatchCrcHex,
+                        )
                     if (pendingDownloadRoom?.id == room.id) {
                         pendingCatalogMatch = match
                         isSearchingCatalog = false
@@ -695,6 +732,8 @@ fun MultiplayerHubScreen(
                             localMismatchNotice =
                                 "Sua ROM local («${mismatch.fileName}», CRC ${resolution.mismatchedLocalCrcHex}) " +
                                     "é de outra versão. A sala exige CRC ${resolution.expectedRoomCrcHex}.",
+                            localMismatchGame = mismatch,
+                            localMismatchCrcHex = resolution.mismatchedLocalCrcHex,
                         )
                     } else {
                         openCatalogLookupForRoom()
@@ -790,6 +829,7 @@ fun MultiplayerHubScreen(
         pendingDownloadRoom = null
         pendingCatalogMatch = null
         pendingLocalMismatchNotice = null
+        pendingLocalMismatchGame = null
         downloadJob =
             scope.launch {
                 downloadProgress = RomDownloadProgress(match.filename, 0L, 0L, "Preparando download...")
@@ -1245,11 +1285,52 @@ fun MultiplayerHubScreen(
                 catalogMatch = pendingCatalogMatch,
                 localMismatchNotice = pendingLocalMismatchNotice,
                 onConfirmDownload = { match -> startRomVersionDownload(room, match) },
+                onForceJoinLocal =
+                    pendingLocalMismatchGame?.let { localGame ->
+                        {
+                            catalogJob?.cancel()
+                            pendingDownloadRoom = null
+                            pendingCatalogMatch = null
+                            pendingLocalMismatchNotice = null
+                            pendingLocalMismatchGame = null
+                            val token =
+                                com.swordfish.lemuroid.app.shared.game.GameLauncher.stageMultiplayerSession(
+                                    gameId = localGame.id,
+                                    config =
+                                        MultiplayerSessionConfig(
+                                            isHost = false,
+                                            protocol = room.protocol,
+                                            kailleraGameId = room.kailleraGameId,
+                                            hostIp = room.ip,
+                                            port = room.port,
+                                            mitmIp = room.mitmIp,
+                                            mitmPort = room.mitmPort,
+                                            mitmSession = room.mitmSession,
+                                            hostMethod = room.hostMethod,
+                                            hostFrontend = room.frontend,
+                                            mitmHandle = activeServer.mitmHandle,
+                                            relayHost = activeServer.relayHost,
+                                            relayPort = activeServer.relayPort,
+                                            hostDisplayName = playerDisplayName,
+                                            gameTitle = room.gameName,
+                                            romFileName = room.romVersionName,
+                                            gameCrcHex = "",
+                                            consoleId = room.consoleId,
+                                            coreName = room.coreName,
+                                            coreVersion = "",
+                                            roomPassword = "",
+                                        ),
+                                )
+                            statusBanner = "Tentando conectar à sala de ${room.hostName}..."
+                            onLaunchGame(localGame, token)
+                        }
+                    },
                 onDismiss = {
                     catalogJob?.cancel()
                     pendingDownloadRoom = null
                     pendingCatalogMatch = null
                     pendingLocalMismatchNotice = null
+                    pendingLocalMismatchGame = null
                 },
             )
         }
@@ -3640,6 +3721,7 @@ private fun MultiplayerVersionConfirmModal(
     catalogMatch: CatalogRomMatch?,
     localMismatchNotice: String? = null,
     onConfirmDownload: (CatalogRomMatch) -> Unit,
+    onForceJoinLocal: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val systemLabel = room.consoleId.uppercase(Locale.ROOT)
@@ -3743,6 +3825,15 @@ private fun MultiplayerVersionConfirmModal(
                         }
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        if (onForceJoinLocal != null) {
+                            ModalActionButton(
+                                label = "TENTAR ENTRAR",
+                                primary = false,
+                                accent = visuals.accent,
+                                onClick = onForceJoinLocal,
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                        }
                         ModalActionButton(
                             label = "FECHAR",
                             primary = true,

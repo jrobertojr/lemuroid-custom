@@ -117,6 +117,7 @@ export async function enqueueDownload(consoleId, game, { onToast } = {}) {
         treeUri,
         consoleId,
         sourceId,
+        expectedBytes: Number.isSafeInteger(Number(game.size)) && Number(game.size) > 0 ? Number(game.size) : 0,
       });
       if (res?.cancelled) {
         entry.status = "cancelled";
@@ -144,7 +145,7 @@ export async function enqueueDownload(consoleId, game, { onToast } = {}) {
       entry.status = "failed";
       entry.error = err?.message || "falha nativa";
       notify();
-      onToast?.(`Erro ao baixar ${filename}: ${entry.error}`);
+      onToast?.(`Erro ao baixar ${filename}: ${entry.error}`, 8000);
     }
     return;
   }

@@ -127,7 +127,10 @@ object MultiplayerRomSyncManager {
     private const val LAN_DISCOVERY_PORT = 55436
     private const val PREF_KEY_DOWNLOADED_ROM_ALIASES = "hub_mp_downloaded_rom_aliases"
     private val ROM_EXTENSION =
-        Regex("\\.(zip|7z|nds|gba|gbc|gb|nes|sfc|smc|bin|cue|iso|chd|pbp)$", RegexOption.IGNORE_CASE)
+        Regex(
+            "\\.(zip|7z|nds|gba|gbc|gb|nes|sfc|smc|md|gen|smd|n64|z64|v64|sms|gg|pce|a26|a78|lnx|ngp|ngc|ws|wsc|3ds|bin|cue|iso|chd|cso|pbp|dosz)$",
+            RegexOption.IGNORE_CASE,
+        )
     private val NAME_SEPARATORS = Regex("[^a-z0-9]+")
 
     @Volatile
@@ -1010,6 +1013,8 @@ object MultiplayerRomSyncManager {
     suspend fun findCatalogMatch(
         context: Context,
         room: MultiplayerRoom,
+        alreadyPresentMismatchedFilenames: Set<String> = emptySet(),
+        alreadyPresentMismatchCrcHex: String = "",
     ): CatalogRomMatch? =
         withContext(Dispatchers.IO) {
             val expectedCrc = normalizeValidCrc(room.gameCrc).orEmpty()
@@ -1070,10 +1075,37 @@ object MultiplayerRomSyncManager {
             }
             if (allCandidates.isEmpty()) return@withContext null
 
+            val normalizedExcluded =
+                alreadyPresentMismatchedFilenames
+                    .flatMap { listOf(it.trim().lowercase(Locale.ROOT), normalizeName(it)) }
+                    .filter { it.isNotBlank() }
+                    .toSet()
+            val filteredCandidates =
+                if (normalizedExcluded.isEmpty()) {
+                    allCandidates
+                } else {
+                    allCandidates.filterNot { cand ->
+                        val fn = cand.filename.trim().lowercase(Locale.ROOT)
+                        fn in normalizedExcluded ||
+                            normalizeName(cand.filename) in normalizedExcluded ||
+                            hasLocalFileInConsoleFolder(context, cand.consoleId, cand.filename)
+                    }
+                }
+            if (filteredCandidates.isEmpty()) {
+                // Every catalog candidate is already present locally with a known mismatched CRC:
+                // never offer to re-download the exact same file in an infinite loop.
+                val existing = allCandidates.first()
+                return@withContext existing.copy(
+                    crcVerification = CatalogCrcVerification.MISMATCH,
+                    verifiedCrcHex = normalizeValidCrc(alreadyPresentMismatchCrcHex).orEmpty(),
+                    expectedRoomCrcHex = expectedCrc,
+                )
+            }
+
             val isArcade = catalogConsoleId == "mame"
             resolveBestCatalogMatchByCrc(
                 room = room,
-                candidates = allCandidates,
+                candidates = filteredCandidates,
                 crcProbe = { candidate ->
                     probeRemoteRomCrc32Hex(
                         downloadUrl = candidate.downloadUrl,

@@ -27,6 +27,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.documentfile.provider.DocumentFile
 import com.swordfish.lemuroid.app.shared.library.LibraryIndexScheduler
+import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
@@ -382,6 +383,7 @@ class LocadoraWebActivity : AppCompatActivity() {
                   downloadFile: function(opts) { return callNative('downloadFile', opts); },
                   cancelDownload: function(opts) { return callNative('cancelDownload', opts); },
                   scanFolders: function(opts) { return callNative('scanFolders', opts); },
+                  getStorageInfo: function(opts) { return callNative('getStorageInfo', opts); },
                   deleteLocalFile: function(opts) { return callNative('deleteLocalFile', opts); },
                   closeLocadora: function() { return callNative('closeLocadora'); },
                   httpRequest: function(opts) { return callNative('httpRequest', opts); },
@@ -516,6 +518,7 @@ class LocadoraWebActivity : AppCompatActivity() {
                         }
                     val consoleId = args.optString("consoleId", "arcade")
                     val sourceId = args.optString("sourceId", "").takeIf { it.isNotBlank() }
+                    val expectedBytes = args.optLong("expectedBytes", 0L).coerceAtLeast(0L)
 
                     if (urlStr.isBlank()) {
                         rejectJsPromise(cbId, "URL inválida.")
@@ -540,7 +543,7 @@ class LocadoraWebActivity : AppCompatActivity() {
                     emitDownloadProgress(id, filename, "queued", 0L, 0L, null)
                     try {
                         ioExecutor.execute {
-                            downloadIntoSaf(cbId, id, urlStr, filename, treeUriStr, consoleId, flag, sourceId)
+                            downloadIntoSaf(cbId, id, urlStr, filename, treeUriStr, consoleId, flag, sourceId, expectedBytes)
                         }
                     } catch (_: java.util.concurrent.RejectedExecutionException) {
                         cancelFlags.remove(id, flag)
@@ -549,75 +552,50 @@ class LocadoraWebActivity : AppCompatActivity() {
                     }
                 }
 
+                "getStorageInfo" -> {
+                    ioExecutor.execute {
+                        val consoleId = args.optString("consoleId", "snes")
+                        val destination = args.optString("treeUri", "").ifBlank {
+                            HubConfigManager.getConsoleFolderUri(this@LocadoraWebActivity, consoleId).orEmpty()
+                        }.takeIf { it.isNotBlank() }?.let(Uri::parse)
+                        val info = SafDownloadStorage.getStorageInfo(this@LocadoraWebActivity, destination)
+                        resolveJsPromise(cbId, JSONObject()
+                            .put("configured", destination != null)
+                            .put("device", storageJson(info.device))
+                            .put("destination", storageJson(info.destination)))
+                    }
+                }
+
                 "scanFolders" -> {
                     if (args.optBoolean("triggerRescan", false)) {
                         runCatching { LibraryIndexScheduler.scheduleLibrarySync(applicationContext) }
                     }
                     ioExecutor.execute {
-                        val result = JSONObject()
-                        val defaultFiles = JSONArray()
-                        val seenByConsole = HashMap<String, MutableSet<String>>()
-                        var totalScanned = 0
-                        val folderPlan = JSONObject()
-                        HubConfigManager.getConsoleFolderPlan(this@LocadoraWebActivity).forEach { (k, v) ->
-                            folderPlan.put(k, JSONObject(v))
-                        }
-
-                        fun addEntry(
-                            consoleId: String,
-                            name: String,
-                            size: Long,
-                            uri: String,
-                        ) {
-                            if (name.isBlank()) return
-                            val seen = seenByConsole.getOrPut(consoleId) { HashSet() }
-                            val key = name.lowercase()
-                            if (!seen.add(key)) return
-                            val item =
-                                JSONObject()
-                                    .put("name", name)
-                                    .put("size", size)
-                                    .put("uri", uri)
-                                    .put("docId", uri)
-                            val arr = result.optJSONArray(consoleId) ?: JSONArray().also { result.put(consoleId, it) }
-                            arr.put(item)
-                            totalScanned += 1
-                        }
-
-                        // 1. Feed Locadora's Biblioteca directly from VideoGame's unified indexed library
-                        HubConfigManager.getIndexedGamesSnapshot().forEach { game ->
-                            val locConsoleId = mapLemuroidSystemToLocadora(game.systemId)
-                            addEntry(locConsoleId, game.fileName, 0L, game.fileUri)
-                        }
-
-                        // 2. Also include any direct files in SAF folders
-                        val foldersObj = args.optJSONObject("folders") ?: JSONObject()
-                        val globalUri = HubConfigManager.getGlobalRomFolderUri(this@LocadoraWebActivity)
-                        val keys = foldersObj.keys()
-                        while (keys.hasNext()) {
-                            val consoleId = keys.next()
-                            val uriStr = foldersObj.optString(consoleId, "").ifBlank { globalUri.orEmpty() }
-                            if (uriStr.isNotBlank()) {
-                                val arr = listFilesInTree(Uri.parse(uriStr))
-                                for (i in 0 until arr.length()) {
-                                    val obj = arr.optJSONObject(i) ?: continue
-                                    addEntry(
-                                        consoleId,
-                                        obj.optString("name", ""),
-                                        obj.optLong("size", 0L),
-                                        obj.optString("uri", ""),
-                                    )
-                                }
+                        try {
+                            val games = runBlocking { HubConfigManager.refreshIndexedGamesSnapshot() }
+                            val result = JSONObject()
+                            games.forEach { game ->
+                                val consoleId = mapLemuroidSystemToLocadora(game.systemId)
+                                val files = result.optJSONArray(consoleId) ?: JSONArray().also { result.put(consoleId, it) }
+                                files.put(JSONObject()
+                                    .put("name", game.fileName)
+                                    .put("uri", game.fileUri)
+                                    .put("docId", game.fileUri)
+                                    .put("title", game.title)
+                                    .put("displayName", game.displayName())
+                                    .put("gameId", game.id)
+                                    .put("coverFrontUrl", game.coverFrontUrl)
+                                    .put("customCoverUri", game.customCoverUri))
                             }
+                            // One authority for Biblioteca and Jogar. Never label global SAF files
+                            // as every requested console, or treat an unreadable tree as empty.
+                            resolveJsPromise(cbId, JSONObject()
+                                .put("filesByConsole", result).put("defaultFiles", JSONArray())
+                                .put("totalScanned", games.size).put("complete", true))
+                        } catch (error: Exception) {
+                            resolveJsPromise(cbId, JSONObject().put("complete", false)
+                                .put("error", "Não foi possível consultar a biblioteca local. Tente sincronizar novamente."))
                         }
-                        resolveJsPromise(
-                            cbId,
-                            JSONObject()
-                                .put("filesByConsole", result)
-                                .put("defaultFiles", defaultFiles)
-                                .put("folderPlan", folderPlan)
-                                .put("totalScanned", totalScanned),
-                        )
                     }
                 }
 
@@ -631,11 +609,14 @@ class LocadoraWebActivity : AppCompatActivity() {
                     val treeUriStr = args.optString("treeUri", "")
                     val filename = args.optString("filename", "")
                     ioExecutor.execute {
+                        var deletedUri: String? = null
                         val deleted =
                             runCatching {
                                 when {
                                     docUriStr.startsWith("content://") -> {
-                                        DocumentsContract.deleteDocument(contentResolver, Uri.parse(docUriStr))
+                                        DocumentsContract.deleteDocument(contentResolver, Uri.parse(docUriStr)).also {
+                                            if (it) deletedUri = docUriStr
+                                        }
                                     }
                                     treeUriStr.isNotBlank() && docUriStr.isNotBlank() -> {
                                         val built =
@@ -643,18 +624,21 @@ class LocadoraWebActivity : AppCompatActivity() {
                                                 Uri.parse(treeUriStr),
                                                 docUriStr,
                                             )
-                                        DocumentsContract.deleteDocument(contentResolver, built)
+                                        DocumentsContract.deleteDocument(contentResolver, built).also {
+                                            if (it) deletedUri = built.toString()
+                                        }
                                     }
                                     treeUriStr.isNotBlank() && filename.isNotBlank() -> {
-                                        DocumentFile.fromTreeUri(this@LocadoraWebActivity, Uri.parse(treeUriStr))
-                                            ?.findFile(filename)
-                                            ?.delete()
-                                            ?: false
+                                        val document = DocumentFile.fromTreeUri(this@LocadoraWebActivity, Uri.parse(treeUriStr))?.findFile(filename)
+                                        (document?.delete() ?: false).also {
+                                            if (it) deletedUri = document?.uri?.toString()
+                                        }
                                     }
                                     else -> false
                                 }
                             }.getOrDefault(false)
                         if (deleted) {
+                            runCatching { deletedUri?.let { uri -> runBlocking { HubConfigManager.removeDeletedRomFromIndex(uri) } } }
                             LibraryIndexScheduler.scheduleLibrarySync(applicationContext)
                         }
                         resolveJsPromise(cbId, JSONObject().put("deleted", deleted))
@@ -786,10 +770,12 @@ class LocadoraWebActivity : AppCompatActivity() {
         consoleId: String,
         cancelFlag: AtomicBoolean,
         sourceId: String? = null,
+        expectedBytes: Long = 0L,
     ) {
         var conn: HttpURLConnection? = null
         var target: DocumentFile? = null
         var committed = false
+        var reservation: StorageReservationManager.Ticket? = null
         try {
             val globalUri = HubConfigManager.getGlobalRomFolderUri(this)
             val targetDir =
@@ -829,6 +815,13 @@ class LocadoraWebActivity : AppCompatActivity() {
             check(targetDir.findFile(filename) == null) {
                 "O arquivo $filename já existe. O download foi interrompido para preservar a cópia local."
             }
+            val totalBytes = conn.contentLengthCompat.coerceAtLeast(0L)
+            val storageTicket = SafDownloadStorage.reservations.reserve(
+                totalBytes.takeIf { it > 0L } ?: expectedBytes.takeIf { it > 0L },
+                authoritativeLength = totalBytes > 0L,
+                probe = { SafDownloadStorage.inspect(this, targetDir.uri) },
+            )
+            reservation = storageTicket
             // Incomplete downloads must never replace a working ROM or enter the scanner.
             target = targetDir.createFile("application/octet-stream", "$filename.${java.util.UUID.randomUUID()}.part")
             if (target == null) {
@@ -837,7 +830,6 @@ class LocadoraWebActivity : AppCompatActivity() {
                 return
             }
 
-            val totalBytes = conn.contentLengthCompat.coerceAtLeast(0L)
             var downloaded = 0L
             var lastEmitMs = 0L
             var wasCancelled = false
@@ -857,7 +849,7 @@ class LocadoraWebActivity : AppCompatActivity() {
                         val read = input.read(buffer)
                         if (read < 0) break
                         if (read == 0) continue
-                        output.write(buffer, 0, read)
+                        storageTicket.write(output, buffer, 0, read)
                         downloaded += read
                         val now = System.currentTimeMillis()
                         if (now - lastEmitMs >= 200L) {
@@ -910,27 +902,17 @@ class LocadoraWebActivity : AppCompatActivity() {
                 rejectJsPromise(cbId, msg)
             }
         } finally {
+            reservation?.close()
             cancelFlags.remove(id)
             activeConnections.remove(id)
             runCatching { conn?.disconnect() }
         }
     }
 
-    private fun listFilesInTree(treeUri: Uri): JSONArray {
-        val arr = JSONArray()
-        val root = DocumentFile.fromTreeUri(this, treeUri) ?: return arr
-        root.listFiles().forEach { doc ->
-            if (doc.isFile) {
-                arr.put(
-                    JSONObject()
-                        .put("name", doc.name.orEmpty())
-                        .put("size", doc.length())
-                        .put("uri", doc.uri.toString()),
-                )
-            }
-        }
-        return arr
-    }
+    private fun storageJson(space: SafDownloadStorage.VolumeSpace): JSONObject = JSONObject()
+        .put("known", space.known).put("label", space.label).put("volumeKey", space.volumeKey)
+        .put("totalBytes", space.totalBytes).put("availableBytes", space.availableBytes)
+        .put("usedBytes", space.usedBytes).put("reason", space.reason)
 
     private fun emitDownloadProgress(
         id: String,

@@ -1,4 +1,18 @@
 /* Shared console dashboard rhythm. Theme palettes and approved artwork stay intact. */
+/* Reserved space keeps storage visible without covering controls, including dialogs. */
+:root { --storage-height: calc(48px + env(safe-area-inset-top, 0px)); }
+#app { padding-top: var(--storage-height); }
+.storage-status { position: fixed; top: 0; left: 0; right: 0; height: var(--storage-height); z-index: 190; display: flex; flex-direction: column; justify-content: center; padding: env(safe-area-inset-top, 0px) 14px 0; gap: 2px; background: var(--bg-surface); border-bottom: 1px solid var(--border-color); color: var(--text-primary); font-size: 11px; line-height: 1.4; font-variant-numeric: tabular-nums; overflow: hidden; }
+.storage-status span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#app .mobile-header { min-height: 56px; padding-top: 0; }
+#app .modal-backdrop, #app .sidebar-overlay { top: var(--storage-height); }
+#app .sidebar { top: var(--storage-height); height: calc(100% - var(--storage-height)); }
+#app .modal-dialog { max-height: calc(100dvh - var(--storage-height) - 32px); }
+html[data-mode="tv"] .storage-status { font-size: 12px; padding-inline: 18px; }
+.library-entry { display: flex; align-items: center; gap: 10px; }
+.library-entry > [data-util-lib-idx] { flex: 1; min-width: 0; }
+.library-entry strong, .library-entry .sb-desc { overflow-wrap: anywhere; }
+.library-pager { display: flex; gap: 12px; align-items: center; justify-content: space-between; margin-top: 14px; }
 html[data-mode="tv"] {
   --radius-sm: 8px;
   --radius-md: 12px;

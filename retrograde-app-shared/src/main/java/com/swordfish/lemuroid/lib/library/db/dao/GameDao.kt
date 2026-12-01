@@ -82,6 +82,9 @@ interface GameDao {
     @Delete
     fun delete(games: List<Game>)
 
+    @Query("DELETE FROM games WHERE fileUri = :fileUri")
+    suspend fun deleteByFileUri(fileUri: String): Int
+
     @Update
     suspend fun update(game: Game)
 

@@ -32,11 +32,7 @@ const TOKEN_NORMALIZATIONS = {
   vs: "versus",
 };
 const STOP_WORDS = new Set(["the", "and", "for", "of", "a", "an", "pt", "br", "unl", "hack", "remastered", "ultimate", "traduzido", "traducao", "dublado", "portugues", "espanhol", "ingles", "edition", "rev", "plus"]);
-const PENALTY_TAGS = [
-  "(Beta", "(Proto", "(Demo", "(Sample", "(Debug",
-  "(Aftermarket", "(Unl)", "(Pirate", "(Alt",
-  "(Virtual Console", "(Switch Online", "[tr ", "[T-", "[h",
-];
+
 
 function getTokenList(rawName) {
   let s = stripExtension(rawName);
@@ -64,48 +60,14 @@ function tokenizeStrict(rawName) {
   return getTokenList(rawName).join(" ");
 }
 
-function scoreCatalogCandidate(queryTokens, queryNums, candidateSet, candidateNums, candidateTitle) {
-  if (queryTokens.length === 0 || candidateSet.size === 0) return -9999;
-
-  // Strict numeric guard: numbers/sequels must match exactly (e.g. "2" != "3")
-  if (queryNums.length !== candidateNums.length) return -9999;
-  for (let i = 0; i < queryNums.length; i++) {
-    if (queryNums[i] !== candidateNums[i]) return -9999;
-  }
-
-  let matchedCount = 0;
-  for (const t of queryTokens) {
-    if (candidateSet.has(t)) matchedCount++;
-  }
-  if (matchedCount === 0) return -9999;
-  if (matchedCount === 1 && (queryTokens.length > 1 || candidateSet.size > 1)) return -9999;
-
-  const querySet = new Set(queryTokens);
-  let extraTokens = 0;
-  for (const ct of candidateSet) {
-    if (!querySet.has(ct)) extraTokens++;
-  }
-
-  let score = Math.round((matchedCount * 100) / querySet.size) - extraTokens * 12;
-  if (score < 55) return -9999;
-
-  if (candidateTitle.includes("(USA")) score += 30;
-  else if (candidateTitle.includes("(World")) score += 28;
-  else if (candidateTitle.includes("(Europe")) score += 25;
-  else if (candidateTitle.includes("(Brazil")) score += 20;
-  else if (candidateTitle.includes("(Japan")) score += 5;
-
-  for (const tag of PENALTY_TAGS) {
-    if (candidateTitle.includes(tag)) score -= 40;
-  }
-  return score;
-}
 
 let lastSyncAt = 0;
 let lastTotalFiles = 0;
 let isSyncing = false;
 let activeSyncPromise = null;
-let scanMutations = null;
+let mutationSequence = 0;
+const pendingFileMutations = new Map();
+let lastSyncError = "";
 let activeScanTriggersRescan = false;
 let pendingTriggerRescan = false;
 let consoleIndexes = new Map(); // consoleId -> FolderIndex
@@ -113,10 +75,12 @@ let defaultIndex = null;
 const syncListeners = new Set();
 let libraryRevision = 0;
 let localMatchCache = new WeakMap();
+let unifiedViewCache = null;
 
 function invalidateLocalMatches() {
   libraryRevision += 1;
   localMatchCache = new WeakMap();
+  unifiedViewCache = null;
 }
 
 function stripExtension(filename) {
@@ -161,7 +125,8 @@ export function normalizeBaseTitle(rawName) {
 }
 
 function buildFolderIndex(files) {
-  const exactNames = new Map(); // lower filename -> fileObj
+  const entries = new Map(); // physical document identity -> fileObj (names can collide)
+  const exactNames = new Map(); // lower filename -> first matching fileObj
   const stems = new Map(); // lower stem -> fileObj
   const baseKeys = new Map(); // strict base title -> fileObj
   const tokenKeys = new Map(); // Lemuroid normalized token key -> fileObj
@@ -172,14 +137,17 @@ function buildFolderIndex(files) {
     const stem = stripExtension(lowerName);
     const isMod = MOD_MARKER_RE.test(f.name) || MOD_MARKER_RE.test(f.innerName || "");
     const entry = {
+      ...f,
       name: f.name,
       innerName: f.innerName || "",
       size: Number(f.size || 0),
       isMod,
-      docId: f.docId || "",
+      docId: f.docId || f.uri || "",
       treeUri: f.treeUri || "",
     };
 
+    if (entries.has(fileIdentity(entry))) continue;
+    entries.set(fileIdentity(entry), entry);
     if (!exactNames.has(lowerName)) exactNames.set(lowerName, entry);
     if (!stems.has(stem)) stems.set(stem, entry);
 
@@ -201,7 +169,7 @@ function buildFolderIndex(files) {
     }
   }
 
-  return { exactNames, stems, baseKeys, tokenKeys, count: (files || []).length };
+  return { entries, exactNames, stems, baseKeys, tokenKeys, count: entries.size };
 }
 
 function notifySyncListeners() {
@@ -231,6 +199,7 @@ export function getSyncStatus() {
     isSyncing,
     lastSyncAt,
     lastTotalFiles,
+    error: lastSyncError,
     hasFolders: Boolean(
       hasNativeBridge ||
         getSettings().folderUris?.games ||
@@ -242,9 +211,46 @@ export function getSyncStatus() {
 /**
  * Registers a newly downloaded file immediately in memory so UI updates without rescan.
  */
+function fileIdentity(entry) {
+  const document = String(entry.docId || entry.uri || "");
+  return document ? `uri:${document}` : `name:${entry.treeUri || ""}:${String(entry.name || entry.localName || "").toLowerCase()}`;
+}
+
+function samePhysicalFile(entry, match) {
+  const entryDoc = String(entry.docId || entry.uri || "");
+  const matchDoc = String(match.docId || match.uri || "");
+  if (matchDoc) return entryDoc === matchDoc;
+  return String(entry.name).toLowerCase() === String(match.localName || match.name).toLowerCase() &&
+    (!match.treeUri || entry.treeUri === match.treeUri);
+}
+
+function indexFingerprint() {
+  const rows = [];
+  const append = (consoleId, index) => {
+    for (const entry of index?.entries.values() || []) {
+      rows.push(JSON.stringify([consoleId, fileIdentity(entry), entry.name, entry.innerName || "",
+        entry.size || 0, entry.treeUri || "", entry.title || "", entry.displayName || "",
+        entry.customName || "", entry.gameId ?? null, entry.coverFrontUrl || "",
+        entry.customCoverUri || "", entry.coverUrl || "", Boolean(entry.isMod)]));
+    }
+  };
+  for (const [consoleId, index] of consoleIndexes) append(consoleId, index);
+  append("__default__", defaultIndex);
+  return rows.sort().join("\n");
+}
+
+function recountFiles() {
+  const ids = new Set();
+  for (const index of [...consoleIndexes.values(), defaultIndex]) {
+    for (const entry of index?.entries.values() || []) ids.add(fileIdentity(entry));
+  }
+  lastTotalFiles = ids.size;
+}
+
 export function registerLocalFile(consoleId, filename, size = 0, docId = "", treeUri = "") {
   if (!consoleId || !filename) return;
-  if (scanMutations) scanMutations.push({ kind: "register", consoleId, filename, size, docId, treeUri });
+  const mutation = { kind: "register", consoleId, filename, size, docId, treeUri, sequence: ++mutationSequence };
+  pendingFileMutations.set(`${consoleId}:${fileIdentity({ name: filename, docId, treeUri })}`, mutation);
   addRegisteredFile(consoleId, filename, size, docId, treeUri);
   lastSyncAt = Date.now();
   invalidateLocalMatches();
@@ -252,42 +258,24 @@ export function registerLocalFile(consoleId, filename, size = 0, docId = "", tre
 }
 
 function addRegisteredFile(consoleId, filename, size, docId, treeUri) {
-  const alreadyIndexed = Boolean(consoleIndexes.get(consoleId)?.exactNames.has(String(filename).toLowerCase()) || defaultIndex?.exactNames.has(String(filename).toLowerCase()));
-  const idx = consoleIndexes.get(consoleId) || buildFolderIndex([]);
-  const lowerName = String(filename).toLowerCase();
-  const stem = stripExtension(lowerName);
+  const current = [...(consoleIndexes.get(consoleId)?.entries.values() || [])];
   const entry = {
-    name: filename,
-    size: Number(size || 0),
-    isMod: MOD_MARKER_RE.test(filename),
-    docId: docId || "",
-    treeUri: treeUri || "",
+    name: filename, size: Number(size || 0), isMod: MOD_MARKER_RE.test(filename),
+    docId: docId || "", treeUri: treeUri || "",
   };
-  idx.exactNames.set(lowerName, entry);
-  idx.stems.set(stem, entry);
-  const bk = normalizeBaseTitle(filename);
-  if (bk) idx.baseKeys.set(bk, entry);
-  const tk = tokenizeStrict(filename);
-  if (tk) idx.tokenKeys.set(tk, entry);
-  idx.count = idx.exactNames.size;
-  consoleIndexes.set(consoleId, idx);
-  if (!alreadyIndexed) lastTotalFiles += 1;
+  const previous = current.find((value) => samePhysicalFile(value, { ...entry, localName: filename }));
+  const remaining = current.filter((value) => !samePhysicalFile(value, { ...entry, localName: filename }));
+  consoleIndexes.set(consoleId, buildFolderIndex([...remaining, { ...previous, ...entry }]));
+  recountFiles();
 }
 
 function removeIndexedFile(consoleId, match) {
-  const lowerName = match.localName.toLowerCase();
-  let removed = false;
-  for (const idx of [consoleIndexes.get(consoleId), defaultIndex]) {
-    if (!idx) continue;
-    // Rebuild all aliases from the surviving files, including archive inner names.
-    // Deleting only the outer stem could otherwise retain an extracted-ROM match.
-    const remaining = [...idx.exactNames.values()].filter((entry) => entry.name.toLowerCase() !== lowerName);
-    if (remaining.length === idx.exactNames.size) continue;
-    removed = true;
-    const rebuilt = buildFolderIndex(remaining);
-    Object.assign(idx, rebuilt);
+  for (const [cid, index] of consoleIndexes) {
+    if (!match.docId && !match.uri && cid !== consoleId) continue;
+    consoleIndexes.set(cid, buildFolderIndex([...index.entries.values()].filter((entry) => !samePhysicalFile(entry, match))));
   }
-  if (removed) lastTotalFiles = Math.max(0, lastTotalFiles - 1);
+  if (defaultIndex) defaultIndex = buildFolderIndex([...defaultIndex.entries.values()].filter((entry) => !samePhysicalFile(entry, match)));
+  recountFiles();
 }
 
 /** Shared scans serialize native results; registrations/deletions are replayed over each snapshot. */
@@ -350,8 +338,9 @@ async function runLocalLibraryScan(options = {}) {
     return getSyncStatus();
   }
 
-  scanMutations = [];
+  const scanStartedAtMutation = mutationSequence;
   isSyncing = true;
+  lastSyncError = "";
   notifySyncListeners();
 
   try {
@@ -367,33 +356,60 @@ async function runLocalLibraryScan(options = {}) {
       window.__lemuroidFolderPlan = res.folderPlan;
     }
 
-    const nextMap = new Map();
-    const byConsole = res?.filesByConsole || {};
-    for (const [cid, list] of Object.entries(byConsole)) {
-      if (Array.isArray(list)) {
-        nextMap.set(cid, buildFolderIndex(list));
-      }
+    if (!res || typeof res.filesByConsole !== "object" || res.filesByConsole === null ||
+        Array.isArray(res.filesByConsole) || !Array.isArray(res.defaultFiles)) {
+      throw new Error(res?.error || "Resposta de sincronização incompleta.");
     }
-
+    const previousFingerprint = indexFingerprint();
+    const previousIndexes = consoleIndexes;
+    const previousDefaultIndex = defaultIndex;
+    const lists = Object.entries(res.filesByConsole);
+    if (lists.some(([, list]) => !Array.isArray(list))) throw new Error("Lista de arquivos inválida.");
+    // Only an explicit complete snapshot can remove previously known documents.
+    const complete = res.complete === true && !res.error;
+    const nextMap = complete ? new Map() : new Map(consoleIndexes);
+    for (const [cid, list] of lists) {
+      const previous = complete ? [] : [...(nextMap.get(cid)?.entries.values() || [])];
+      const merged = new Map(previous.map((entry) => [fileIdentity(entry), entry]));
+      for (const entry of list) if (entry?.name) merged.set(fileIdentity(entry), entry);
+      nextMap.set(cid, buildFolderIndex([...merged.values()]));
+    }
+    const defaultFiles = complete ? [] : [...(defaultIndex?.entries.values() || [])];
+    const mergedDefault = new Map(defaultFiles.map((entry) => [fileIdentity(entry), entry]));
+    for (const entry of res.defaultFiles) if (entry?.name) mergedDefault.set(fileIdentity(entry), entry);
     consoleIndexes = nextMap;
-    defaultIndex = Array.isArray(res?.defaultFiles)
-      ? buildFolderIndex(res.defaultFiles)
-      : null;
-    const computedCount = Array.from(nextMap.values()).reduce((sum, idx) => sum + (idx?.count || 0), 0);
-    lastTotalFiles = Number(res?.totalScanned || computedCount || 0);
-    for (const mutation of scanMutations) {
-      if (mutation.kind === "register") {
-        addRegisteredFile(mutation.consoleId, mutation.filename, mutation.size, mutation.docId, mutation.treeUri);
-      } else {
-        removeIndexedFile(mutation.consoleId, mutation.match);
+    defaultIndex = buildFolderIndex([...mergedDefault.values()]);
+    // Mutations survive slow native DB indexing; they are retired only after a complete
+    // scan started after the mutation acknowledges the physical file's final state.
+    const scannedEntries = [...consoleIndexes.values(), defaultIndex].flatMap((index) => [...(index?.entries.values() || [])]);
+    for (const [key, mutation] of [...pendingFileMutations].sort((a, b) => a[1].sequence - b[1].sequence)) {
+      const match = mutation.kind === "register"
+        ? { localName: mutation.filename, docId: mutation.docId, treeUri: mutation.treeUri }
+        : mutation.match;
+      const acknowledged = complete && mutation.sequence <= scanStartedAtMutation &&
+        scannedEntries.some((entry) => samePhysicalFile(entry, match));
+      if (complete && mutation.sequence <= scanStartedAtMutation &&
+          (mutation.kind === "register" ? acknowledged : !acknowledged)) {
+        pendingFileMutations.delete(key);
+        continue;
       }
+      if (mutation.kind === "register") addRegisteredFile(mutation.consoleId, mutation.filename, mutation.size, mutation.docId, mutation.treeUri);
+      else removeIndexedFile(mutation.consoleId, mutation.match);
     }
+    recountFiles();
+    lastSyncError = String(res.error || (complete ? "" : "Sincronização parcial; arquivos anteriores preservados."));
     lastSyncAt = Date.now();
-    invalidateLocalMatches();
-  } catch {
-    // Keep previous index on error
+    if (indexFingerprint() !== previousFingerprint) {
+      invalidateLocalMatches();
+    } else {
+      // Polling the same Room snapshot must retain list identity, focus and warm caches.
+      consoleIndexes = previousIndexes;
+      defaultIndex = previousDefaultIndex;
+    }
+  } catch (error) {
+    // Keep the previous index and local mutations on any incomplete/failed response.
+    lastSyncError = error?.message || "Falha ao sincronizar a biblioteca.";
   } finally {
-    scanMutations = null;
     isSyncing = false;
     notifySyncListeners();
   }
@@ -526,202 +542,45 @@ function guessConsoleByExt(filename) {
  * Builds a unified library across all consoles that have local files.
  * Returns { items: [{ consoleId, consoleName, game, match }], totalCount }.
  */
-export async function getUnifiedLibrary(consolesList, loadGamesFn, loadArtFn) {
+export async function getUnifiedLibrary(consolesList, _loadGamesFn, _loadArtFn) {
+  const labelsKey = JSON.stringify((consolesList || []).map(({ id, name, shortName }) => [id, name, shortName]));
+  if (unifiedViewCache?.revision === libraryRevision && unifiedViewCache.labelsKey === labelsKey) {
+    if (unifiedViewCache.value.error !== lastSyncError) {
+      unifiedViewCache.value = { ...unifiedViewCache.value, error: lastSyncError };
+    }
+    return unifiedViewCache.value;
+  }
+  // Biblioteca is a view of local documents, never a remote catalogue query. The
+  // native indexed records carry Jogar's title/cover when available.
+  const consoles = new Map((consolesList || []).map((console) => [console.id, console]));
   const items = [];
-  const seenKeys = new Set();
-  const matchedLocalNames = new Set();
-
-  const defaultByConsole = new Map();
-  const defaultUnclassified = [];
-  if (defaultIndex) {
-    for (const entry of defaultIndex.exactNames.values()) {
-      const guessed = guessConsoleByExt(entry.name);
-      if (guessed) {
-        if (!defaultByConsole.has(guessed)) defaultByConsole.set(guessed, []);
-        defaultByConsole.get(guessed).push(entry);
-      } else {
-        defaultUnclassified.push(entry);
-      }
-    }
-  }
-
-  for (const c of consolesList || []) {
-    const cIdx = consoleIndexes.get(c.id);
-    const defList = defaultByConsole.get(c.id) || [];
-    const hasFiles = (cIdx && cIdx.count > 0) || defList.length > 0;
-    if (!hasFiles) continue;
-
-    const combinedIdx = cIdx || buildFolderIndex(defList);
-
-    let loadedGames = [];
-    try {
-      const [bundle] = await Promise.all([
-        loadGamesFn(c.id),
-        typeof loadArtFn === "function" ? loadArtFn(c.id).catch(() => null) : Promise.resolve(null),
-      ]);
-      loadedGames = Array.isArray(bundle) ? bundle : bundle?.games || [];
-      for (const game of loadedGames) {
-        const rawFile = game.file
-          ? String(game.file).split("/").pop()
-          : game.rom
-          ? `${game.rom}.zip`
-          : "";
-        const expectedFilename = rawFile.toLowerCase();
-        const expectedStem = stripExtension(expectedFilename);
-        const baseTitleKey = isMameConsole(c.id) ? "" : normalizeBaseTitle(game.title || expectedStem);
-        const tokenKey = isMameConsole(c.id) ? "" : tokenizeStrict(game.title || expectedStem);
-        const match = lookupInIndex(combinedIdx, expectedFilename, expectedStem, baseTitleKey, tokenKey);
-        if (!match) continue;
-
-        const uniq = `${c.id}:${match.localName.toLowerCase()}`;
-        if (seenKeys.has(uniq)) continue;
-        seenKeys.add(uniq);
-        matchedLocalNames.add(match.localName.toLowerCase());
-        items.push({
-          consoleId: c.id,
-          consoleName: c.shortName || c.name || c.id,
-          game,
-          match,
-        });
-      }
-    } catch {
-      // ignore console load error
-    }
-
-    // Tier 5 (Lemuroid-style token scoring) for remaining unmatched local files (including descriptive MAME zips)
-    const remainingEntries = [];
-    for (const entry of combinedIdx.exactNames.values()) {
-      const low = entry.name.toLowerCase();
-      if (!seenKeys.has(`${c.id}:${low}`)) {
-        remainingEntries.push(entry);
-      }
-    }
-
-    if (remainingEntries.length > 0 && loadedGames.length > 0 && loadedGames.length <= 5000) {
-      const candidatesSource =
-        isMameConsole(c.id)
-          ? loadedGames.filter((g) => !g.type || g.type === "game")
-          : loadedGames;
-      const catalogPrepared = candidatesSource.map((game) => {
-        const t = game.title || "";
-        const toks = getTokenList(t);
-        return {
-          game,
-          title: t,
-          set: new Set(toks),
-          nums: toks.filter((x) => /^\d+$/.test(x)).sort(),
-          isParent: isMameConsole(c.id) && !game.cloneof,
-        };
-      });
-
-      for (const entry of remainingEntries) {
-        const qToks = getTokenList(entry.innerName || entry.name);
-        const qNums = qToks.filter((x) => /^\d+$/.test(x)).sort();
-        let bestGame = null;
-        let bestScore = 65;
-
-        for (const cand of catalogPrepared) {
-          let sc = scoreCatalogCandidate(qToks, qNums, cand.set, cand.nums, cand.title);
-          if (sc > 0 && cand.isParent) sc += 10;
-          if (sc > bestScore) {
-            bestScore = sc;
-            bestGame = cand.game;
-          }
-        }
-
-        if (bestGame) {
-          const low = entry.name.toLowerCase();
-          seenKeys.add(`${c.id}:${low}`);
-          matchedLocalNames.add(low);
-          items.push({
-            consoleId: c.id,
-            consoleName: c.shortName || c.name || c.id,
-            game: bestGame,
-            match: {
-              localName: entry.name,
-              localSize: entry.size,
-              kind: entry.isMod ? "mod" : "variant",
-              docId: entry.docId || "",
-              treeUri: entry.treeUri || "",
-            },
-          });
-        }
-      }
-    }
-
-    for (const entry of combinedIdx.exactNames.values()) {
-      const low = entry.name.toLowerCase();
-      const uniq = `${c.id}:${low}`;
-      if (seenKeys.has(uniq)) continue;
-      seenKeys.add(uniq);
-      matchedLocalNames.add(low);
-      items.push({
-        consoleId: c.id,
-        consoleName: c.shortName || c.name || c.id,
-        isUnmatched: true,
-        game: { title: stripExtension(entry.name), file: entry.name, size: entry.size },
-        match: {
-          localName: entry.name,
-          localSize: entry.size,
-          kind: entry.isMod ? "mod" : "local",
-          docId: entry.docId || "",
-          treeUri: entry.treeUri || "",
-        },
-      });
-    }
-  }
-
-  // If there are unclassified .zip files in default root, try matching them against MAME shortnames
-  const unclassifiedZips = defaultUnclassified.filter((e) => e.name.toLowerCase().endsWith(".zip"));
-  if (unclassifiedZips.length > 0 && !consoleIndexes.has("mame")) {
-    try {
-      const mameIdx = buildFolderIndex(unclassifiedZips);
-      const [mameBundle] = await Promise.all([
-        loadGamesFn("mame"),
-        typeof loadArtFn === "function" ? loadArtFn("mame").catch(() => null) : Promise.resolve(null),
-      ]);
-      const mameGames = Array.isArray(mameBundle) ? mameBundle : mameBundle?.games || [];
-      for (const game of mameGames) {
-        const expectedFilename = game.rom ? `${game.rom}.zip`.toLowerCase() : "";
-        if (!expectedFilename) continue;
-        const match = lookupInIndex(mameIdx, expectedFilename, game.rom.toLowerCase(), "", "");
-        if (!match) continue;
-        const uniq = `mame:${match.localName.toLowerCase()}`;
-        if (seenKeys.has(uniq)) continue;
-        seenKeys.add(uniq);
-        matchedLocalNames.add(match.localName.toLowerCase());
-        items.push({
-          consoleId: "mame",
-          consoleName: "MAME 0.260",
-          game,
-          match,
-        });
-      }
-    } catch {
-      // ignore
-    }
-  }
-
-  for (const entry of defaultUnclassified) {
-    const low = entry.name.toLowerCase();
-    if (matchedLocalNames.has(low)) continue;
-    matchedLocalNames.add(low);
+  const seen = new Set();
+  const add = (consoleId, entry) => {
+    const id = fileIdentity(entry);
+    if (seen.has(id)) return;
+    seen.add(id);
+    const console = consoles.get(consoleId);
+    const title = entry.displayName || entry.customName || entry.title || stripExtension(entry.name);
     items.push({
-      consoleId: "local",
-      consoleName: "Pasta ROMs",
-      isUnmatched: true,
-      game: { title: stripExtension(entry.name), file: entry.name, size: entry.size },
+      consoleId, consoleName: console?.shortName || console?.name || consoleId,
+      isUnmatched: !entry.title && !entry.displayName,
+      game: {
+        title, file: entry.name, size: entry.size, gameId: entry.gameId,
+        boxUrl: entry.customCoverUri || entry.coverFrontUrl || entry.coverUrl || "",
+      },
       match: {
-        localName: entry.name,
-        localSize: entry.size,
-        kind: entry.isMod ? "mod" : "local",
-        docId: entry.docId || "",
-        treeUri: entry.treeUri || "",
+        localName: entry.name, localSize: entry.size, kind: entry.isMod ? "mod" : "local",
+        docId: entry.docId || entry.uri || "", treeUri: entry.treeUri || "",
       },
     });
+  };
+  for (const [consoleId, index] of consoleIndexes) {
+    for (const entry of index.entries.values()) add(consoleId, entry);
   }
-
-  return { items, totalCount: items.length };
+  for (const entry of defaultIndex?.entries.values() || []) add(guessConsoleByExt(entry.name) || "local", entry);
+  const value = { items, totalCount: items.length, revision: libraryRevision, error: lastSyncError };
+  unifiedViewCache = { revision: libraryRevision, labelsKey, value };
+  return value;
 }
 
 /**
@@ -741,6 +600,11 @@ export async function deleteLocalRom(consoleId, match) {
     settings.folderUris?.games ||
     "";
 
+  if (!match.docId) {
+    const candidates = [...(consoleIndexes.get(consoleId)?.entries.values() || []), ...(defaultIndex?.entries.values() || [])]
+      .filter((entry) => samePhysicalFile(entry, match));
+    if (new Set(candidates.map(fileIdentity)).size > 1) return false;
+  }
   const res = await native.deleteLocalFile({
     docId: match.docId || "",
     treeUri,
@@ -749,7 +613,9 @@ export async function deleteLocalRom(consoleId, match) {
 
   if (!res?.deleted) return false;
 
-  if (scanMutations) scanMutations.push({ kind: "delete", consoleId, match: { ...match } });
+  pendingFileMutations.set(`${consoleId}:${fileIdentity({ name: match.localName, ...match })}`, {
+    kind: "delete", consoleId, match: { ...match }, sequence: ++mutationSequence,
+  });
   removeIndexedFile(consoleId, match);
   invalidateLocalMatches();
   notifySyncListeners();

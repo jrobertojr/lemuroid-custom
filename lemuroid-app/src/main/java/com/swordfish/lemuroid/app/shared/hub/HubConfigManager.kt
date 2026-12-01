@@ -13,6 +13,14 @@ import com.swordfish.lemuroid.lib.library.db.RetrogradeDatabase
 import com.swordfish.lemuroid.lib.preferences.SharedPreferencesHelper
 import com.swordfish.lemuroid.lib.storage.local.StorageAccessFrameworkProvider
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -269,56 +277,85 @@ object HubConfigManager {
     private const val PREF_KEY_MP_SHOW_HUD = "hub_mp_show_hud"
     private val MAC_ADDRESS_REGEX = Regex("^[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}$")
 
-    @Volatile
-    private var indexedGamesSnapshot: List<com.swordfish.lemuroid.lib.library.db.entity.Game> = emptyList()
+    private val indexedCache = IndexedLibrarySnapshotCache()
+    private val indexedScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val indexedLoadMutex = Mutex()
+    private val indexedObserverLock = Any()
+    private var indexedObserver: Job? = null
+    @Volatile private var boundDatabase: RetrogradeDatabase? = null
 
-    @Volatile
-    private var indexedGamesLoaded: Boolean = false
-
-    @Volatile
-    private var boundDatabase: RetrogradeDatabase? = null
-
+    // A Room observer remains active while MainActivity is stopped behind the Locadora WebView.
     fun bindDatabase(retrogradeDb: RetrogradeDatabase) {
-        boundDatabase = retrogradeDb
-    }
-
-    fun updateIndexedGamesSnapshot(games: List<com.swordfish.lemuroid.lib.library.db.entity.Game>) {
-        indexedGamesSnapshot = games
-        indexedGamesLoaded = true
-    }
-
-    suspend fun ensureIndexedGamesLoaded(
-        retrogradeDb: RetrogradeDatabase,
-    ): List<com.swordfish.lemuroid.lib.library.db.entity.Game> {
-        boundDatabase = retrogradeDb
-        val current = indexedGamesSnapshot
-        if (current.isNotEmpty() || indexedGamesLoaded) return current
-        val allSystemIds = SystemID.entries.map { it.dbname }
-        val loaded =
-            withContext(Dispatchers.IO) {
-                runCatching {
-                    retrogradeDb.gameDao().selectBySystemsList(allSystemIds).first()
-                }.getOrDefault(emptyList())
-            }
-        indexedGamesSnapshot = loaded
-        indexedGamesLoaded = true
-        return loaded
-    }
-
-    private fun refreshIndexedGamesIfNeeded() {
-        if (indexedGamesSnapshot.isNotEmpty() || indexedGamesLoaded) return
-        val db = boundDatabase ?: return
-        if (Looper.myLooper() == Looper.getMainLooper()) return
-        runCatching {
-            runBlocking(Dispatchers.IO) {
-                ensureIndexedGamesLoaded(db)
+        synchronized(indexedObserverLock) {
+            if (boundDatabase === retrogradeDb && indexedObserver?.isActive == true) return
+            indexedObserver?.cancel()
+            boundDatabase = retrogradeDb
+            indexedObserver = indexedScope.launch {
+                try {
+                    retrogradeDb.gameDao().selectBySystemsList(SystemID.entries.map { it.dbname }).collect { games ->
+                        if (boundDatabase === retrogradeDb) indexedCache.replace(games)
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    timber.log.Timber.e(error, "Could not observe the unified library; preserving the previous snapshot")
+                }
             }
         }
     }
 
+    fun updateIndexedGamesSnapshot(games: List<com.swordfish.lemuroid.lib.library.db.entity.Game>) {
+        // Legacy UI emissions include an initial nullable.orEmpty placeholder. Once a DB is
+        // bound, only its independent observer/query may publish authoritative contents.
+        if (boundDatabase == null) indexedCache.replace(games)
+    }
+
+    suspend fun ensureIndexedGamesLoaded(retrogradeDb: RetrogradeDatabase): List<com.swordfish.lemuroid.lib.library.db.entity.Game> {
+        bindDatabase(retrogradeDb)
+        if (indexedCache.loaded) return indexedCache.snapshot()
+        return indexedLoadMutex.withLock {
+            if (indexedCache.loaded) return@withLock indexedCache.snapshot()
+            try {
+                refreshIndexedGamesSnapshot()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                // An unavailable database is not an authoritative empty library; a later call retries.
+                timber.log.Timber.e(error, "Could not load the unified library snapshot")
+                indexedCache.snapshot()
+            }
+        }
+    }
+
+    /** Fresh DB read for scanFolders. Failure is surfaced so callers cannot publish a false empty scan. */
+    suspend fun refreshIndexedGamesSnapshot(): List<com.swordfish.lemuroid.lib.library.db.entity.Game> = withContext(Dispatchers.IO) {
+        val db = checkNotNull(boundDatabase) { "A biblioteca ainda não foi conectada ao banco de dados." }
+        bindDatabase(db)
+        val games = db.gameDao().selectBySystemsList(SystemID.entries.map { it.dbname }).first()
+        indexedCache.replace(games)
+    }
+
+    /** Call only after the provider confirmed physical deletion of this exact document URI. */
+    suspend fun removeDeletedRomFromIndex(fileUri: String): Int = withContext(Dispatchers.IO) {
+        require(fileUri.isNotBlank()) { "URI da ROM excluída ausente." }
+        indexedCache.markDeleted(fileUri, System.currentTimeMillis())
+        val db = checkNotNull(boundDatabase) { "A biblioteca ainda não foi conectada ao banco de dados." }
+        // Foreign-key cascade removes index datafile rows only. SRAM and savestates are untouched.
+        val removed = db.gameDao().deleteByFileUri(fileUri)
+        refreshIndexedGamesSnapshot()
+        removed
+    }
+
+    private fun refreshIndexedGamesIfNeeded() {
+        val db = boundDatabase ?: return
+        bindDatabase(db)
+        if (indexedCache.loaded || Looper.myLooper() == Looper.getMainLooper()) return
+        runCatching { runBlocking(Dispatchers.IO) { ensureIndexedGamesLoaded(db) } }
+    }
+
     fun getIndexedGamesSnapshot(): List<com.swordfish.lemuroid.lib.library.db.entity.Game> {
         refreshIndexedGamesIfNeeded()
-        return indexedGamesSnapshot
+        return indexedCache.snapshot()
     }
 
     fun getActiveTheme(context: Context): FrontendTheme {
@@ -354,7 +391,7 @@ object HubConfigManager {
         // Recover older installations only when the indexed library identifies one
         // unambiguous tree that is still accessible. Never persist an inferred choice.
         refreshIndexedGamesIfNeeded()
-        return recoverReadableRomTree(indexedGamesSnapshot.asSequence().map { it.fileUri }) { raw ->
+        return recoverReadableRomTree(indexedCache.snapshot().asSequence().map { it.fileUri }) { raw ->
             runCatching {
                 val directory = DocumentFile.fromTreeUri(context, Uri.parse(raw))
                 directory != null && directory.isDirectory && directory.canRead()
@@ -543,7 +580,7 @@ object HubConfigManager {
 
         val countsByConsole = HashMap<String, MutableMap<String, Int>>()
         refreshIndexedGamesIfNeeded()
-        for (game in indexedGamesSnapshot) {
+        for (game in indexedCache.snapshot()) {
             val relDir = extractConsoleFolderFromGameUri(game.fileUri, rootDocId, rootReadable)
             if (relDir.isNullOrBlank()) continue
 
