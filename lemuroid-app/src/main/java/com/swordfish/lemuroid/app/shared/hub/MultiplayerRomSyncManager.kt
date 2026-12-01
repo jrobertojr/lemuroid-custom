@@ -81,6 +81,12 @@ data class MultiplayerRoomConnectionTarget(
     val usesRelay: Boolean,
 )
 
+enum class CatalogCrcVerification {
+    EXACT_MATCH,
+    MISMATCH,
+    UNVERIFIED,
+}
+
 data class CatalogRomMatch(
     val consoleId: String,
     val title: String,
@@ -89,6 +95,16 @@ data class CatalogRomMatch(
     val isDirectFromHost: Boolean = false,
     val romTransferToken: String = "",
     val romsetWarning: String? = null,
+    val crcVerification: CatalogCrcVerification = CatalogCrcVerification.UNVERIFIED,
+    val verifiedCrcHex: String = "",
+    val expectedRoomCrcHex: String = "",
+)
+
+data class LocalRoomResolution(
+    val match: LocalGameMatch?,
+    val mismatchedLocalGame: Game? = null,
+    val mismatchedLocalCrcHex: String = "",
+    val expectedRoomCrcHex: String = "",
 )
 
 data class RomDownloadProgress(
@@ -897,18 +913,106 @@ object MultiplayerRomSyncManager {
         }.mapTo(HashSet()) { it.id }
     }
 
+    fun normalizeValidCrc(raw: String?): String? =
+        raw?.trim()?.removePrefix("0x")?.removePrefix("0X")?.uppercase(Locale.ROOT)?.takeIf {
+            it.length == 8 && it != "00000000" && it.all { ch -> ch in '0'..'9' || ch in 'A'..'F' }
+        }
+
+    /**
+     * Resolves a local game for [room], computing local CRC32 on title-matching candidates when
+     * the room advertises a valid 8-hex CRC32 so mismatches are caught before launching the game.
+     */
+    suspend fun resolveVerifiedLocalGameForRoom(
+        context: Context,
+        localGames: List<Game>,
+        room: MultiplayerRoom,
+    ): LocalRoomResolution =
+        withContext(Dispatchers.IO) {
+            val expectedCrc = normalizeValidCrc(room.gameCrc)
+            if (expectedCrc == null) {
+                return@withContext LocalRoomResolution(
+                    match = findMatchingLocalGameWithConfidence(localGames, room),
+                )
+            }
+            val candidates = findLocalGameCandidates(localGames, room)
+            if (candidates.isEmpty()) {
+                return@withContext LocalRoomResolution(match = null, expectedRoomCrcHex = expectedCrc)
+            }
+            val crcByUri = HashMap<String, String>(candidates.size)
+            var firstMismatchGame: Game? = null
+            var firstMismatchCrc = ""
+            for (game in candidates) {
+                currentCoroutineContext().ensureActive()
+                val isArcade = game.systemId.equals("fbneo", ignoreCase = true) ||
+                    game.systemId.equals("mame2003plus", ignoreCase = true) ||
+                    game.systemId.equals("mame", ignoreCase = true)
+                val localCrc =
+                    normalizeValidCrc(
+                        LanDiscoveryHelper.computeRomCrc32Hex(
+                            context = context,
+                            fileUriString = game.fileUri,
+                            isArcade = isArcade,
+                        ),
+                    )
+                if (localCrc != null) {
+                    crcByUri[game.fileUri] = localCrc
+                    if (localCrc == expectedCrc) {
+                        return@withContext LocalRoomResolution(
+                            match = LocalGameMatch(game, LocalMatchConfidence.EXACT_CRC),
+                            expectedRoomCrcHex = expectedCrc,
+                        )
+                    } else if (firstMismatchGame == null) {
+                        firstMismatchGame = game
+                        firstMismatchCrc = localCrc
+                    }
+                }
+            }
+            val fallbackMatch = findMatchingLocalGameWithConfidence(candidates, room, crcByUri)
+            LocalRoomResolution(
+                match = fallbackMatch,
+                mismatchedLocalGame = if (fallbackMatch == null) firstMismatchGame else null,
+                mismatchedLocalCrcHex = if (fallbackMatch == null) firstMismatchCrc else "",
+                expectedRoomCrcHex = expectedCrc,
+            )
+        }
+
+    private fun findLocalGameCandidates(
+        localGames: List<Game>,
+        room: MultiplayerRoom,
+    ): List<Game> {
+        val roomSystemKeys = matchingSystemKeysForRoom(room)
+        val sameSystem = localGames.filter { "" in roomSystemKeys || matchingSystemKey(it.systemId) in roomSystemKeys }
+        if (sameSystem.isEmpty()) return emptyList()
+        val rawRoom = room.romVersionName.ifBlank { room.gameName }
+        val normRoom = normalizeName(rawRoom)
+        val normGameName = normalizeName(room.gameName)
+        val roomBase = normalizeBaseTitle(rawRoom)
+        val aliases = getDownloadedAliasesForRoom(room)
+        return sameSystem.filter { g ->
+            val nf = normalizeName(g.fileName)
+            val nt = normalizeName(g.title)
+            val fb = normalizeBaseTitle(g.fileName)
+            val tb = normalizeBaseTitle(g.title)
+            (normRoom.isNotBlank() && (nf == normRoom || nt == normRoom)) ||
+                (normGameName.isNotBlank() && (nf == normGameName || nt == normGameName)) ||
+                (aliases.isNotEmpty() && (nf in aliases || fb in aliases || nt in aliases || tb in aliases)) ||
+                (roomBase.isNotBlank() && (fb == roomBase || tb == roomBase))
+        }
+    }
+
     /**
      * Resolves a downloadable ROM for [room]:
      * 1. For VideoGame LAN rooms that expose a direct ROM transfer port, downloads byte-for-byte from the Host.
      * 2. For public RetroArch rooms (whose protocol never transmits ROMs), streams the bundled Locadora
-     *    columnar JSON catalog (`assets/locadoura/data/`) with O(1) RAM and exact, region-normalized,
-     *    and base-title matching.
+     *    columnar JSON catalog (`assets/locadoura/data/`) with O(1) RAM, ranks candidate versions, and
+     *    verifies the remote ROM's CRC32 BEFORE downloading when the room advertises a valid CRC32.
      */
     suspend fun findCatalogMatch(
         context: Context,
         room: MultiplayerRoom,
     ): CatalogRomMatch? =
         withContext(Dispatchers.IO) {
+            val expectedCrc = normalizeValidCrc(room.gameCrc).orEmpty()
             if (room.isLan && room.romTransferPort > 0 && room.ip.isNotBlank()) {
                 val rawName = room.romVersionName.ifBlank { "${room.gameName}.zip" }
                 val safeFilename =
@@ -924,6 +1028,10 @@ object MultiplayerRomSyncManager {
                     downloadUrl = "http://${room.ip}:${room.romTransferPort}/rom",
                     isDirectFromHost = true,
                     romTransferToken = room.romTransferToken,
+                    // Advertising a host file is not a measurement of its current contents.
+                    crcVerification = CatalogCrcVerification.UNVERIFIED,
+                    verifiedCrcHex = "",
+                    expectedRoomCrcHex = expectedCrc,
                 )
             }
 
@@ -937,6 +1045,7 @@ object MultiplayerRomSyncManager {
                 }
 
             val coroutineContext = currentCoroutineContext()
+            val allCandidates = ArrayList<CatalogRomMatch>(12)
             for (candConsole in candidateConsoles) {
                 val dataFile =
                     if (candConsole == "mame") {
@@ -944,42 +1053,404 @@ object MultiplayerRomSyncManager {
                     } else {
                         "locadoura/data/consoles/$candConsole.json"
                     }
-                val match =
+                val candidates =
                     runCatching {
                         context.assets.open(dataFile).bufferedReader().use { reader ->
-                            findCatalogMatchInJsonStream(
+                            findCatalogCandidatesInJsonStream(
                                 reader = reader,
                                 candConsole = candConsole,
                                 room = room,
+                                maxCandidates = 8,
                                 checkActive = { coroutineContext.ensureActive() },
                             )
                         }
-                    }.onFailure { if (it is CancellationException) throw it }.getOrNull()
-                if (match != null) return@withContext match
+                    }.onFailure { if (it is CancellationException) throw it }.getOrDefault(emptyList())
+                allCandidates.addAll(candidates)
+                if (allCandidates.size >= 8) break
             }
-            null
+            if (allCandidates.isEmpty()) return@withContext null
+
+            val isArcade = catalogConsoleId == "mame"
+            resolveBestCatalogMatchByCrc(
+                room = room,
+                candidates = allCandidates,
+                crcProbe = { candidate ->
+                    probeRemoteRomCrc32Hex(
+                        downloadUrl = candidate.downloadUrl,
+                        isArcade = isArcade || mapSystemToCatalogId(candidate.consoleId) == "mame",
+                    )
+                },
+            )
         }
 
     /**
+     * Probes top catalog [candidates] against [room.gameCrc] using [crcProbe] BEFORE downloading:
+     * - Returns the first candidate with `EXACT_MATCH` when found.
+     * - Returns the top candidate marked `MISMATCH` if probed candidates all have a known different CRC32.
+     * - Returns the top candidate marked `UNVERIFIED` when the room has no CRC32 or probing failed.
+     */
+    suspend fun resolveBestCatalogMatchByCrc(
+        room: MultiplayerRoom,
+        candidates: List<CatalogRomMatch>,
+        crcProbe: suspend (CatalogRomMatch) -> String?,
+    ): CatalogRomMatch? {
+        if (candidates.isEmpty()) return null
+        val expectedCrc = normalizeValidCrc(room.gameCrc)
+            ?: return candidates.first().copy(
+                crcVerification = CatalogCrcVerification.UNVERIFIED,
+                verifiedCrcHex = "",
+                expectedRoomCrcHex = "",
+            )
+
+        val toProbe = candidates.distinctBy { it.downloadUrl }.take(6)
+        val semaphore = Semaphore(4)
+        val probedResults =
+            coroutineScope {
+                toProbe.map { candidate ->
+                    async(Dispatchers.IO) {
+                        semaphore.withPermit {
+                            val probed = runCatching { normalizeValidCrc(crcProbe(candidate)) }
+                                .onFailure { if (it is CancellationException) throw it }
+                                .getOrNull()
+                            candidate to probed
+                        }
+                    }
+                }.awaitAll()
+            }
+
+        probedResults.firstOrNull { (_, probed) -> probed == expectedCrc }?.let { (exact, probed) ->
+            return exact.copy(
+                crcVerification = CatalogCrcVerification.EXACT_MATCH,
+                verifiedCrcHex = probed.orEmpty(),
+                expectedRoomCrcHex = expectedCrc,
+            )
+        }
+
+        // Unprobed/failed candidates are unknown, not evidence that the catalog has no exact ROM.
+        val unknownCandidate = probedResults.firstOrNull { it.second == null }?.first
+            ?: candidates.distinctBy { it.downloadUrl }.drop(toProbe.size).firstOrNull()
+        if (unknownCandidate != null) {
+            return unknownCandidate.copy(
+                crcVerification = CatalogCrcVerification.UNVERIFIED,
+                verifiedCrcHex = "", expectedRoomCrcHex = expectedCrc,
+            )
+        }
+        val mismatch = probedResults.firstOrNull() ?: return null
+        return mismatch.first.copy(
+            crcVerification = CatalogCrcVerification.MISMATCH,
+            verifiedCrcHex = mismatch.second.orEmpty(), expectedRoomCrcHex = expectedCrc,
+        )
+    }
+
+    /**
+     * Probes the CRC32 of a remote ROM URL without downloading the whole file:
+     * - For non-arcade `.zip` files, fetches the ZIP Central Directory tail (`Range: bytes=-4096`)
+     *   and, if needed, a larger bounded suffix. Only a complete central directory identifies the selected ROM.
+     * - For uncompressed ROMs or Arcade `.zip` files hosted on `archive.org`, looks up the file's
+     *   exact `crc32` from Archive.org's item metadata stream in O(1) RAM.
+     */
+    suspend fun probeRemoteRomCrc32Hex(
+        downloadUrl: String,
+        isArcade: Boolean,
+        timeoutMs: Int = 4500,
+    ): String? =
+        withContext(Dispatchers.IO) {
+            val trimmed = downloadUrl.trim()
+            if (trimmed.isBlank()) return@withContext null
+            resolveRemoteRomCrcIdentity(
+                downloadUrl = trimmed, isArcade = isArcade,
+                zipProbe = {
+                    val tail = fetchHttpRangeBytes(trimmed, "bytes=-4096", timeoutMs, maxBytes = 4096)
+                    val initial = tail?.let(::extractLargestRomCrcFromZipTail)
+                    if (initial != null) initial else {
+                        fetchHttpRangeBytes(trimmed, "bytes=-131072", timeoutMs, maxBytes = 131072)
+                            ?.let(::extractLargestRomCrcFromZipTail)
+                    }
+                },
+                fileProbe = { probeArchiveOrgFileCrc32Hex(trimmed, timeoutMs) },
+            )
+        }
+
+    /** Container CRC and selected-ROM CRC are different identities; never interchange them. */
+    internal suspend fun resolveRemoteRomCrcIdentity(
+        downloadUrl: String,
+        isArcade: Boolean,
+        zipProbe: suspend () -> String?,
+        fileProbe: suspend () -> String?,
+    ): String? {
+        val path = runCatching { URL(downloadUrl).path.lowercase(Locale.ROOT) }.getOrDefault("")
+        if (!isArcade && path.endsWith(".zip")) return normalizeValidCrc(zipProbe())
+        if (path.substringAfterLast('.', "") in setOf("cue", "m3u", "m3u8", "ccd", "gdi", "chd", "cso", "pbp")) return null
+        return normalizeValidCrc(fileProbe())
+    }
+
+    private fun fetchHttpRangeBytes(
+        urlStr: String,
+        rangeHeader: String,
+        timeoutMs: Int,
+        maxBytes: Int,
+    ): ByteArray? {
+        var currentUrl = urlStr
+        repeat(4) {
+            var conn: HttpURLConnection? = null
+            try {
+                conn =
+                    (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                        instanceFollowRedirects = false
+                        connectTimeout = timeoutMs
+                        readTimeout = timeoutMs
+                        setRequestProperty("User-Agent", "LemuroidHub/1.0")
+                        setRequestProperty("Range", rangeHeader)
+                        setRequestProperty("Accept-Encoding", "identity")
+                    }
+                val code = conn.responseCode
+                if (code in 300..399) {
+                    val loc = conn.getHeaderField("Location")?.trim().orEmpty()
+                    if (loc.isBlank()) return null
+                    currentUrl = URL(URL(currentUrl), loc).toString()
+                    return@repeat
+                }
+                if (code != 206 && code != 200) return null
+                // If server ignored Range (HTTP 200) on a large file, only read if it's small or we asked for head bytes.
+                if (code == 200 && rangeHeader.startsWith("bytes=-")) {
+                    val contentLen = conn.contentLengthCompat
+                    if (contentLen <= 0L || contentLen > maxBytes.toLong()) return null
+                }
+                return conn.inputStream.use { input ->
+                    val out = java.io.ByteArrayOutputStream(minOf(maxBytes, 4096))
+                    val buf = ByteArray(2048)
+                    var total = 0
+                    while (total < maxBytes) {
+                        val toRead = minOf(buf.size, maxBytes - total)
+                        val r = input.read(buf, 0, toRead)
+                        if (r <= 0) break
+                        out.write(buf, 0, r)
+                        total += r
+                    }
+                    out.toByteArray()
+                }
+            } catch (_: Exception) {
+                return null
+            } finally {
+                runCatching { conn?.disconnect() }
+            }
+        }
+        return null
+    }
+
+    /**
+     * Parses ZIP Central Directory File Headers (`PK\x01\x02`) from a tail byte buffer and returns
+     * the 8-hex CRC32 of the largest non-ignored ROM entry (matching [LanDiscoveryHelper]).
+     */
+    internal fun extractLargestRomCrcFromZipTail(tailBytes: ByteArray): String? {
+        // The EOCD must delimit the complete central directory. A partial suffix or first local
+        // header cannot prove which member the frontend will load from a multi-entry archive.
+        var eocd = tailBytes.size - 22
+        while (eocd >= maxOf(0, tailBytes.size - 65557)) {
+            if (readLeUInt32(tailBytes, eocd) == 0x06054B50L &&
+                eocd + 22 + readLeUInt16(tailBytes, eocd + 20) == tailBytes.size
+            ) break
+            eocd--
+        }
+        if (eocd < maxOf(0, tailBytes.size - 65557)) return null
+        val entries = readLeUInt16(tailBytes, eocd + 10)
+        val directorySize = readLeUInt32(tailBytes, eocd + 12)
+        if (readLeUInt16(tailBytes, eocd + 4) != 0 || readLeUInt16(tailBytes, eocd + 6) != 0 ||
+            entries != readLeUInt16(tailBytes, eocd + 8) || entries == 65535 || directorySize > eocd.toLong()
+        ) return null // Split/ZIP64/incomplete directories remain unknown.
+        var offset = eocd - directorySize.toInt()
+        var bestCrc: String? = null
+        var bestSize = -1L
+        repeat(entries) {
+            if (offset + 46 > eocd || readLeUInt32(tailBytes, offset) != 0x02014B50L) return null
+            val size = readLeUInt32(tailBytes, offset + 24)
+            val nameLen = readLeUInt16(tailBytes, offset + 28)
+            val end = offset + 46 + nameLen + readLeUInt16(tailBytes, offset + 30) + readLeUInt16(tailBytes, offset + 32)
+            if (nameLen == 0 || end > eocd || size == 0xFFFFFFFFL) return null
+            val name = String(tailBytes, offset + 46, nameLen, Charsets.UTF_8)
+            if (name.substringAfterLast('.', "").lowercase(Locale.ROOT) in setOf("cue", "m3u", "m3u8", "ccd", "gdi", "chd", "cso", "pbp")) return null
+            if (!isIgnoredCatalogZipEntry(name, name.endsWith("/")) && size > bestSize) {
+                bestSize = size
+                bestCrc = normalizeValidCrc(String.format(Locale.US, "%08X", readLeUInt32(tailBytes, offset + 16)))
+            }
+            offset = end
+        }
+        return if (offset == eocd) bestCrc else null
+    }
+
+    private fun isIgnoredCatalogZipEntry(
+        name: String,
+        isDirectory: Boolean,
+    ): Boolean {
+        if (isDirectory || name.contains("__MACOSX", ignoreCase = true)) return true
+        val base = name.substringAfterLast('/')
+        if (base.isBlank() || base.startsWith("._")) return true
+        val ext = base.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        return ext in setOf("txt", "nfo", "png", "jpg", "jpeg", "gif", "xml", "md", "diz", "url", "pdf", "htm", "html", "cue", "m3u", "chd", "pbp")
+    }
+
+    private fun readLeUInt16(b: ByteArray, offset: Int): Int =
+        (b[offset].toInt() and 0xFF) or ((b[offset + 1].toInt() and 0xFF) shl 8)
+
+    private fun readLeUInt32(b: ByteArray, offset: Int): Long =
+        (b[offset].toLong() and 0xFFL) or
+            ((b[offset + 1].toLong() and 0xFFL) shl 8) or
+            ((b[offset + 2].toLong() and 0xFFL) shl 16) or
+            ((b[offset + 3].toLong() and 0xFFL) shl 24)
+
+    private fun probeArchiveOrgFileCrc32Hex(
+        downloadUrl: String,
+        timeoutMs: Int,
+    ): String? {
+        val parsed = runCatching { URL(downloadUrl) }.getOrNull() ?: return null
+        if (!parsed.host.equals("archive.org", ignoreCase = true) && !parsed.host.endsWith(".archive.org", ignoreCase = true)) {
+            return null
+        }
+        val path = parsed.path.removePrefix("/")
+        if (!path.startsWith("download/")) return null
+        val rest = path.removePrefix("download/")
+        val slashIdx = rest.indexOf('/')
+        if (slashIdx <= 0 || slashIdx >= rest.lastIndex) return null
+        val itemId = rest.substring(0, slashIdx)
+        val encodedFilePath = rest.substring(slashIdx + 1)
+        val targetFileName =
+            runCatching { java.net.URLDecoder.decode(encodedFilePath, "UTF-8") }
+                .getOrDefault(encodedFilePath)
+                .removePrefix("/")
+
+        var conn: HttpURLConnection? = null
+        return try {
+            conn =
+                (URL("https://archive.org/metadata/$itemId/files").openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = true
+                    connectTimeout = timeoutMs
+                    readTimeout = timeoutMs + 1500
+                    setRequestProperty("User-Agent", "LemuroidHub/1.0")
+                    setRequestProperty("Accept", "application/json")
+                }
+            if (conn.responseCode !in 200..299) return null
+            conn.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
+                extractArchiveOrgFileCrcFromMetadata(reader, targetFileName)
+            }
+        } catch (_: Exception) {
+            null
+        } finally {
+            runCatching { conn?.disconnect() }
+        }
+    }
+
+    internal fun extractArchiveOrgFileCrcFromMetadata(
+        reader: Reader,
+        targetFileName: String,
+    ): String? {
+        val cursor = StreamingJsonCursor(reader)
+        cursor.skipWhitespace()
+        if (!cursor.expect('{')) return null
+        while (true) {
+            cursor.skipWhitespace()
+            val p = cursor.peekChar()
+            if (p == -1 || p == '}'.code) break
+            val key = cursor.readString()
+            cursor.skipWhitespace()
+            if (!cursor.expect(':')) break
+            if (key == "result") {
+                cursor.skipWhitespace()
+                if (cursor.expect('[')) {
+                    while (true) {
+                        cursor.skipWhitespace()
+                        val itemPeek = cursor.peekChar()
+                        if (itemPeek == -1 || itemPeek == ']'.code) break
+                        if (itemPeek == '{'.code) {
+                            cursor.nextChar()
+                            var name = ""
+                            var crc32 = ""
+                            while (true) {
+                                cursor.skipWhitespace()
+                                val fp = cursor.peekChar()
+                                if (fp == -1 || fp == '}'.code) {
+                                    if (fp == '}'.code) cursor.nextChar()
+                                    break
+                                }
+                                val fKey = cursor.readString()
+                                cursor.skipWhitespace()
+                                if (!cursor.expect(':')) break
+                                when (fKey) {
+                                    "name" -> name = cursor.readScalarAsString()
+                                    "crc32" -> crc32 = cursor.readScalarAsString()
+                                    else -> cursor.skipValue()
+                                }
+                                cursor.skipWhitespace()
+                                if (cursor.peekChar() == ','.code) cursor.nextChar()
+                            }
+                            if (name.equals(targetFileName, ignoreCase = true)) {
+                                return normalizeValidCrc(crc32)
+                            }
+                        } else {
+                            cursor.skipValue()
+                        }
+                        cursor.skipWhitespace()
+                        if (cursor.peekChar() == ','.code) cursor.nextChar()
+                    }
+                }
+                return null
+            } else {
+                cursor.skipValue()
+            }
+            cursor.skipWhitespace()
+            if (cursor.peekChar() == ','.code) cursor.nextChar()
+        }
+        return null
+    }
+
+    /**
      * Streams a Locadora catalog JSON (`baseUrl`, `fields`, `games: [[...]]` or `[{...}]`) in O(1) memory,
-     * usable both on Android and in pure JVM unit tests without loading the entire file into RAM.
+     * returning the top candidate match (preserved for backwards compatibility).
      */
     fun findCatalogMatchInJsonStream(
         reader: Reader,
         candConsole: String,
         room: MultiplayerRoom,
         checkActive: () -> Unit = {},
-    ): CatalogRomMatch? {
+    ): CatalogRomMatch? =
+        findCatalogCandidatesInJsonStream(
+            reader = reader,
+            candConsole = candConsole,
+            room = room,
+            maxCandidates = 1,
+            checkActive = checkActive,
+        ).firstOrNull()
+
+    /**
+     * Streams a Locadora catalog JSON in O(1) memory and returns up to [maxCandidates] ranked
+     * matches so pre-download CRC32 verification can pick the exact revision matching the room.
+     */
+    fun findCatalogCandidatesInJsonStream(
+        reader: Reader,
+        candConsole: String,
+        room: MultiplayerRoom,
+        maxCandidates: Int = 8,
+        checkActive: () -> Unit = {},
+    ): List<CatalogRomMatch> {
         val rawTarget = room.romVersionName.ifBlank { room.gameName }
         val targetNorm = normalizeName(rawTarget)
         val targetAltNorm = normalizeName(room.gameName)
         val targetBase = normalizeBaseTitle(rawTarget).ifBlank { normalizeBaseTitle(room.gameName) }
         val targetRegion = extractCanonicalRegion(rawTarget).ifBlank { extractCanonicalRegion(room.gameName) }
+        val targetRevision = extractRevisionTag(rawTarget).ifBlank { extractRevisionTag(room.gameName) }
         val warning = buildRomsetWarning(candConsole, room)
+        val limit = maxCandidates.coerceIn(1, 20)
+
+        data class ScoredCandidate(
+            val score: Int,
+            val file: String,
+            val rom: String,
+            val title: String,
+            val filename: String,
+        )
 
         val cursor = StreamingJsonCursor(reader)
         cursor.skipWhitespace()
-        if (!cursor.expect('{')) return null
+        if (!cursor.expect('{')) return emptyList()
 
         var baseUrl = ""
         var fileIdx = -1
@@ -988,11 +1459,19 @@ object MultiplayerRomSyncManager {
         var romIdx = -1
         var cloneOfIdx = -1
 
-        var bestScore = 0
-        var bestFile = ""
-        var bestRom = ""
-        var bestTitle = ""
-        var bestFilename = ""
+        val topCandidates = ArrayList<ScoredCandidate>(limit + 1)
+
+        fun insertCandidate(cand: ScoredCandidate) {
+            val insertIdx = topCandidates.indexOfFirst { cand.score > it.score }
+            if (insertIdx >= 0) {
+                topCandidates.add(insertIdx, cand)
+                if (topCandidates.size > limit) {
+                    topCandidates.removeAt(topCandidates.lastIndex)
+                }
+            } else if (topCandidates.size < limit) {
+                topCandidates.add(cand)
+            }
+        }
 
         while (true) {
             cursor.skipWhitespace()
@@ -1119,26 +1598,27 @@ object MultiplayerRomSyncManager {
                                     }
                                 }
 
-                                if (score > 0 && !isClone) {
-                                    score += 2
-                                }
-
-                                if (score > bestScore) {
-                                    bestScore = score
-                                    bestFile = file
-                                    bestRom = rom
-                                    bestFilename = candidateName.substringAfterLast('/').ifBlank { "${room.gameName}.zip" }
-                                    bestTitle = resolvedTitle.ifBlank { bestFilename }
-                                    if (bestScore >= 102 && baseUrl.isNotEmpty()) {
-                                        return buildCatalogMatch(
-                                            candConsole = candConsole,
-                                            room = room,
-                                            baseUrl = baseUrl,
-                                            file = bestFile,
-                                            rom = bestRom,
-                                            title = bestTitle,
-                                            filename = bestFilename,
-                                            romsetWarning = warning,
+                                if (score > 0) {
+                                    val candRevision =
+                                        extractRevisionTag(candidateName).ifBlank { extractRevisionTag(resolvedTitle) }
+                                    if (targetRevision.isNotBlank()) {
+                                        score += if (candRevision == targetRevision) 6 else -4
+                                    } else if (candRevision.isNotBlank()) {
+                                        score -= 1
+                                    }
+                                    if (candidateName.contains("[!]")) score += 3
+                                    if (isNonStandardDump(candidateName) || isNonStandardDump(resolvedTitle)) score -= 12
+                                    if (!isClone) score += 2
+                                    if (score > 0) {
+                                        val cleanFilename = candidateName.substringAfterLast('/').ifBlank { "${room.gameName}.zip" }
+                                        insertCandidate(
+                                            ScoredCandidate(
+                                                score = score,
+                                                file = file,
+                                                rom = rom,
+                                                title = resolvedTitle.ifBlank { cleanFilename },
+                                                filename = cleanFilename,
+                                            ),
                                         )
                                     }
                                 }
@@ -1159,17 +1639,31 @@ object MultiplayerRomSyncManager {
         }
 
         checkActive()
-        if (bestScore <= 0) return null
-        return buildCatalogMatch(
-            candConsole = candConsole,
-            room = room,
-            baseUrl = baseUrl,
-            file = bestFile,
-            rom = bestRom,
-            title = bestTitle,
-            filename = bestFilename,
-            romsetWarning = warning,
-        )
+        if (topCandidates.isEmpty()) return emptyList()
+        return topCandidates.map { cand ->
+            buildCatalogMatch(
+                candConsole = candConsole,
+                room = room,
+                baseUrl = baseUrl,
+                file = cand.file,
+                rom = cand.rom,
+                title = cand.title,
+                filename = cand.filename,
+                romsetWarning = warning,
+            )
+        }
+    }
+
+    private fun extractRevisionTag(raw: String): String {
+        val m = Regex("\\((rev\\s*[a-z0-9.]+|v\\d+(?:\\.\\d+)*|prg\\s*\\d+)\\)", RegexOption.IGNORE_CASE).find(raw)
+        return m?.groupValues?.getOrNull(1)?.lowercase(Locale.ROOT)?.replace(Regex("\\s+"), "") ?: ""
+    }
+
+    private fun isNonStandardDump(raw: String): Boolean {
+        val lower = raw.lowercase(Locale.ROOT)
+        return "(beta" in lower || "(proto" in lower || "(sample" in lower || "(demo" in lower ||
+            "(hack" in lower || "(unl" in lower || "(pirate" in lower ||
+            "[b" in lower || "[t" in lower || "[h" in lower || "[o" in lower
     }
 
     private fun buildCatalogMatch(

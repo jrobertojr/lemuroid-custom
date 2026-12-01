@@ -18,7 +18,7 @@ fun rememberSafePreferenceIndexSettingState(
     defaultValue: String,
     preferences: SharedPreferences = PreferenceManager.getDefaultSharedPreferences(LocalContext.current),
 ): SafeIndexPreferenceSettingValueState {
-    return remember {
+    return remember(key, defaultValue) {
         SafeIndexPreferenceSettingValueState(preferences, key, values, defaultValue)
     }
 }
@@ -36,7 +36,7 @@ class SafeIndexPreferenceSettingValueState(
             _value = values[index]
             preferences.edit { putString(key, _value) }
         }
-        get() = values.indexOf(_value)
+        get() = values.indexOf(_value).let { if (it >= 0) it else values.indexOf(defaultValue).coerceAtLeast(0) }
 
     override fun reset() {
         value = values.indexOf(defaultValue)

@@ -5,6 +5,8 @@ import com.swordfish.lemuroid.lib.library.GameSystem
 import com.swordfish.lemuroid.lib.library.SystemID
 import com.swordfish.lemuroid.lib.library.db.entity.Game
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.cancelAndJoin
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -464,4 +466,249 @@ class MultiplayerRomSyncTest {
         assertNotNull("findMatchingLocalGameWithConfidence must match via alias", kofMatch)
         assertEquals(kofShortnameLocal.id, kofMatch!!.game.id)
     }
+
+    @Test
+    fun preDownloadCrcVerificationSelectsExactMatchingCandidateAndBlocksIncompatibleMismatch() =
+        runBlocking {
+            val catalogJson =
+                """
+                {
+                  "baseUrl": "https://example.invalid/snes/",
+                  "fields": ["file", "title", "region"],
+                  "games": [
+                    ["Super Mario World (U) (Beta).zip", "Super Mario World (U) (Beta)", "USA"],
+                    ["Super Mario World (U) [!].zip", "Super Mario World (U) [!]", "USA"],
+                    ["Super Mario World (U) (Rev 1).zip", "Super Mario World (U) (Rev 1)", "USA"],
+                    ["Super Mario World (E) [!].zip", "Super Mario World (E) [!]", "EUR"]
+                  ]
+                }
+                """.trimIndent()
+            val room =
+                testRoom(
+                    gameName = "Super Mario World (USA)",
+                    romVersionName = "Super Mario World (USA)",
+                    gameCrc = "B19ED489",
+                    coreName = "Snes9x",
+                    consoleId = "snes",
+                )
+            val candidates =
+                MultiplayerRomSyncManager.findCatalogCandidatesInJsonStream(
+                    reader = StringReader(catalogJson),
+                    candConsole = "snes",
+                    room = room,
+                    maxCandidates = 8,
+                )
+            assertTrue("Should collect multiple candidate revisions", candidates.size >= 3)
+            assertEquals("Clean [!] dump should rank ahead of Beta", "Super Mario World (U) [!].zip", candidates.first().filename)
+
+            // 1. When candidate #2 matches the room's exact CRC32, select it with EXACT_MATCH!
+            val exact =
+                MultiplayerRomSyncManager.resolveBestCatalogMatchByCrc(
+                    room = room,
+                    candidates = candidates,
+                    crcProbe = { cand ->
+                        when (cand.filename) {
+                            "Super Mario World (U) [!].zip" -> "11111111"
+                            "Super Mario World (U) (Rev 1).zip" -> "b19ed489"
+                            else -> "22222222"
+                        }
+                    },
+                )
+            assertNotNull(exact)
+            assertEquals(CatalogCrcVerification.EXACT_MATCH, exact!!.crcVerification)
+            assertEquals("Super Mario World (U) (Rev 1).zip", exact.filename)
+            assertEquals("B19ED489", exact.verifiedCrcHex)
+            assertEquals("B19ED489", exact.expectedRoomCrcHex)
+
+            // 2. When all probed candidates have different CRCs, report MISMATCH BEFORE downloading!
+            val mismatch =
+                MultiplayerRomSyncManager.resolveBestCatalogMatchByCrc(
+                    room = room,
+                    candidates = candidates,
+                    crcProbe = { "F5356488" },
+                )
+            assertNotNull(mismatch)
+            assertEquals(CatalogCrcVerification.MISMATCH, mismatch!!.crcVerification)
+            assertEquals("F5356488", mismatch.verifiedCrcHex)
+            assertEquals("B19ED489", mismatch.expectedRoomCrcHex)
+
+            // 3. When probe cannot verify (server down/no Range), report UNVERIFIED cleanly
+            val unverified =
+                MultiplayerRomSyncManager.resolveBestCatalogMatchByCrc(
+                    room = room,
+                    candidates = candidates,
+                    crcProbe = { null },
+                )
+            assertNotNull(unverified)
+            assertEquals(CatalogCrcVerification.UNVERIFIED, unverified!!.crcVerification)
+            assertEquals("B19ED489", unverified.expectedRoomCrcHex)
+        }
+
+    @Test
+    fun probeRemoteRomCrc32HexReadsZipCentralDirectoryViaHttpRangeAndParsesArchiveMetadata() =
+        runBlocking {
+            val romBytes = ByteArray(4096) { idx -> ((idx * 29 + 11) and 0xFF).toByte() }
+            val expectedInnerCrc = crcHex(romBytes)
+            val zipOut = java.io.ByteArrayOutputStream()
+            ZipOutputStream(zipOut).use { zos ->
+                zos.putNextEntry(ZipEntry("readme.txt"))
+                zos.write("ignore me".toByteArray(Charsets.UTF_8))
+                zos.closeEntry()
+                zos.putNextEntry(ZipEntry("Aladdin (USA).sfc"))
+                zos.write(romBytes)
+                zos.closeEntry()
+            }
+            val zipBytes = zipOut.toByteArray()
+
+            // Direct byte parser check
+            assertEquals(expectedInnerCrc, MultiplayerRomSyncManager.extractLargestRomCrcFromZipTail(zipBytes))
+
+            // Archive.org metadata parser check
+            val archiveMetaJson =
+                """
+                {
+                  "result": [
+                    {"name": "other.nes", "crc32": "11223344"},
+                    {"name": "Super Mario Bros. (World).nes", "crc32": "3337ec46"}
+                  ]
+                }
+                """.trimIndent()
+            assertEquals(
+                "3337EC46",
+                MultiplayerRomSyncManager.extractArchiveOrgFileCrcFromMetadata(
+                    StringReader(archiveMetaJson),
+                    "Super Mario Bros. (World).nes",
+                ),
+            )
+
+            // Live localhost HTTP Range 206 Partial Content server test
+            val server = ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"))
+            val stopped = AtomicBoolean(false)
+            val rangeObserved = AtomicBoolean(false)
+            val thread =
+                Thread {
+                    while (!stopped.get()) {
+                        val sock = runCatching { server.accept() }.getOrNull() ?: break
+                        sock.use { s ->
+                            val reader = s.getInputStream().bufferedReader(Charsets.ISO_8859_1)
+                            var line = reader.readLine()
+                            var rangeHeader = ""
+                            while (!line.isNullOrEmpty()) {
+                                if (line.startsWith("Range:", ignoreCase = true)) {
+                                    rangeHeader = line.substringAfter(':').trim()
+                                    rangeObserved.set(true)
+                                }
+                                line = reader.readLine()
+                            }
+                            val body =
+                                if (rangeHeader.startsWith("bytes=-")) {
+                                    val suffix = rangeHeader.removePrefix("bytes=-").toIntOrNull() ?: zipBytes.size
+                                    val start = (zipBytes.size - suffix).coerceAtLeast(0)
+                                    zipBytes.copyOfRange(start, zipBytes.size)
+                                } else {
+                                    zipBytes.copyOfRange(0, minOf(512, zipBytes.size))
+                                }
+                            val out = s.getOutputStream()
+                            val respHeader =
+                                "HTTP/1.1 206 Partial Content\r\n" +
+                                    "Content-Length: ${body.size}\r\n" +
+                                    "Connection: close\r\n\r\n"
+                            out.write(respHeader.toByteArray(Charsets.ISO_8859_1))
+                            out.write(body)
+                            out.flush()
+                        }
+                    }
+                }.apply {
+                    isDaemon = true
+                    start()
+                }
+            try {
+                val probed =
+                    MultiplayerRomSyncManager.probeRemoteRomCrc32Hex(
+                        downloadUrl = "http://127.0.0.1:${server.localPort}/Aladdin%20(USA).zip",
+                        isArcade = false,
+                        timeoutMs = 2000,
+                    )
+                assertTrue("Expected HTTP Range request to be sent", rangeObserved.get())
+                assertEquals(expectedInnerCrc, probed)
+            } finally {
+                stopped.set(true)
+                runCatching { server.close() }
+                thread.join(1000L)
+            }
+        }
+    @Test
+    fun remoteConsoleZipNeverFallsBackToOuterContainerCrc() = runBlocking {
+        var fileProbes = 0
+        val consoleCrc = MultiplayerRomSyncManager.resolveRemoteRomCrcIdentity(
+            downloadUrl = "https://archive.org/download/item/game.zip", isArcade = false,
+            zipProbe = { null }, fileProbe = { fileProbes++; "AABBCCDD" },
+        )
+        assertNull(consoleCrc)
+        assertEquals(0, fileProbes)
+        val arcadeCrc = MultiplayerRomSyncManager.resolveRemoteRomCrcIdentity(
+            downloadUrl = "https://archive.org/download/item/game.zip", isArcade = true,
+            zipProbe = { throw AssertionError("Arcade identity must use the container") },
+            fileProbe = { "AABBCCDD" },
+        )
+        assertEquals("AABBCCDD", arcadeCrc)
+        assertNull(MultiplayerRomSyncManager.resolveRemoteRomCrcIdentity(
+            downloadUrl = "https://archive.org/download/item/game.chd", isArcade = false,
+            zipProbe = { "AABBCCDD" }, fileProbe = { throw AssertionError("Disc identity must stay unknown") },
+        ))
+    }
+
+    @Test
+    fun incompleteCatalogEvidenceDoesNotBlockUnknownOrUnprobedCandidates() = runBlocking {
+        val room = testRoom("Example", gameCrc = "AABBCCDD")
+        val candidates = (1..8).map { CatalogRomMatch("snes", "Example", "$it.zip", "https://example.invalid/$it.zip") }
+        val mixed = MultiplayerRomSyncManager.resolveBestCatalogMatchByCrc(room, candidates.take(2)) {
+            if (it.filename == "1.zip") "11111111" else null
+        }
+        assertEquals(CatalogCrcVerification.UNVERIFIED, mixed?.crcVerification)
+        assertEquals("2.zip", mixed?.filename)
+        val limited = MultiplayerRomSyncManager.resolveBestCatalogMatchByCrc(room, candidates) { "11111111" }
+        assertEquals(CatalogCrcVerification.UNVERIFIED, limited?.crcVerification)
+        assertEquals("7.zip", limited?.filename)
+        val allDifferent = MultiplayerRomSyncManager.resolveBestCatalogMatchByCrc(room, candidates.take(2)) { "11111111" }
+        assertEquals(CatalogCrcVerification.MISMATCH, allDifferent?.crcVerification)
+    }
+
+    @Test
+    fun zipIdentityRequiresTheWholeCentralDirectoryRatherThanTheLastVisibleMember() {
+        val output = java.io.ByteArrayOutputStream()
+        ZipOutputStream(output).use { zip ->
+            zip.putNextEntry(ZipEntry("largest.sfc")); zip.write(ByteArray(8192) { 7 }); zip.closeEntry()
+            repeat(100) { index ->
+                zip.putNextEntry(ZipEntry("metadata_" + index + "_" + "x".repeat(80) + ".txt"))
+                zip.write(1); zip.closeEntry()
+            }
+            zip.putNextEntry(ZipEntry("small.sfc")); zip.write(ByteArray(10) { 3 }); zip.closeEntry()
+        }
+        val bytes = output.toByteArray()
+        val suffix = bytes.takeLast(4096).toByteArray()
+        assertNull("Partial directory cannot prove the largest member", MultiplayerRomSyncManager.extractLargestRomCrcFromZipTail(suffix))
+        assertEquals(crcHex(ByteArray(8192) { 7 }), MultiplayerRomSyncManager.extractLargestRomCrcFromZipTail(bytes))
+        assertNull(MultiplayerRomSyncManager.extractLargestRomCrcFromZipTail(bytes.copyOf(bytes.size - 1)))
+        assertNull(MultiplayerRomSyncManager.extractLargestRomCrcFromZipTail(byteArrayOf(1, 2)))
+    }
+
+    @Test
+    fun cancellingRemoteVerificationDoesNotConvertCancellationIntoAnUnverifiedDownloadOffer() = runBlocking {
+        val started = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var returnedOffer = false
+        val job = launch {
+            MultiplayerRomSyncManager.resolveBestCatalogMatchByCrc(
+                room = testRoom("Example", gameCrc = "AABBCCDD"),
+                candidates = listOf(CatalogRomMatch("snes", "Example", "game.zip", "https://example.invalid/game.zip")),
+                crcProbe = { started.complete(Unit); kotlinx.coroutines.awaitCancellation() },
+            )
+            returnedOffer = true
+        }
+        started.await()
+        job.cancelAndJoin()
+        assertTrue(job.isCancelled)
+        assertFalse(returnedOffer)
+    }
+
 }

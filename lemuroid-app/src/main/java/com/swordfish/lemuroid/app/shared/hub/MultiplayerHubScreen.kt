@@ -231,6 +231,9 @@ fun MultiplayerHubScreen(
     // Modals & async jobs
     var pendingDownloadRoom by remember { mutableStateOf<MultiplayerRoom?>(null) }
     var pendingCatalogMatch by remember { mutableStateOf<CatalogRomMatch?>(null) }
+    var pendingLocalMismatchNotice by remember { mutableStateOf<String?>(null) }
+    var pendingJoinIntent by remember { mutableStateOf<Any?>(null) }
+    var pendingJoinServer by remember { mutableStateOf<MultiplayerServerPreset?>(null) }
     var isSearchingCatalog by remember { mutableStateOf(false) }
     var downloadProgress by remember { mutableStateOf<RomDownloadProgress?>(null) }
     var recentlyDownloadedRoom by remember { mutableStateOf<MultiplayerRoom?>(null) }
@@ -378,6 +381,13 @@ fun MultiplayerHubScreen(
     var presetPingJob by remember { mutableStateOf<Job?>(null) }
     var catalogJob by remember { mutableStateOf<Job?>(null) }
     var downloadJob by remember { mutableStateOf<Job?>(null) }
+
+    LaunchedEffect(anyModalOpen, activeTab, activeServer) {
+        if (pendingJoinIntent != null && (anyModalOpen || activeTab != MultiplayerTab.ROOMS || activeServer != pendingJoinServer)) {
+            pendingJoinIntent = null
+            catalogJob?.cancel()
+        }
+    }
 
     LaunchedEffect(anyModalOpen, activeTab) {
         if (!anyModalOpen && isTvMode) {
@@ -558,6 +568,7 @@ fun MultiplayerHubScreen(
         room: MultiplayerRoom,
         providedPassword: String? = null,
     ) {
+        if (pendingJoinIntent != null) { pendingJoinIntent = null; catalogJob?.cancel() }
         if (room.protocol == MultiplayerProtocol.RETROARCH && MultiplayerRomSyncManager.connectionTargetForRoom(room) == null) {
             statusBanner = "Sala sem endereço de conexão válido. Atualize a lista ou peça ao anfitrião para revisar a rede/relay."
             return
@@ -585,13 +596,7 @@ fun MultiplayerHubScreen(
             statusBanner = "Núcleo incompatível com a arquitetura deste aplicativo: ${room.coreName}."
             return
         }
-        val compatibleGames = localGames.filter { MultiplayerRomSyncManager.supportsRoomCoreForGame(room, it, processAbis) }
-        val localMatch = MultiplayerRomSyncManager.findMatchingLocalGame(compatibleGames, room)
-        if (localMatch == null && MultiplayerRomSyncManager.findMatchingLocalGame(localGames, room) != null) {
-            statusBanner = "Núcleo incompatível: ${room.coreName} não está disponível para o sistema da ROM local."
-            return
-        }
-        if (localMatch != null) {
+        fun launchMatchedLocalGame(localMatch: Game) {
             val token =
                 com.swordfish.lemuroid.app.shared.game.GameLauncher.stageMultiplayerSession(
                     gameId = localMatch.id,
@@ -622,6 +627,79 @@ fun MultiplayerHubScreen(
                 )
             statusBanner = "Conectando à sala de ${room.hostName}..."
             onLaunchGame(localMatch, token)
+        }
+
+        fun openCatalogLookupForRoom(localMismatchNotice: String? = null) {
+            pendingDownloadRoom = room
+            pendingCatalogMatch = null
+            pendingLocalMismatchNotice = localMismatchNotice
+            isSearchingCatalog = true
+            catalogJob?.cancel()
+            catalogJob =
+                scope.launch {
+                    val match = MultiplayerRomSyncManager.findCatalogMatch(context, room)
+                    if (pendingDownloadRoom?.id == room.id) {
+                        pendingCatalogMatch = match
+                        isSearchingCatalog = false
+                    }
+                }
+        }
+
+        val compatibleGames = localGames.filter { MultiplayerRomSyncManager.supportsRoomCoreForGame(room, it, processAbis) }
+        val localMatch = MultiplayerRomSyncManager.findMatchingLocalGame(compatibleGames, room)
+        if (localMatch == null && MultiplayerRomSyncManager.findMatchingLocalGame(localGames, room) != null) {
+            statusBanner = "Núcleo incompatível: ${room.coreName} não está disponível para o sistema da ROM local."
+            return
+        }
+        if (localMatch != null) {
+            val hasValidRoomCrc = MultiplayerRomSyncManager.normalizeValidCrc(room.gameCrc) != null
+            if (!hasValidRoomCrc || room.protocol != MultiplayerProtocol.RETROARCH) {
+                launchMatchedLocalGame(localMatch)
+                return
+            }
+            statusBanner = "Verificando versão exata (CRC) da ROM local..."
+            catalogJob?.cancel()
+            val intent = Any()
+            pendingJoinServer = activeServer
+            pendingJoinIntent = intent
+            val requestedServer = activeServer
+            val requestedTab = activeTab
+            val requestedSelection = selectedRowIndex
+            val requestedSearch = roomSearchQuery
+            val requestedQuickFilter = roomQuickFilter
+            val requestedConsoleFilter = roomConsoleFilter
+            val requestedSort = sortByLowestPing
+            catalogJob =
+                scope.launch {
+                    val resolution =
+                        MultiplayerRomSyncManager.resolveVerifiedLocalGameForRoom(
+                            context = context,
+                            localGames = compatibleGames,
+                            room = room,
+                        )
+                    // Reading a large ROM must not commit an abandoned selection or launch beneath a modal.
+                    val modalNow = pendingPasswordRoom != null || pendingDownloadRoom != null || showDirectIpModal ||
+                        showNicknameModal || showCreateOptionsModal || showNavigationMenu
+                    if (pendingJoinIntent !== intent || activeServer != requestedServer || activeTab != requestedTab ||
+                        activeTab != MultiplayerTab.ROOMS || selectedRowIndex != requestedSelection ||
+                        roomSearchQuery != requestedSearch || roomQuickFilter != requestedQuickFilter ||
+                        roomConsoleFilter != requestedConsoleFilter || sortByLowestPing != requestedSort ||
+                        modalNow || rooms.none { it == room }
+                    ) return@launch
+                    pendingJoinIntent = null
+                    if (resolution.match != null) {
+                        launchMatchedLocalGame(resolution.match.game)
+                    } else if (resolution.mismatchedLocalGame != null) {
+                        val mismatch = resolution.mismatchedLocalGame
+                        openCatalogLookupForRoom(
+                            localMismatchNotice =
+                                "Sua ROM local («${mismatch.fileName}», CRC ${resolution.mismatchedLocalCrcHex}) " +
+                                    "é de outra versão. A sala exige CRC ${resolution.expectedRoomCrcHex}.",
+                        )
+                    } else {
+                        openCatalogLookupForRoom()
+                    }
+                }
             return
         }
         if (room.id in recentlyDownloadedRoomIds) {
@@ -630,21 +708,11 @@ fun MultiplayerHubScreen(
             statusBanner = "Finalizando indexação da ROM baixada... aguarde um instante e tente novamente."
             return
         }
-        pendingDownloadRoom = room
-        pendingCatalogMatch = null
-        isSearchingCatalog = true
-        catalogJob?.cancel()
-        catalogJob =
-            scope.launch {
-                val match = MultiplayerRomSyncManager.findCatalogMatch(context, room)
-                if (pendingDownloadRoom?.id == room.id) {
-                    pendingCatalogMatch = match
-                    isSearchingCatalog = false
-                }
-            }
+        openCatalogLookupForRoom()
     }
 
     fun handleCreateRoom(game: Game) {
+        if (pendingJoinIntent != null) { pendingJoinIntent = null; catalogJob?.cancel() }
         val isKaillera = activeServer.isKailleraPreset()
         val isPpssppAdhoc = activeServer.isPpssppPreset()
         val isDirectIp = activeServer == MultiplayerServerPreset.DIRECT_IP
@@ -721,6 +789,7 @@ fun MultiplayerHubScreen(
         if (downloadJob?.isActive == true) return
         pendingDownloadRoom = null
         pendingCatalogMatch = null
+        pendingLocalMismatchNotice = null
         downloadJob =
             scope.launch {
                 downloadProgress = RomDownloadProgress(match.filename, 0L, 0L, "Preparando download...")
@@ -806,6 +875,15 @@ fun MultiplayerHubScreen(
                     if (anyModalOpen) return@onPreviewKeyEvent false
 
                     val code = ev.nativeKeyEvent.keyCode
+                    if (pendingJoinIntent != null && ev.type == KeyEventType.KeyDown && code in setOf(
+                            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_UP,
+                            KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_BUTTON_B,
+                            KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_MENU,
+                            KeyEvent.KEYCODE_BUTTON_START,
+                        )) {
+                        pendingJoinIntent = null
+                        catalogJob?.cancel()
+                    }
                     val focusDirection = when (code) {
                         KeyEvent.KEYCODE_DPAD_LEFT -> FocusDirection.Left
                         KeyEvent.KEYCODE_DPAD_RIGHT -> FocusDirection.Right
@@ -1046,6 +1124,7 @@ fun MultiplayerHubScreen(
                     onChangeCreateSearchQuery = { createSearchQuery = it },
                     onOpenCreateOptions = { showCreateOptionsModal = true },
                     onOpenNicknameModal = { showNicknameModal = true },
+                    onInspectRoom = { if (pendingJoinIntent != null) { pendingJoinIntent = null; catalogJob?.cancel() } },
                     onConfirmRoom = { handleSelectRoom(it) },
                     onConfirmCreate = { handleCreateRoom(it) },
                     onActivateServer = { chooseServer(it) },
@@ -1164,11 +1243,13 @@ fun MultiplayerHubScreen(
                 visuals = visuals,
                 isSearchingCatalog = isSearchingCatalog,
                 catalogMatch = pendingCatalogMatch,
+                localMismatchNotice = pendingLocalMismatchNotice,
                 onConfirmDownload = { match -> startRomVersionDownload(room, match) },
                 onDismiss = {
                     catalogJob?.cancel()
                     pendingDownloadRoom = null
                     pendingCatalogMatch = null
+                    pendingLocalMismatchNotice = null
                 },
             )
         }
@@ -2036,6 +2117,7 @@ private fun MultiplayerMobileTouchLayout(
     onChangeCreateSearchQuery: (String) -> Unit,
     onOpenCreateOptions: () -> Unit,
     onOpenNicknameModal: () -> Unit,
+    onInspectRoom: () -> Unit,
     onConfirmRoom: (MultiplayerRoom) -> Unit,
     onConfirmCreate: (Game) -> Unit,
     onActivateServer: (MultiplayerServerPreset) -> Unit,
@@ -2199,7 +2281,7 @@ private fun MultiplayerMobileTouchLayout(
                                     actionLabel = if (expandedRoomId == room.id) "Ocultar" else "Detalhes",
                                     accent = if (hasExact) visuals.accent else visuals.secondaryAccent,
                                     surface = visuals.cardSurface,
-                                    onClick = { expandedRoomId = if (expandedRoomId == room.id) null else room.id },
+                                    onClick = { onInspectRoom(); expandedRoomId = if (expandedRoomId == room.id) null else room.id },
                                 )
                                 if (expandedRoomId == room.id) {
                                     Surface(color = Color(0xDD101827), shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, visuals.accent)) {
@@ -3556,12 +3638,15 @@ private fun MultiplayerVersionConfirmModal(
     visuals: HubThemeVisuals,
     isSearchingCatalog: Boolean,
     catalogMatch: CatalogRomMatch?,
+    localMismatchNotice: String? = null,
     onConfirmDownload: (CatalogRomMatch) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val systemLabel = room.consoleId.uppercase(Locale.ROOT)
     val folderName = catalogMatch?.let { HubConfigManager.mapConsoleToFolderName(it.consoleId) }.orEmpty()
     val primaryActionFocus = remember { FocusRequester() }
+    val isCrcMismatch = catalogMatch?.crcVerification == CatalogCrcVerification.MISMATCH
+    val isCrcExact = catalogMatch?.crcVerification == CatalogCrcVerification.EXACT_MATCH
 
     LaunchedEffect(isSearchingCatalog, catalogMatch) {
         if (!isSearchingCatalog) {
@@ -3584,13 +3669,17 @@ private fun MultiplayerVersionConfirmModal(
                         .fillMaxWidth(0.84f)
                         .clip(RoundedCornerShape(12.dp))
                         .background(Color(0xF5111827))
-                        .border(1.5.dp, visuals.accent, RoundedCornerShape(12.dp))
+                        .border(1.5.dp, if (isCrcMismatch) Color(0xFFEF4444) else visuals.accent, RoundedCornerShape(12.dp))
                         .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
-                    "JOGO NÃO LOCALIZADO NA BIBLIOTECA",
-                    color = visuals.accent,
+                    when {
+                        isCrcMismatch -> "VERSÃO INCOMPATÍVEL COM A SALA"
+                        !localMismatchNotice.isNullOrBlank() -> "OUTRA VERSÃO DA ROM NECESSÁRIA"
+                        else -> "JOGO NÃO LOCALIZADO NA BIBLIOTECA"
+                    },
+                    color = if (isCrcMismatch) Color(0xFFFCA5A5) else visuals.accent,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Black,
                 )
@@ -3600,6 +3689,14 @@ private fun MultiplayerVersionConfirmModal(
                     fontSize = 13.sp,
                     lineHeight = 18.sp,
                 )
+                if (!localMismatchNotice.isNullOrBlank()) {
+                    Text(
+                        text = localMismatchNotice,
+                        color = Color(0xFFFDE68A),
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                    )
+                }
                 if (isSearchingCatalog) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -3611,12 +3708,88 @@ private fun MultiplayerVersionConfirmModal(
                             strokeWidth = 2.dp,
                         )
                         Text(
-                            "Verificando versão no catálogo da Locadora...",
+                            "Verificando versão exata (CRC) no catálogo da Locadora...",
                             color = Color(0xFF94A3B8),
                             fontSize = 12.sp,
                         )
                     }
+                } else if (catalogMatch != null && isCrcMismatch) {
+                    Surface(
+                        color = Color(0x447F1D1D),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, Color(0xFFEF4444)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Warning,
+                                contentDescription = null,
+                                tint = Color(0xFFFCA5A5),
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Text(
+                                text =
+                                    "O catálogo integrado só possui outra versão/revisão («${catalogMatch.filename}», " +
+                                        "CRC ${catalogMatch.verifiedCrcHex}), mas esta sala exige CRC ${catalogMatch.expectedRoomCrcHex}. " +
+                                        "O download foi bloqueado para evitar baixar um arquivo incompatível.",
+                                color = Color(0xFFFECACA),
+                                fontSize = 12.sp,
+                                lineHeight = 17.sp,
+                            )
+                        }
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        ModalActionButton(
+                            label = "FECHAR",
+                            primary = true,
+                            accent = visuals.accent,
+                            focusRequester = primaryActionFocus,
+                            onClick = onDismiss,
+                        )
+                    }
                 } else if (catalogMatch != null) {
+                    if (isCrcExact) {
+                        Surface(
+                            color = Color(0x33065F46),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, Color(0xFF10B981)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text =
+                                    if (catalogMatch.isDirectFromHost) {
+                                        "✓ Cópia exata enviada diretamente pelo anfitrião."
+                                    } else {
+                                        "✓ Versão exata confirmada (CRC ${catalogMatch.verifiedCrcHex}) — compatível com a sala!"
+                                    },
+                                color = Color(0xFFA7F3D0),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(10.dp),
+                            )
+                        }
+                    } else if (catalogMatch.expectedRoomCrcHex.isNotBlank()) {
+                        Surface(
+                            color = Color(0x4478350F),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, Color(0xFFF59E0B)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text =
+                                    "Não foi possível confirmar o CRC (${catalogMatch.expectedRoomCrcHex}) no servidor antes do download. " +
+                                        "A versão encontrada pode divergir da sala.",
+                                color = Color(0xFFFDE68A),
+                                fontSize = 11.5.sp,
+                                lineHeight = 16.sp,
+                                modifier = Modifier.padding(10.dp),
+                            )
+                        }
+                    }
                     Text(
                         text =
                             if (catalogMatch.isDirectFromHost) {

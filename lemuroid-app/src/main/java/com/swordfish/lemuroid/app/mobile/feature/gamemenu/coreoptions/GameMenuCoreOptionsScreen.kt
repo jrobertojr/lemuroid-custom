@@ -23,6 +23,7 @@ import com.swordfish.lemuroid.app.utils.android.settings.LemuroidSettingsSwitch
 import com.swordfish.lemuroid.app.utils.android.settings.booleanPreferenceState
 import com.swordfish.lemuroid.app.utils.android.settings.indexPreferenceState
 import com.swordfish.lemuroid.lib.core.CoreVariablesManager
+import com.swordfish.lemuroid.lib.preferences.SharedPreferencesHelper
 
 @Composable
 fun GameMenuCoreOptionsScreen(
@@ -96,22 +97,35 @@ private fun ControllersOptions(
         return
     }
 
+    val preferences = remember(context) { SharedPreferencesHelper.getSharedPreferences(context) }
+
     LemuroidSettingsGroup(
         title = { Text(text = stringResource(R.string.core_settings_category_controllers)) },
     ) {
         visibleControllers.forEach { (port, controllerConfigs) ->
+            val configs = controllerConfigs!!
+            val defaultName =
+                ControllerConfigsManager.getDefaultControllerName(
+                    preferences = preferences,
+                    systemId = gameMenuRequest.game.systemId,
+                    coreID = gameMenuRequest.coreConfig.coreID,
+                    port = port,
+                    controllers = configs,
+                    game = gameMenuRequest.game,
+                )
             LemuroidSettingsList(
                 title = { Text(text = context.getString(R.string.core_settings_controller, (port + 1).toString())) },
-                items = controllerConfigs!!.map { stringResource(id = it.displayName) },
+                items = configs.map { stringResource(id = it.displayName) },
                 state =
                     indexPreferenceState(
                         ControllerConfigsManager.getSharedPreferencesId(
                             gameMenuRequest.game.systemId,
                             gameMenuRequest.coreConfig.coreID,
                             port,
+                            gameMenuRequest.game,
                         ),
-                        controllerConfigs.map { it.name }.first(),
-                        controllerConfigs.map { it.name },
+                        defaultName,
+                        configs.map { it.name },
                     ),
             )
         }
