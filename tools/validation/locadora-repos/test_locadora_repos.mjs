@@ -91,6 +91,8 @@ globalThis.fetch = async (url, opts) => {
 const {
   loadConsoles,
   loadConsoleGames,
+  loadConsoleGamesProgressive,
+  getDownloadUrl,
   invalidateCatalogCache,
   resolveDownloadTarget,
   getArtUrls,
@@ -111,7 +113,16 @@ const {
   matchLocalRom,
   syncLocalLibrary,
   getUnifiedLibrary,
+  deleteLocalRom,
 } = await import("../../../lemuroid-app/src/main/assets/locadoura/js/library-sync.js");
+
+const quietBuiltIns = { bundled: true, "homebrew-hub": false, "universal-db": false,
+  "pspdev-homebrew": false, "ppsspp-store": false, "libretro-buildbot": false,
+  "ia-dos-shareware": false, "freedos-games": false, "pouet-dos": false };
+function deferred() { let resolve; const promise = new Promise((r) => { resolve = r; }); return {promise, resolve}; }
+function repoResponse(title, file = "demo.sfc", baseUrl = "https://roms.example/") {
+  return {ok:true,status:200,json:async()=>({baseUrl,fields:["title","file"],games:[[title,file]]})};
+}
 
 describe("Locadora Multi-Repository & Catalog Test Suite", () => {
   beforeEach(() => {
@@ -590,4 +601,69 @@ describe("Locadora Multi-Repository & Catalog Test Suite", () => {
       )
     );
   });
+
+  test("9. bundled catalog is usable before slow sources; concurrent listeners share one request", async () => {
+    const gate=deferred(), first=deferred(); let requests=0, settled=false;
+    nativeMocks.getRepoConfig=async()=>({enabledBuiltIns:quietBuiltIns, customSources:[{id:"slow",type:"repo_json",name:"Slow",baseUrl:"https://slow.example/progressive.json",consoleId:"snes"}]});
+    mockFetchRegistry.set("https://slow.example/progressive.json",async()=>{requests++;await gate.promise;return repoResponse("External demo");});
+    const updates=[];
+    const loading=loadConsoleGamesProgressive("snes",b=>{updates.push(b);if(b.games.length) first.resolve(b);}).then(b=>{settled=true;return b;});
+    const bundled=await first.promise;
+    assert.ok(bundled.games.length>=954);
+    assert.equal(bundled.loadingSources,true);
+    assert.equal(settled,false,"Remote source must not hold local games hostage");
+    const retained=bundled.games[0], url=getDownloadUrl("snes",retained);
+    assert.match(url,/^https?:\/\//);
+    const joined=[];const joining=loadConsoleGamesProgressive("snes",b=>joined.push(b));
+    for(const cid of ["nes","gba","gb","gbc","n64"]) await loadConsoleGames(cid);
+    assert.equal(getDownloadUrl("snes",retained),url,"Cache eviction must not destroy bundled download URLs");
+    gate.resolve();const final=await loading;await joining;
+    assert.equal(requests,1);
+    assert.equal(final.loadingSources,false);
+    assert.ok(final.games.some(g=>g.title==="External demo"));
+    assert.equal(updates.at(-1),final);
+    assert.equal(updates.at(-2).games.at(-1), final.games.at(-1), "Unchanged external cards keep object identity across final publication");
+    assert.equal(joined.at(-1),final);
+  });
+
+  test("10. invalidation prevents an old in-flight response from repopulating the current cache", async () => {
+    const gate=deferred(), first=deferred();let updates=0;
+    nativeMocks.getRepoConfig=async()=>({enabledBuiltIns:quietBuiltIns,customSources:[{id:"old",type:"repo_json",baseUrl:"https://old.example/catalog.json",consoleId:"snes"}]});
+    mockFetchRegistry.set("https://old.example/catalog.json",async()=>{await gate.promise;return repoResponse("Old remote");});
+    const old=loadConsoleGamesProgressive("snes",b=>{updates++;first.resolve(b);});
+    await first.promise;
+    invalidateCatalogCache();const delivered=updates;
+    nativeMocks.getRepoConfig=async()=>({enabledBuiltIns:{...quietBuiltIns,bundled:false},customSources:[{id:"new",type:"repo_json",baseUrl:"https://new.example/catalog.json",consoleId:"snes"}]});
+    mockFetchRegistry.set("https://new.example/catalog.json",async()=>repoResponse("New remote"));
+    const fresh=await loadConsoleGames("snes");
+    gate.resolve();await old;
+    assert.equal(updates,delivered,"Obsolete subscriptions must stop publishing");
+    assert.equal(await loadConsoleGames("snes"),fresh);
+    assert.deepEqual(fresh.games.map(g=>g.title),["New remote"]);
+  });
+
+  test("11. fast sources publish before slow ones while configured priority wins final deduplication", async () => {
+    const gate=deferred(), fast=deferred();
+    nativeMocks.getRepoConfig=async()=>({enabledBuiltIns:{...quietBuiltIns,bundled:false},customSources:[
+      {id:"preferred",type:"repo_json",baseUrl:"https://priority.example/catalog.json",consoleId:"snes"},
+      {id:"fast",type:"repo_json",baseUrl:"https://fast.example/catalog.json",consoleId:"snes"}]});
+    mockFetchRegistry.set("https://priority.example/catalog.json",async()=>{await gate.promise;return repoResponse("Preferred","same.sfc");});
+    mockFetchRegistry.set("https://fast.example/catalog.json",async()=>repoResponse("Fast","same.sfc"));
+    const loading=loadConsoleGamesProgressive("snes",b=>{if(b.games.some(g=>g.title==="Fast"))fast.resolve(b);});
+    const early=await fast.promise;
+    assert.equal(early.loadingSources,true);
+    gate.resolve();const final=await loading;
+    assert.equal(final.games.length,1);assert.equal(final.games[0].title,"Preferred");
+  });
+
+  test("12. completed download and deletion invalidate positive and negative local-match caches", async () => {
+    const game={title:"Paging Probe Unique",file:"Paging Probe Unique.sfc"};
+    assert.equal(matchLocalRom("snes",game),null);
+    registerLocalFile("snes",game.file,123,"content://probe/file","content://probe/tree");
+    assert.equal(matchLocalRom("snes",game)?.localName,game.file);
+    nativeMocks.deleteLocalFile=async()=>({deleted:true});
+    assert.equal(await deleteLocalRom("snes",matchLocalRom("snes",game)),true);
+    assert.equal(matchLocalRom("snes",game),null);
+  });
+
 });

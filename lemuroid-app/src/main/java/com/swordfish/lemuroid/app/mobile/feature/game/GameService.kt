@@ -24,9 +24,12 @@ class GameService : DaggerService() {
 
     override fun onCreate() {
         super.onCreate()
+        serviceRunning = true
+        terminationRequested = false
         serviceScope.launch {
             awaitTermination()
             withContext(Dispatchers.Main) {
+                serviceRunning = false
                 ServiceCompat.stopForeground(this@GameService, ServiceCompat.STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 exitProcess(0)
@@ -61,6 +64,7 @@ class GameService : DaggerService() {
     }
 
     override fun onDestroy() {
+        serviceRunning = false
         serviceScope.cancel()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         hideNotification()
@@ -76,6 +80,12 @@ class GameService : DaggerService() {
 
         private val tasks = Channel<GameProcessTask>(capacity = Channel.BUFFERED)
 
+        @Volatile
+        private var serviceRunning = false
+
+        @Volatile
+        private var terminationRequested = false
+
         fun startService(
             context: Context,
             gameActivityIntent: Intent,
@@ -87,12 +97,28 @@ class GameService : DaggerService() {
             )
         }
 
-        fun schedule(task: suspend () -> Unit) {
+        fun schedule(task: suspend () -> Unit): Boolean {
             val result = tasks.trySend(GameProcessTask(task = task))
             Timber.i("GameService.schedule sent=%s", result.isSuccess)
+            return result.isSuccess
+        }
+
+        fun scheduleIfRunning(task: suspend () -> Unit): Boolean {
+            if (!serviceRunning || terminationRequested) {
+                Timber.w(
+                    "GameService.scheduleIfRunning skipped running=%s terminating=%s",
+                    serviceRunning,
+                    terminationRequested,
+                )
+                return false
+            }
+            val result = tasks.trySend(GameProcessTask(task = task))
+            Timber.i("GameService.scheduleIfRunning sent=%s", result.isSuccess)
+            return result.isSuccess
         }
 
         fun requestTermination() {
+            terminationRequested = true
             val result = tasks.trySend(GameProcessTask(terminate = true))
             Timber.i("GameService.requestTermination sent=%s", result.isSuccess)
         }

@@ -32,15 +32,50 @@ function putWithEviction(cache, key, value) {
 
 const consoleDataCache = new Map();
 const consoleDataPromises = new Map();
+const consolePartialData = new Map();
+const consoleProgressListeners = new Map();
+let catalogGeneration = 0;
+
+function publishConsoleProgress(consoleId, bundle, generation) {
+  if (generation !== catalogGeneration) return;
+  putWithEviction(consolePartialData, consoleId, bundle);
+  for (const cb of consoleProgressListeners.get(consoleId) || []) {
+    try { cb(bundle); } catch (_) { /* A view cannot break catalog loading. */ }
+  }
+}
+
+/** Emits available data before slow sources finish; the returned promise is the final bundle. */
+export function loadConsoleGamesProgressive(consoleId, onUpdate) {
+  if (typeof onUpdate !== "function") return loadConsoleGames(consoleId);
+  const cached = consoleDataCache.get(consoleId) || consolePartialData.get(consoleId);
+  let listeners = consoleProgressListeners.get(consoleId);
+  if (!listeners) {
+    listeners = new Set();
+    consoleProgressListeners.set(consoleId, listeners);
+  }
+  listeners.add(onUpdate);
+  if (cached) {
+    try { onUpdate(cached); } catch (_) { /* UI isolation */ }
+  }
+  return loadConsoleGames(consoleId).finally(() => {
+    listeners.delete(onUpdate);
+    if (!listeners.size && consoleProgressListeners.get(consoleId) === listeners) {
+      consoleProgressListeners.delete(consoleId);
+    }
+  });
+}
 
 const artCache = new Map();
 const artPromises = new Map();
 
 export function invalidateCatalogCache() {
+  catalogGeneration += 1;
   consolesCache = null;
   consolesPromise = null;
   consoleDataCache.clear();
   consoleDataPromises.clear();
+  consolePartialData.clear();
+  consoleProgressListeners.clear();
   artCache.clear();
   artPromises.clear();
 }
@@ -94,6 +129,7 @@ export async function loadConsoles() {
   if (consolesCache) return consolesCache;
   if (consolesPromise) return consolesPromise;
 
+  const generation = catalogGeneration;
   consolesPromise = (async () => {
     try {
       const config = await getRepoConfigSafe();
@@ -181,10 +217,10 @@ export async function loadConsoles() {
         }
       }
 
-      consolesCache = result;
-      return consolesCache;
+      if (generation === catalogGeneration) consolesCache = result;
+      return result;
     } finally {
-      consolesPromise = null;
+      if (generation === catalogGeneration) consolesPromise = null;
     }
   })();
 
@@ -211,6 +247,7 @@ export async function loadConsoleGames(consoleId) {
     return consoleDataPromises.get(consoleId);
   }
 
+  const generation = catalogGeneration;
   const promise = (async () => {
     try {
       const consoles = await loadConsoles();
@@ -237,49 +274,63 @@ export async function loadConsoleGames(consoleId) {
           baseUrl = String(raw.baseUrl || "");
           libretroRepo = raw.libretroRepo || libretroRepo;
           bundledGames = hydrateGames(fields, raw.games, consoleId);
+          // Download links remain valid if another console evicts the four-entry cache.
+          for (const game of bundledGames) if (game) game._baseUrl = baseUrl;
         } catch {
           // No bundled file for this console (e.g. PSP, 3DS, DOS)
         }
       }
 
-      // 2. Load external games from active connectors
+      const preparedExternalGames = new WeakMap();
+      function mergeGames(externalGames) {
+        const games = [...bundledGames];
+        const seenKeys = new Set();
+        const isMame = isMameConsole(consoleId);
+
+        for (const bg of bundledGames) {
+          const k = isMame ? bg.rom : bg.file || bg.rom || bg.title;
+          if (k) seenKeys.add(String(k).toLowerCase());
+        }
+
+        for (const eg of externalGames) {
+          if (!eg || typeof eg !== "object") continue;
+          const k = isMame ? eg.rom || eg.file : eg.file || eg.rom || eg.title;
+          const lowerK = k ? String(k).toLowerCase() : "";
+          if (lowerK && seenKeys.has(lowerK)) continue;
+          if (lowerK) seenKeys.add(lowerK);
+
+          let prepared = preparedExternalGames.get(eg);
+          if (!prepared) prepared = {
+            ...eg,
+            _key: eg._key || k,
+            _sourceId: eg._sourceId || "external",
+            _sourceLabel: eg._sourceLabel || "Externo",
+            url: eg.url || "",
+            boxUrl: eg.boxUrl || null,
+            snapUrl: eg.snapUrl || null,
+          };
+          preparedExternalGames.set(eg, prepared);
+          games.push(prepared);
+        }
+        return games;
+      }
+
+      const makeBundle = (games, loadingSources) => ({
+        id: consoleId, meta, baseUrl, libretroRepo, fields, games, loadingSources,
+      });
+      // Local JSONs are ready now; remote connectors must not hold the first screen hostage.
+      publishConsoleProgress(consoleId, makeBundle(bundledGames, true), generation);
       let externalGames = [];
       try {
-        externalGames = await fetchGamesFromExternalSources(consoleId);
+        externalGames = await fetchGamesFromExternalSources(consoleId, (partial) => {
+          publishConsoleProgress(consoleId, makeBundle(mergeGames(partial), true), generation);
+        });
       } catch {
         externalGames = [];
       }
+      const games = mergeGames(externalGames);
 
-      // 3. Merge and deduplicate (bundled take precedence, externals append)
-      const games = [...bundledGames];
-      const seenKeys = new Set();
-      const isMame = isMameConsole(consoleId);
-
-      for (const bg of bundledGames) {
-        const k = isMame ? bg.rom : bg.file || bg.rom || bg.title;
-        if (k) seenKeys.add(String(k).toLowerCase());
-      }
-
-      for (const eg of externalGames) {
-        if (!eg) continue;
-        const k = isMame ? eg.rom || eg.file : eg.file || eg.rom || eg.title;
-        const lowerK = k ? String(k).toLowerCase() : "";
-        if (lowerK && seenKeys.has(lowerK)) continue;
-        if (lowerK) seenKeys.add(lowerK);
-
-        const prepared = {
-          ...eg,
-          _key: eg._key || k,
-          _sourceId: eg._sourceId || "external",
-          _sourceLabel: eg._sourceLabel || "Externo",
-          url: eg.url || "",
-          boxUrl: eg.boxUrl || null,
-          snapUrl: eg.snapUrl || null,
-        };
-        games.push(prepared);
-      }
-
-      if (meta) {
+      if (meta && generation === catalogGeneration) {
         meta.count = games.length;
         meta._loaded = true;
       }
@@ -291,12 +342,17 @@ export async function loadConsoleGames(consoleId) {
         libretroRepo,
         fields,
         games,
+        loadingSources: false,
       };
 
-      putWithEviction(consoleDataCache, consoleId, bundle);
+      if (generation === catalogGeneration) {
+        putWithEviction(consoleDataCache, consoleId, bundle);
+        publishConsoleProgress(consoleId, bundle, generation);
+        consolePartialData.delete(consoleId);
+      }
       return bundle;
     } finally {
-      consoleDataPromises.delete(consoleId);
+      if (generation === catalogGeneration) consoleDataPromises.delete(consoleId);
     }
   })();
 
@@ -315,6 +371,7 @@ export async function loadConsoleArt(consoleId) {
     return artPromises.get(consoleId);
   }
 
+  const generation = catalogGeneration;
   const promise = (async () => {
     try {
       const raw = await fetchJson(`data/art/${consoleId}.json`);
@@ -323,14 +380,14 @@ export async function loadConsoleArt(consoleId) {
         repo: raw.repo || "",
         entries: raw.entries || {},
       };
-      putWithEviction(artCache, consoleId, index);
+      if (generation === catalogGeneration) putWithEviction(artCache, consoleId, index);
       return index;
     } catch {
       const fallback = { id: consoleId, repo: "", entries: {} };
-      putWithEviction(artCache, consoleId, fallback);
+      if (generation === catalogGeneration) putWithEviction(artCache, consoleId, fallback);
       return fallback;
     } finally {
-      artPromises.delete(consoleId);
+      if (generation === catalogGeneration) artPromises.delete(consoleId);
     }
   })();
 
@@ -355,8 +412,8 @@ export function getDownloadUrl(consoleId, game) {
   if (game.url && (game.url.startsWith("http://") || game.url.startsWith("https://"))) {
     return game.url;
   }
-  const bundle = consoleDataCache.get(consoleId);
-  const baseUrl = bundle ? bundle.baseUrl : "";
+  const bundle = consoleDataCache.get(consoleId) || consolePartialData.get(consoleId);
+  const baseUrl = game._baseUrl || (bundle ? bundle.baseUrl : "");
   if (isMameConsole(consoleId)) {
     return baseUrl + encodeURIComponent(`${game.rom}.zip`);
   }

@@ -208,9 +208,10 @@ private fun recordRotation(): State<Float> {
         if (!motion.foreground) return@LaunchedEffect
         val frameMillis =
             when (motion.profile) {
-                PerformanceProfile.QUALITY -> 16L
+                PerformanceProfile.QUALITY, PerformanceProfile.MAX_QUALITY -> 16L
                 PerformanceProfile.BALANCED -> 33L
                 PerformanceProfile.PERFORMANCE -> 50L
+                PerformanceProfile.MAX_PERFORMANCE -> 66L
             }
         var previous = SystemClock.uptimeMillis()
         while (true) {

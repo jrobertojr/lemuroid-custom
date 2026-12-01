@@ -475,7 +475,98 @@ class RetroArchNetplayLoopbackTest {
     }
 
     @Test
-    fun clientEchoesCompatibleHostInfoAndStaysConnectedToExternalRetroArchHostWithoutUnsolicitedPing() {
+    fun transientConnectRefusalRetriesAndConnectsWhenHostBecomesAvailable() {
+        val port = ServerSocket(0).use { it.localPort }
+        val retryNotice = CountDownLatch(1)
+        val host = MultiplayerNetplaySession(
+            config = hostConfig(supportsSavestateSync = false).copy(port = port),
+            onStatusNotice = {}, onRemoteKeyEvent = { _, _, _ -> }, onRemoteMotionEvent = { _, _, _, _ -> },
+            onRequestSerializeState = { null }, onApplyRemoteState = {},
+        )
+        val client = MultiplayerNetplaySession(
+            config = clientConfig(port),
+            onStatusNotice = { if (it.contains("Tentando novamente")) retryNotice.countDown() },
+            onRemoteKeyEvent = { _, _, _ -> }, onRemoteMotionEvent = { _, _, _, _ -> },
+            onRequestSerializeState = { null }, onApplyRemoteState = {},
+        )
+        try {
+            client.start()
+            assertTrue("Refused connection should be retried", retryNotice.await(3, TimeUnit.SECONDS))
+            host.start()
+            assertTrue("Client should recover from a transient initial refusal", awaitUntil { client.isPeerConnected && client.isPlayingLocally })
+            assertEquals(port, host.boundPort)
+        } finally {
+            client.close()
+            host.close()
+        }
+    }
+
+    @Test
+    fun knownDifferentRomIsRejectedBeforeJoiningInsteadOfReportedAsConnectionLoss() {
+        val notices = CopyOnWriteArrayList<String>()
+        val host = MultiplayerNetplaySession(
+            config = hostConfig(supportsSavestateSync = false),
+            onStatusNotice = {}, onRemoteKeyEvent = { _, _, _ -> }, onRemoteMotionEvent = { _, _, _, _ -> },
+            onRequestSerializeState = { null }, onApplyRemoteState = {},
+        )
+        var client: MultiplayerNetplaySession? = null
+        try {
+            host.start()
+            assertTrue(awaitUntil { host.boundPort > 0 })
+            client = MultiplayerNetplaySession(
+                config = clientConfig(host.boundPort).copy(gameCrcHex = "12345678"),
+                onStatusNotice = { notices += it }, onRemoteKeyEvent = { _, _, _ -> }, onRemoteMotionEvent = { _, _, _, _ -> },
+                onRequestSerializeState = { null }, onApplyRemoteState = {},
+            )
+            client.start()
+            assertTrue(awaitUntil { !client.isConnecting })
+            assertFalse(client.isPeerConnected)
+            assertTrue(notices.any { it.contains("CRC diferente") })
+        } finally {
+            client?.close()
+            host.close()
+        }
+    }
+
+    @Test
+    fun failedStateApplicationCannotContinueAsASynchronizedSession() {
+        val notices = CopyOnWriteArrayList<String>()
+        val host = MultiplayerNetplaySession(
+            config = hostConfig(),
+            onStatusNotice = {}, onRemoteKeyEvent = { _, _, _ -> }, onRemoteMotionEvent = { _, _, _, _ -> },
+            onRequestSerializeState = { byteArrayOf(1, 2, 3, 4) }, onApplyRemoteState = {},
+        )
+        var client: MultiplayerNetplaySession? = null
+        try {
+            host.start()
+            assertTrue(awaitUntil { host.boundPort > 0 })
+            client = MultiplayerNetplaySession(
+                config = clientConfig(host.boundPort),
+                onStatusNotice = { notices += it }, onRemoteKeyEvent = { _, _, _ -> }, onRemoteMotionEvent = { _, _, _, _ -> },
+                onRequestSerializeState = { null }, onApplyRemoteState = { error("estado rejeitado") },
+            )
+            client.start()
+            assertTrue(awaitUntil { notices.any { it.contains("Falha de sincronização") } })
+            assertTrue(awaitUntil { !client.isPeerConnected && !client.isPlayingLocally })
+        } finally {
+            client?.close()
+            host.close()
+        }
+    }
+
+    @Test
+    fun externalHostReceivesHonestLocalInfoWithoutUnsolicitedPing() = externalHostScenario()
+
+    @Test
+    fun externalPasswordHostRequiresNickBeforePassword() = externalHostScenario(roomPassword = "correct-password")
+
+    @Test
+    fun externalHostAheadPacketsDoNotCauseInputFrameGaps() = externalHostScenario(advanceHost = true)
+
+    @Test
+    fun externalRelayReceivesRatsSessionBeforeNetplayHeader() = externalHostScenario(useRelay = true)
+
+    private fun externalHostScenario(roomPassword: String = "", advanceHost: Boolean = false, useRelay: Boolean = false) {
         val externalImplMagic = 0x00000001 // Non-VideoGame RetroArch host
         val hostCrc = 0xCAFEBABE.toInt()
         val hostCoreName = "Snes9x"
@@ -486,6 +577,9 @@ class RetroArchNetplayLoopbackTest {
         val observedClientVersion = AtomicReference("")
         val unsolicitedPingCount = AtomicInteger(0)
         val stopServer = AtomicBoolean(false)
+        val receivedFrames = CopyOnWriteArrayList<Int>()
+        val serverFailure = AtomicReference<Throwable?>(null)
+        val salt = if (roomPassword.isNotEmpty()) 0x12345678 else 0
 
         fun encodeFixedCString(
             text: String,
@@ -518,12 +612,17 @@ class RetroArchNetplayLoopbackTest {
                     val output = DataOutputStream(BufferedOutputStream(sock.getOutputStream()))
 
                     // 1. Read client 24-byte RANP pre-header & reply as external RetroArch v8 host
+                    if (useRelay) {
+                        assertEquals(0x52415453, input.readInt()) // RATS session routing header
+                        val session = ByteArray(12).also { input.readFully(it) }
+                        assertArrayEquals(ByteArray(12) { it.toByte() }, session)
+                    }
                     val cHeader = IntArray(6) { input.readInt() }
                     assertEquals(0x52414E50, cHeader[0])
                     output.writeInt(0x52414E50) // RANP
                     output.writeInt(cHeader[1]) // matching platform magic
                     output.writeInt(1) // ZLIB
-                    output.writeInt(0) // no password salt
+                    output.writeInt(salt) // password salt follows official NICK -> PASSWORD order
                     output.writeInt(8) // protocol v8
                     output.writeInt(externalImplMagic)
                     output.flush()
@@ -536,6 +635,16 @@ class RetroArchNetplayLoopbackTest {
                     output.writeInt(32)
                     output.write(encodeFixedCString("RetroArchHost", 32))
                     output.flush()
+
+                    if (roomPassword.isNotEmpty()) {
+                        assertEquals("Password must follow the NICK exchange", 0x0021, input.readInt())
+                        assertEquals(64, input.readInt())
+                        val passwordHash = ByteArray(64).also { input.readFully(it) }
+                        val expected = java.security.MessageDigest.getInstance("SHA-256")
+                            .digest((String.format(java.util.Locale.US, "%08X", salt) + roomPassword).toByteArray(Charsets.UTF_8))
+                            .joinToString("") { "%02x".format(it) }
+                        assertEquals(expected, String(passwordHash, Charsets.US_ASCII))
+                    }
 
                     // 3. Send host INFO, read client INFO
                     output.writeInt(0x0022)
@@ -577,7 +686,7 @@ class RetroArchNetplayLoopbackTest {
                                 break
                             }
                         val size = input.readInt()
-                        if (size > 0) input.readFully(ByteArray(size))
+                        val payload = ByteArray(size).also { if (size > 0) input.readFully(it) }
                         when (cmd) {
                             0x0025 -> { // CMD_PLAY -> grant port 1
                                 val modeBits = (1 shl 31) or (1 shl 30) or 1
@@ -590,12 +699,26 @@ class RetroArchNetplayLoopbackTest {
                                 output.write(encodeFixedCString("ClientP2", 32))
                                 output.flush()
                             }
+                            0x0003 -> { // INPUT: official hosts reject any gap in frame numbers.
+                                assertEquals(12, size)
+                                val frame = DataInputStream(payload.inputStream()).readInt()
+                                assertEquals("RetroArch would NAK a skipped frame", 11 + receivedFrames.size, frame)
+                                receivedFrames += frame
+                                if (advanceHost && receivedFrames.size == 4) {
+                                    output.writeInt(0x0004) // NOINPUT: host is ahead of this client's send counter.
+                                    output.writeInt(4)
+                                    output.writeInt(frame + 40)
+                                    output.flush()
+                                }
+                            }
                             0x1100 -> { // CMD_PING_REQUEST — must NOT be sent to external RetroArch host
                                 unsolicitedPingCount.incrementAndGet()
                             }
                             0x0002 -> break // CMD_DISCONNECT
                         }
                     }
+                } catch (error: Throwable) {
+                    if (!stopServer.get()) serverFailure.set(error)
                 } finally {
                     runCatching { sock.close() }
                 }
@@ -613,8 +736,13 @@ class RetroArchNetplayLoopbackTest {
                         consoleId = "snes",
                         coreName = "snes9x",
                     ).copy(
-                        gameCrcHex = "", // 0 -> should adopt hostCrc
-                        coreVersion = "1.0", // differs -> should adopt hostCoreVersion since core matches
+                        gameCrcHex = "", // Unknown is not proof that our ROM matches the host.
+                        coreVersion = "local-core-version",
+                        roomPassword = roomPassword,
+                        hostMethod = if (useRelay) 3 else 0,
+                        mitmIp = if (useRelay) "127.0.0.1" else "",
+                        mitmPort = if (useRelay) server.localPort else 0,
+                        mitmSession = if (useRelay) "AAECAwQFBgcICQoL" else "",
                     ),
                 onStatusNotice = {},
                 onRemoteKeyEvent = { _, _, _ -> },
@@ -627,16 +755,18 @@ class RetroArchNetplayLoopbackTest {
             client.start()
             assertTrue("Client did not connect and enter playing state", awaitUntil { client.isPeerConnected && client.isPlayingLocally })
 
-            // Verify CMD_INFO compatibility echo
-            assertEquals("Client should adopt host CRC when local CRC is 0", hostCrc, observedClientCrc.get())
+            // Never disguise local identity using the host's CRC/version.
+            assertEquals("Unknown local CRC must remain unknown", 0, observedClientCrc.get())
             assertEquals("Client should echo compatible host core name", hostCoreName, observedClientCore.get())
-            assertEquals("Client should echo compatible host core version", hostCoreVersion, observedClientVersion.get())
+            assertEquals("Report our version rather than impersonating the host", "local-core-version", observedClientVersion.get())
             assertNotNull("External host connect RTT should populate pingMs immediately", client.hudState.value.pingMs)
 
             // Wait > 2.3s past PING_INTERVAL_MS (2000ms) and confirm client stays connected with zero unsolicited pings
             Thread.sleep(2_300L)
             assertTrue("Client should remain connected to external RetroArch host", client.isPeerConnected && client.isPlayingLocally)
             assertEquals("Client must NOT send unsolicited CMD_PING_REQUEST to external RetroArch host", 0, unsolicitedPingCount.get())
+            assertTrue("Frames must continue reaching the strict host", receivedFrames.size >= 13)
+            serverFailure.get()?.let { throw AssertionError("Strict external RetroArch host rejected client", it) }
         } finally {
             stopServer.set(true)
             client.close()

@@ -351,22 +351,28 @@ data class FrontendMotion(
     val foreground: Boolean = true,
 ) {
     val focusMillis: Int get() = when (profile) {
+        PerformanceProfile.MAX_PERFORMANCE -> 0
         PerformanceProfile.PERFORMANCE -> 80
         PerformanceProfile.BALANCED -> 140
         PerformanceProfile.QUALITY -> 180
+        PerformanceProfile.MAX_QUALITY -> 180
     }
     val mediaMillis: Int get() = when (profile) {
+        PerformanceProfile.MAX_PERFORMANCE -> 0
         PerformanceProfile.PERFORMANCE -> 0
         PerformanceProfile.BALANCED -> 180
         PerformanceProfile.QUALITY -> 320
+        PerformanceProfile.MAX_QUALITY -> 320
     }
     val slideshowMillis: Long get() = if (!foreground) 0L else when (profile) {
+        PerformanceProfile.MAX_PERFORMANCE -> 0L
         PerformanceProfile.PERFORMANCE -> 0L
         PerformanceProfile.BALANCED -> 6000L
         PerformanceProfile.QUALITY -> 4500L
+        PerformanceProfile.MAX_QUALITY -> 4500L
     }
-    val ambientMotion: Boolean get() = foreground && profile == PerformanceProfile.QUALITY
-    val animatedScroll: Boolean get() = foreground && profile != PerformanceProfile.PERFORMANCE
+    val ambientMotion: Boolean get() = foreground && profile.isQuality
+    val animatedScroll: Boolean get() = foreground && !profile.isPerformance
 }
 
 val LocalFrontendMotion = staticCompositionLocalOf { FrontendMotion() }

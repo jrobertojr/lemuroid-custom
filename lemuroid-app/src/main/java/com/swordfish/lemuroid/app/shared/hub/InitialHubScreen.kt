@@ -18,6 +18,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -36,6 +37,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
@@ -62,6 +64,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -84,6 +87,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -112,6 +116,7 @@ private enum class HubOverlayState {
     NONE,
     SETTINGS_MENU,
     THEME_PICKER,
+    UPDATE_PROMPT,
 }
 
 private data class HubCardSpec(
@@ -159,7 +164,11 @@ fun InitialHubScreen(
         }
     }
 
+    val appEntryId by AppEntrySessionTracker.entryId.collectAsState()
     var availableRelease by remember { mutableStateOf(GitHubReleaseUpdater.cachedRelease) }
+    var updatePromptRelease by remember { mutableStateOf<GitHubReleaseInfo?>(null) }
+    var updatePromptButtonIndex by rememberSaveable { mutableIntStateOf(0) } // 0 = Sim, 1 = Não
+    val updatePromptActionTracker = remember { BackKeyPressTracker() }
     var isUpdatingApp by remember { mutableStateOf(false) }
     var updateProgressPct by remember { mutableIntStateOf(0) }
     var updateProgressText by remember { mutableStateOf<String?>(null) }
@@ -191,23 +200,55 @@ fun InitialHubScreen(
         onDispose { lifecycle.removeObserver(observer) }
     }
     // Leaving RESUMED cancels polling. Failures retain the last successful result and back off.
-    LaunchedEffect(lifecycleOwner, isResumed) {
+    LaunchedEffect(lifecycleOwner, isResumed, appEntryId) {
         if (isResumed) {
             while (true) {
+                val currentCached = GitHubReleaseUpdater.cachedRelease
+                if (currentCached != null && availableRelease != currentCached) {
+                    availableRelease = currentCached
+                }
                 var retryDelay = GitHubReleaseUpdater.nextRefreshDelayMs()
-                if (GitHubReleaseUpdater.shouldRefreshRelease()) {
+                val needsRefresh =
+                    AppEntrySessionTracker.shouldRefreshForEntry(
+                        entryId = appEntryId,
+                        cachedRelease = currentCached,
+                        cacheExpired = GitHubReleaseUpdater.shouldRefreshRelease(),
+                        nowElapsedMs = android.os.SystemClock.elapsedRealtime(),
+                        lastCheckedAtMs = GitHubReleaseUpdater.lastCheckedElapsedMs(),
+                    )
+                if (needsRefresh) {
                     val result = GitHubReleaseUpdater.checkLatestRelease(context)
                     result.onSuccess { info ->
                         availableRelease = info
-                        if (info.canDownload) {
-                            syncCompletedNotice =
-                                "Nova versão ${info.tagName} disponível! Abra Configurações → Atualização."
-                        }
+                        AppEntrySessionTracker.recordEntryChecked(appEntryId)
                     }
                     retryDelay = if (result.isSuccess) GitHubReleaseUpdater.nextRefreshDelayMs() else RELEASE_CACHE_TTL_MS
+                } else {
+                    AppEntrySessionTracker.recordEntryChecked(appEntryId)
                 }
                 delay(retryDelay.coerceAtLeast(1000L))
             }
+        }
+    }
+
+    LaunchedEffect(appEntryId, availableRelease, showSplash, overlayState, isUpdatingApp) {
+        val release = availableRelease
+        if (
+            AppEntrySessionTracker.shouldShowPrompt(
+                entryId = appEntryId,
+                release = release,
+                showSplash = showSplash,
+                hasActiveOverlay = overlayState != HubOverlayState.NONE,
+                isUpdatingApp = isUpdatingApp,
+            )
+        ) {
+            updatePromptRelease = release
+            updatePromptButtonIndex = 0
+            updatePromptActionTracker.reset()
+            overlayState = HubOverlayState.UPDATE_PROMPT
+        } else if (overlayState == HubOverlayState.UPDATE_PROMPT && (updatePromptRelease ?: availableRelease)?.canDownload != true) {
+            updatePromptRelease = null
+            overlayState = HubOverlayState.NONE
         }
     }
 
@@ -215,6 +256,7 @@ fun InitialHubScreen(
         if (isUpdatingApp) return
         val cached = availableRelease
         if (cached != null && cached.canDownload && !GitHubReleaseUpdater.shouldRefreshRelease()) {
+            AppEntrySessionTracker.markPromptHandled(appEntryId, cached.tagName)
             isUpdatingApp = true
             updateProgressPct = 0
             updateProgressText = "Preparando atualização ${cached.tagName}..."
@@ -241,7 +283,9 @@ fun InitialHubScreen(
             updateProgressText = null
             res.onSuccess { info ->
                 availableRelease = info
+                AppEntrySessionTracker.recordEntryChecked(appEntryId)
                 if (info.canDownload) {
+                    AppEntrySessionTracker.markPromptHandled(appEntryId, info.tagName)
                     syncCompletedNotice = "Nova versão ${info.tagName} encontrada! Iniciando download..."
                     handleCheckOrInstallUpdate()
                 } else if (info.hasMissingApk) {
@@ -258,6 +302,29 @@ fun InitialHubScreen(
                 syncCompletedNotice = "Não foi possível verificar atualizações (${err.message ?: "sem rede"})."
             }
         }
+    }
+
+    fun dismissUpdatePrompt() {
+        val tag = (updatePromptRelease ?: availableRelease)?.tagName
+        if (tag != null) {
+            AppEntrySessionTracker.markPromptHandled(appEntryId, tag)
+        }
+        updatePromptRelease = null
+        updatePromptActionTracker.reset()
+        if (overlayState == HubOverlayState.UPDATE_PROMPT) {
+            overlayState = HubOverlayState.NONE
+        }
+    }
+
+    fun confirmUpdatePrompt() {
+        val release = updatePromptRelease ?: availableRelease
+        if (release != null) {
+            AppEntrySessionTracker.markPromptHandled(appEntryId, release.tagName)
+        }
+        updatePromptRelease = null
+        updatePromptActionTracker.reset()
+        overlayState = HubOverlayState.NONE
+        handleCheckOrInstallUpdate()
     }
 
     LaunchedEffect(isSyncingLibrary, localSyncTriggered) {
@@ -283,19 +350,20 @@ fun InitialHubScreen(
     }
 
     LaunchedEffect(syncCompletedNotice) {
-        if (syncCompletedNotice != null) {
-            kotlinx.coroutines.delay(3000L)
+        val current = syncCompletedNotice
+        if (current != null) {
+            kotlinx.coroutines.delay(if (current.length > 65) 5500L else 3200L)
             syncCompletedNotice = null
         }
     }
 
     BackHandler(enabled = overlayState != HubOverlayState.NONE) {
-        overlayState =
-            when (overlayState) {
-                HubOverlayState.THEME_PICKER -> HubOverlayState.SETTINGS_MENU
-                HubOverlayState.SETTINGS_MENU -> HubOverlayState.NONE
-                HubOverlayState.NONE -> HubOverlayState.NONE
-            }
+        when (overlayState) {
+            HubOverlayState.THEME_PICKER -> overlayState = HubOverlayState.SETTINGS_MENU
+            HubOverlayState.SETTINGS_MENU -> overlayState = HubOverlayState.NONE
+            HubOverlayState.UPDATE_PROMPT -> dismissUpdatePrompt()
+            HubOverlayState.NONE -> Unit
+        }
     }
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(initialOpenSettings) {
@@ -386,17 +454,73 @@ fun InitialHubScreen(
                 .onPreviewKeyEvent { keyEvent ->
                     if (showSplash) return@onPreviewKeyEvent true
                     val actionKey = keyEvent.nativeKeyEvent.keyCode in setOf(
-                        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_BUTTON_A,
-                        KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BUTTON_START,
-                        KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_BUTTON_SELECT,
+                        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER,
+                        KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_BUTTON_B,
+                        KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_BUTTON_SELECT,
                     )
-                    // Activate on release so opening a dialog/screen cannot also receive this press.
-                    if (actionKey && keyEvent.type == KeyEventType.KeyDown) return@onPreviewKeyEvent true
-                    if (!actionKey && keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                    if (actionKey && keyEvent.nativeKeyEvent.isCanceled) return@onPreviewKeyEvent true
+                    if (overlayState == HubOverlayState.UPDATE_PROMPT && actionKey) {
+                        if (keyEvent.type == KeyEventType.KeyDown) {
+                            updatePromptActionTracker.down(
+                                keyEvent.nativeKeyEvent.keyCode,
+                                keyEvent.nativeKeyEvent.repeatCount,
+                            )
+                            return@onPreviewKeyEvent true
+                        }
+                        if (keyEvent.type != KeyEventType.KeyUp ||
+                            !updatePromptActionTracker.up(
+                                keyEvent.nativeKeyEvent.keyCode,
+                                keyEvent.nativeKeyEvent.isCanceled,
+                            )
+                        ) {
+                            return@onPreviewKeyEvent true
+                        }
+                    } else {
+                        // Activate on release so opening a dialog/screen cannot also receive this press.
+                        if (actionKey && keyEvent.type == KeyEventType.KeyDown) return@onPreviewKeyEvent true
+                        if (!actionKey && keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        if (actionKey && keyEvent.nativeKeyEvent.isCanceled) return@onPreviewKeyEvent true
+                    }
                     val code = keyEvent.nativeKeyEvent.keyCode
 
                     when (overlayState) {
+                        HubOverlayState.UPDATE_PROMPT -> {
+                            when (code) {
+                                KeyEvent.KEYCODE_DPAD_LEFT,
+                                KeyEvent.KEYCODE_DPAD_RIGHT,
+                                KeyEvent.KEYCODE_DPAD_UP,
+                                KeyEvent.KEYCODE_DPAD_DOWN,
+                                -> {
+                                    updatePromptButtonIndex = if (updatePromptButtonIndex == 0) 1 else 0
+                                    FrontendSoundEngine.playNavigate(context, activeTheme)
+                                    true
+                                }
+                                KeyEvent.KEYCODE_DPAD_CENTER,
+                                KeyEvent.KEYCODE_ENTER,
+                                KeyEvent.KEYCODE_NUMPAD_ENTER,
+                                KeyEvent.KEYCODE_BUTTON_A,
+                                -> {
+                                    FrontendSoundEngine.playConfirm(context, activeTheme)
+                                    if (updatePromptButtonIndex == 0) {
+                                        confirmUpdatePrompt()
+                                    } else {
+                                        dismissUpdatePrompt()
+                                    }
+                                    true
+                                }
+                                KeyEvent.KEYCODE_BACK,
+                                KeyEvent.KEYCODE_BUTTON_B,
+                                -> {
+                                    dismissUpdatePrompt()
+                                    true
+                                }
+                                KeyEvent.KEYCODE_BUTTON_START,
+                                KeyEvent.KEYCODE_MENU,
+                                KeyEvent.KEYCODE_BUTTON_SELECT,
+                                -> true
+                                else -> false
+                            }
+                        }
+
                         HubOverlayState.THEME_PICKER -> {
                             val themes = FrontendTheme.entries
                             when (code) {
@@ -640,12 +764,24 @@ fun InitialHubScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Settings,
-                                contentDescription = "Configurações",
-                                tint = if (isCfgFocused) Color.White else visuals.accent,
-                                modifier = Modifier.size(17.dp),
-                            )
+                            Box(contentAlignment = Alignment.TopEnd) {
+                                Icon(
+                                    imageVector = Icons.Default.Settings,
+                                    contentDescription = "Configurações",
+                                    tint = if (isCfgFocused) Color.White else visuals.accent,
+                                    modifier = Modifier.size(17.dp),
+                                )
+                                if (availableRelease?.canDownload == true) {
+                                    Box(
+                                        modifier =
+                                            Modifier
+                                                .size(7.dp)
+                                                .clip(CircleShape)
+                                                .background(visuals.accent)
+                                                .border(1.dp, Color(0xFF101520), CircleShape),
+                                    )
+                                }
+                            }
                             if (isLandscape) {
                                 Text(
                                     text = "Configurações",
@@ -868,6 +1004,30 @@ fun InitialHubScreen(
                 },
                 onDismiss = { overlayState = HubOverlayState.SETTINGS_MENU },
             )
+        }
+
+        // UPDATE AVAILABLE YES/NO PROMPT OVERLAY
+        if (overlayState == HubOverlayState.UPDATE_PROMPT) {
+            val promptRelease = updatePromptRelease ?: availableRelease
+            if (promptRelease != null && promptRelease.canDownload) {
+                HubUpdatePromptOverlay(
+                    visuals = visuals,
+                    release = promptRelease,
+                    installedVersion = GitHubReleaseUpdater.currentInstalledVersion(),
+                    focusedButtonIndex = updatePromptButtonIndex,
+                    isTvMode = isTvMode,
+                    onConfirmUpdate = {
+                        updatePromptButtonIndex = 0
+                        FrontendSoundEngine.playConfirm(context, activeTheme)
+                        confirmUpdatePrompt()
+                    },
+                    onDeclineUpdate = {
+                        updatePromptButtonIndex = 1
+                        FrontendSoundEngine.playConfirm(context, activeTheme)
+                        dismissUpdatePrompt()
+                    },
+                )
+            }
         }
 
         // Pixel-art splash, once per process and skippable on tap.
@@ -1302,6 +1462,238 @@ private fun HubThemePickerOverlay(
                             )
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HubUpdatePromptOverlay(
+    visuals: HubThemeVisuals,
+    release: GitHubReleaseInfo,
+    installedVersion: String,
+    focusedButtonIndex: Int,
+    isTvMode: Boolean,
+    onConfirmUpdate: () -> Unit,
+    onDeclineUpdate: () -> Unit,
+) {
+    val dialogShape = RoundedCornerShape(20.dp)
+    val buttonShape = RoundedCornerShape(14.dp)
+    val sizeLabel = remember(release.assetSizeBytes) { formatUpdateApkSize(release.assetSizeBytes) }
+    val versionLine =
+        buildString {
+            append("Instalada: v$installedVersion  •  Nova: ${release.tagName}")
+            if (sizeLabel != null) {
+                append("  •  $sizeLabel")
+            }
+        }
+
+    val backdropInteraction = remember { MutableInteractionSource() }
+    val focusedConfirmTextColor =
+        if (visuals.accent.luminance() >= 0.42f) Color(0xFF090D14) else Color.White
+
+    Box(
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .background(Color(0xDD05070C))
+                .clickable(
+                    interactionSource = backdropInteraction,
+                    indication = null,
+                    onClick = {},
+                ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth(if (isTvMode) 0.62f else 0.90f)
+                    .widthIn(max = 560.dp)
+                    .padding(vertical = 16.dp)
+                    .clip(dialogShape)
+                    .background(Color(0xF7111622))
+                    .border(1.6.dp, visuals.accent.copy(alpha = 0.78f), dialogShape)
+                    .verticalScroll(rememberScrollState())
+                    .padding(22.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    modifier =
+                        Modifier
+                            .size(42.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(visuals.accent.copy(alpha = 0.22f))
+                            .border(1.dp, visuals.accent.copy(alpha = 0.6f), RoundedCornerShape(12.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CloudDownload,
+                        contentDescription = null,
+                        tint = visuals.accent,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "ATUALIZAÇÃO DO VIDEOGAME",
+                        color = visuals.accent,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = 1.2.sp,
+                    )
+                    Text(
+                        text = "Nova atualização disponível",
+                        color = Color.White,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.Black,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            Surface(
+                color = Color(0xFF1A2232),
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, visuals.accent.copy(alpha = 0.35f)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = versionLine,
+                    color = Color(0xFFE2E8F0),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                )
+            }
+
+            Text(
+                text = "Há uma nova atualização disponível para o VideoGame. Deseja atualizar agora?",
+                color = Color(0xFFF1F5F9),
+                fontSize = 14.5.sp,
+                lineHeight = 20.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+
+            if (release.notes.isNotBlank()) {
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFF0C111C))
+                            .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = "Novidades da versão",
+                        color = visuals.accent,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = release.notes,
+                        color = Color(0xFFCBD5E1),
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                val yesFocused = focusedButtonIndex == 0
+                Row(
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .graphicsLayer {
+                                val s = if (yesFocused) 1.03f else 1f
+                                scaleX = s
+                                scaleY = s
+                            }
+                            .clip(buttonShape)
+                            .background(
+                                if (yesFocused) visuals.accent else visuals.accent.copy(alpha = 0.24f),
+                            )
+                            .border(
+                                width = if (yesFocused) 2.2.dp else 1.2.dp,
+                                color = if (yesFocused) Color.White else visuals.accent.copy(alpha = 0.7f),
+                                shape = buttonShape,
+                            )
+                            .clickable(onClick = onConfirmUpdate)
+                            .padding(horizontal = 14.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Text(
+                        text = "Sim, atualizar",
+                        color = if (yesFocused) focusedConfirmTextColor else Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Black,
+                        maxLines = 1,
+                    )
+                }
+
+                val noFocused = focusedButtonIndex == 1
+                Row(
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .graphicsLayer {
+                                val s = if (noFocused) 1.03f else 1f
+                                scaleX = s
+                                scaleY = s
+                            }
+                            .clip(buttonShape)
+                            .background(
+                                if (noFocused) Color(0xFF283449) else Color(0xFF1A2232),
+                            )
+                            .border(
+                                width = if (noFocused) 2.2.dp else 1.2.dp,
+                                color = if (noFocused) Color.White else Color.White.copy(alpha = 0.18f),
+                                shape = buttonShape,
+                            )
+                            .clickable(onClick = onDeclineUpdate)
+                            .padding(horizontal = 14.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Text(
+                        text = "Não",
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                    )
+                }
+            }
+
+            if (isTvMode) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    GamepadHintBar(
+                        hints =
+                            listOf(
+                                GamepadGlyph.DPAD_LR to "Escolher",
+                                GamepadGlyph.A to "Confirmar",
+                                GamepadGlyph.B to "Não",
+                            ),
+                        containerColor = Color(0xFF161E2E),
+                        borderColor = visuals.cardBorder,
+                    )
                 }
             }
         }

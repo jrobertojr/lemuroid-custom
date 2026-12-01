@@ -1316,7 +1316,7 @@ async function fetchCustomWebDav(src, consoleId) {
  * Dispatches to all enabled external and custom sources for a given consoleId.
  * Failure of any external source NEVER affects others (Promise.allSettled).
  */
-export async function fetchGamesFromExternalSources(consoleId) {
+export async function fetchGamesFromExternalSources(consoleId, onUpdate = null) {
   const config = await getRepoConfigSafe();
   const tasks = [];
 
@@ -1352,7 +1352,17 @@ export async function fetchGamesFromExternalSources(consoleId) {
     }
   }
 
-  const results = await Promise.allSettled(tasks);
+  const partial = new Array(tasks.length);
+  const results = await Promise.allSettled(tasks.map((task, index) =>
+    Promise.resolve(task).then((value) => {
+      partial[index] = Array.isArray(value) ? value.filter((g) => g && typeof g === "object") : [];
+      if (typeof onUpdate === "function") {
+        // Preserve configured source priority, independent of network completion order.
+        try { onUpdate(partial.flatMap((items) => items || [])); } catch (_) { /* UI isolation */ }
+      }
+      return value;
+    })
+  ));
   const games = [];
   for (const r of results) {
     if (r.status === "fulfilled" && Array.isArray(r.value)) {

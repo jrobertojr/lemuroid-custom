@@ -61,7 +61,6 @@ import com.swordfish.lemuroid.app.shared.input.InputDeviceManager
 import com.swordfish.lemuroid.app.shared.rumble.RumbleManager
 import com.swordfish.lemuroid.app.shared.settings.ControllerConfigsManager
 import com.swordfish.lemuroid.app.tv.game.TVGameActivity
-import com.swordfish.lemuroid.common.animationDuration
 import com.swordfish.lemuroid.common.coroutines.launchOnState
 import com.swordfish.lemuroid.common.displayToast
 import com.swordfish.lemuroid.common.dump
@@ -310,8 +309,10 @@ abstract class BaseGameActivity : ImmersiveActivity() {
                 )
             lifecycleScope.launch {
                 val resolvedConfig =
-                    if (initialConfig.isHost && initialConfig.gameCrcHex.isBlank()) {
-                        val crcHex =
+                    if (initialConfig.protocol == MultiplayerProtocol.RETROARCH) {
+                        // The selected local file can differ from the lobby entry (same title/version).
+                        // Always identify our bytes, including clients and hosts with an old announcement.
+                        val localCrcHex =
                             withContext(Dispatchers.IO) {
                                 LanDiscoveryHelper.computeRomCrc32Hex(
                                     applicationContext,
@@ -319,7 +320,10 @@ abstract class BaseGameActivity : ImmersiveActivity() {
                                     isArcade = system.id == SystemID.FBNEO || system.id == SystemID.MAME2003PLUS,
                                 )
                             }
-                        if (crcHex.isNotBlank()) initialConfig.copy(gameCrcHex = crcHex) else initialConfig
+                        if (localCrcHex.isBlank()) {
+                            Timber.w("Netplay: could not determine local ROM CRC; compatibility remains unverified")
+                        }
+                        LocalNetplayIdentity.apply(initialConfig, localCrcHex)
                     } else {
                         initialConfig
                     }
@@ -357,7 +361,9 @@ abstract class BaseGameActivity : ImmersiveActivity() {
                                 stateSyncCoordinator?.serializeSafely()
                             },
                             onApplyRemoteState = { stateBytes ->
-                                stateSyncCoordinator?.unserializeSafely(stateBytes)
+                                check(stateSyncCoordinator?.unserializeSafely(stateBytes) == true) {
+                                    "Não foi possível restaurar o estado da sala. Reabra a conexão com o jogo ativo."
+                                }
                             },
                             appContext = applicationContext,
                             onStallRequested = { frames -> netplayFramePacer?.requestStall(frames) },
@@ -774,12 +780,12 @@ abstract class BaseGameActivity : ImmersiveActivity() {
 
     private fun finishAndExitProcess() {
         onFinishTriggered()
+        finish()
+        overridePendingTransition(0, 0)
         GlobalScope.launch {
-            delay(animationDuration().toLong())
+            delay(TERMINATION_GRACE_MS)
             GameService.requestTermination()
         }
-        finish()
-        overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
     }
 
     private fun disconnectMultiplayerSession() {
@@ -806,6 +812,9 @@ abstract class BaseGameActivity : ImmersiveActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (finishTriggered || baseGameScreenViewModel.isFinishRequested()) {
+            return
+        }
         isActivityResumed = true
         if (isEmulationReady && !finishTriggered) {
             stateSyncCoordinator?.setActive(true)
@@ -822,7 +831,7 @@ abstract class BaseGameActivity : ImmersiveActivity() {
     }
 
     override fun onStop() {
-        if (!finishTriggered && !isFinishing && !isChangingConfigurations && !isMultiplayerClientSession && multiplayerSession == null) {
+        if (!finishTriggered && !baseGameScreenViewModel.isFinishRequested() && !isFinishing && !isChangingConfigurations && !isMultiplayerClientSession && multiplayerSession == null) {
             baseGameScreenViewModel.requestBackgroundSave()
         }
         super.onStop()
@@ -1031,6 +1040,8 @@ abstract class BaseGameActivity : ImmersiveActivity() {
 
         const val RESULT_ERROR = Activity.RESULT_FIRST_USER + 2
         const val RESULT_UNEXPECTED_ERROR = Activity.RESULT_FIRST_USER + 3
+
+        private const val TERMINATION_GRACE_MS = 50L
 
         fun launchGame(
             activity: Activity,

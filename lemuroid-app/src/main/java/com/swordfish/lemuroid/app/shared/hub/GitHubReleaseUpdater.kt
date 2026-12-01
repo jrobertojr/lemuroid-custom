@@ -56,6 +56,8 @@ object GitHubReleaseUpdater {
     fun nextRefreshDelayMs(): Long =
         releaseCacheRemainingMs(checkedAtElapsedMs, SystemClock.elapsedRealtime())
 
+    internal fun lastCheckedElapsedMs(): Long? = checkedAtElapsedMs
+
     fun currentInstalledVersion(): String =
         BuildConfig.VERSION_NAME.substringBefore('-').trim()
 
@@ -161,6 +163,7 @@ object GitHubReleaseUpdater {
                 }
                 if (!canInstallPackages(context)) {
                     withContext(Dispatchers.Main) {
+                        AppEntrySessionTracker.suppressNextEntry()
                         runCatching { context.startActivity(createUnknownSourcesSettingsIntent(context)) }
                     }
                     throw IllegalStateException(
@@ -255,6 +258,7 @@ object GitHubReleaseUpdater {
                     }
                 withContext(Dispatchers.Main) {
                     onProgress(100, "Abrindo instalador da versão ${release.tagName}...")
+                    AppEntrySessionTracker.suppressNextEntry()
                     context.startActivity(installIntent)
                 }
             }.onFailure { if (it is CancellationException) throw it }

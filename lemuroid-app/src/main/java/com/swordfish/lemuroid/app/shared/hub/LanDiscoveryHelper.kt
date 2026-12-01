@@ -132,6 +132,7 @@ object LanDiscoveryHelper {
         if (trimmed.isBlank()) return ""
         return runCatching {
             val uri = Uri.parse(trimmed)
+            if (isDiscDescriptorOrContainer(uri.lastPathSegment.orEmpty())) return@runCatching ""
             if (uri.scheme.equals("file", ignoreCase = true)) {
                 val path = uri.path
                 if (!path.isNullOrBlank()) {
@@ -152,9 +153,7 @@ object LanDiscoveryHelper {
                     context.contentResolver.openInputStream(uri)?.use { stream ->
                         computeZipStreamRomCrc32Hex(stream)
                     }
-                if (!zipCrc.isNullOrBlank()) {
-                    return@runCatching zipCrc
-                }
+                return@runCatching zipCrc.orEmpty()
             }
 
             context.contentResolver.openInputStream(uri)?.use { stream ->
@@ -167,13 +166,10 @@ object LanDiscoveryHelper {
         file: File,
         isArcade: Boolean = false,
     ): String {
-        if (!file.exists() || !file.isFile) return ""
+        if (!file.exists() || !file.isFile || isDiscDescriptorOrContainer(file.name)) return ""
         return runCatching {
             if (!isArcade && file.name.endsWith(".zip", ignoreCase = true)) {
-                val zipCrc = computeZipFileRomCrc32Hex(file)
-                if (zipCrc.isNotBlank()) {
-                    return@runCatching zipCrc
-                }
+                return@runCatching computeZipFileRomCrc32Hex(file)
             }
             FileInputStream(file).use { stream ->
                 computeStreamCrc32Hex(stream)
@@ -210,38 +206,35 @@ object LanDiscoveryHelper {
     private fun computeZipStreamRomCrc32Hex(rawStream: InputStream): String =
         runCatching {
             ZipInputStream(BufferedInputStream(rawStream)).use { zis ->
-                val buf = ByteArray(64 * 1024)
-                var bestCrc = -1L
+                var bestCrc = ""
                 var bestSize = -1L
+                var remaining = MAX_CRC_BYTES
                 while (true) {
                     val entry = zis.nextEntry ?: break
-                    if (isIgnoredZipEntry(entry.name, entry.isDirectory)) {
-                        zis.closeEntry()
-                        continue
+                    // Even ignored entries consume the shared decompression budget.
+                    val counting = object : InputStream() {
+                        var count = 0L
+                        override fun read(): Int = zis.read().also { if (it >= 0) count++ }
+                        override fun read(bytes: ByteArray, offset: Int, length: Int): Int =
+                            zis.read(bytes, offset, length).also { if (it > 0) count += it }
                     }
-                    val crc = CRC32()
-                    var readTotal = 0L
-                    while (readTotal < MAX_CRC_BYTES) {
-                        val toRead = minOf(buf.size.toLong(), MAX_CRC_BYTES - readTotal).toInt()
-                        val n = zis.read(buf, 0, toRead)
-                        if (n <= 0) break
-                        crc.update(buf, 0, n)
-                        readTotal += n
+                    val crc = computeStreamCrc32Hex(counting, remaining)
+                    if (crc.isEmpty()) return@use "" // Never drain an oversized entry via closeEntry().
+                    remaining -= counting.count
+                    if (!isIgnoredZipEntry(entry.name, entry.isDirectory) && counting.count > bestSize) {
+                        if (isDiscDescriptorOrContainer(entry.name)) return@use ""
+                        bestCrc = crc
+                        bestSize = counting.count
                     }
                     zis.closeEntry()
-                    val entryCrc = if (entry.crc >= 0L && readTotal <= MAX_CRC_BYTES) entry.crc else crc.value
-                    if (bestCrc < 0L || readTotal > bestSize) {
-                        bestCrc = entryCrc
-                        bestSize = readTotal
-                    }
                 }
-                if (bestCrc >= 0L) {
-                    String.format(Locale.US, "%08X", bestCrc and 0xFFFFFFFFL)
-                } else {
-                    ""
-                }
+                bestCrc
             }
         }.getOrDefault("")
+
+    private fun isDiscDescriptorOrContainer(name: String): Boolean =
+        name.substringAfterLast('.', "").lowercase(Locale.ROOT) in
+            setOf("cue", "m3u", "m3u8", "ccd", "gdi", "chd", "cso", "pbp")
 
     private fun isIgnoredZipEntry(
         name: String,
@@ -255,18 +248,27 @@ object LanDiscoveryHelper {
         return ext in NON_ROM_EXTENSIONS
     }
 
-    private fun computeStreamCrc32Hex(stream: InputStream): String {
+    internal fun computeStreamCrc32Hex(stream: InputStream, maxBytes: Long = MAX_CRC_BYTES): String {
+        require(maxBytes >= 0)
         val crc = CRC32()
         val buf = ByteArray(64 * 1024)
         var total = 0L
-        while (total < MAX_CRC_BYTES) {
-            val toRead = minOf(buf.size.toLong(), MAX_CRC_BYTES - total).toInt()
+        while (total < maxBytes) {
+            val toRead = minOf(buf.size.toLong(), maxBytes - total).toInt()
             val n = stream.read(buf, 0, toRead)
-            if (n <= 0) break
-            crc.update(buf, 0, n)
-            total += n
+            if (n < 0) return String.format(Locale.US, "%08X", crc.value)
+            if (n == 0) {
+                val byte = stream.read()
+                if (byte < 0) return String.format(Locale.US, "%08X", crc.value)
+                crc.update(byte)
+                total++
+            } else {
+                crc.update(buf, 0, n)
+                total += n
+            }
         }
-        return String.format(Locale.US, "%08X", crc.value and 0xFFFFFFFFL)
+        // A prefix is not the content CRC. One-byte lookahead proves EOF at the limit.
+        return if (stream.read() < 0) String.format(Locale.US, "%08X", crc.value) else ""
     }
 
     fun registerNsdService(

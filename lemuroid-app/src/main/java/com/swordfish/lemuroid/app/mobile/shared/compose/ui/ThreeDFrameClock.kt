@@ -81,10 +81,12 @@ fun Bind3DFrameClock(view: GLSurfaceView?, invalidationKey: Any? = Unit, animate
             val callback = object : Choreographer.FrameCallback {
                 override fun doFrame(frameTimeNanos: Long) {
                     val fps = when (profile) {
-                        PerformanceProfile.QUALITY -> 60
+                        PerformanceProfile.QUALITY, PerformanceProfile.MAX_QUALITY -> 60
                         PerformanceProfile.BALANCED -> 30
                         PerformanceProfile.PERFORMANCE ->
                             if (animateInPerformance) 20 else if (SystemClock.uptimeMillis() < activeUntil) 30 else 4
+                        PerformanceProfile.MAX_PERFORMANCE ->
+                            if (animateInPerformance) 15 else if (SystemClock.uptimeMillis() < activeUntil) 20 else 4
                     }
                     // Native vsync does not invalidate Compose or redraw the Android view tree.
                     if (fps == 60 || frameTimeNanos - lastFrameNanos >= 1_000_000_000L / fps - 1_000_000L) {

@@ -18,11 +18,9 @@ import com.swordfish.lemuroid.app.utils.android.settings.LemuroidCardSettingsGro
 import com.swordfish.lemuroid.app.utils.android.settings.LemuroidSettingsList
 import com.swordfish.lemuroid.app.utils.android.settings.LemuroidSettingsMenuLink
 import com.swordfish.lemuroid.app.utils.android.settings.LemuroidSettingsPage
-import com.swordfish.lemuroid.app.utils.android.settings.LemuroidSettingsSlider
 import com.swordfish.lemuroid.app.utils.android.settings.LemuroidSettingsSwitch
 import com.swordfish.lemuroid.app.utils.android.settings.booleanPreferenceState
 import com.swordfish.lemuroid.app.utils.android.settings.indexPreferenceState
-import com.swordfish.lemuroid.app.utils.android.settings.intPreferenceState
 import com.swordfish.lemuroid.app.utils.android.stringListResource
 
 @Composable
@@ -138,7 +136,16 @@ private fun InputSettings(navController: NavController) {
 
 @Composable
 private fun GeneralSettings() {
-    val hdMode = booleanPreferenceState(R.string.pref_key_hd_mode, false)
+    val context = LocalContext.current
+    val profileValues = stringListResource(R.array.pref_key_performance_profile_values)
+    val profileState = indexPreferenceState(
+        com.swordfish.lemuroid.lib.R.string.pref_key_performance_profile,
+        com.swordfish.lemuroid.lib.preferences.PerformanceProfileManager.getActiveProfile(context).prefValue,
+        profileValues,
+    )
+    val selectedProfile = com.swordfish.lemuroid.lib.preferences.PerformanceProfile.fromPrefValue(
+        profileValues.getOrNull(profileState.value),
+    )
     val immersiveMode = booleanPreferenceState(R.string.pref_key_enable_immersive_mode, false)
 
     LemuroidCardSettingsGroup(
@@ -146,16 +153,20 @@ private fun GeneralSettings() {
     ) {
         // System-wide Frontend Theme lives exclusively in the Initial Hub Settings.
         LemuroidSettingsList(
-            state =
-                indexPreferenceState(
-                    com.swordfish.lemuroid.lib.R.string.pref_key_performance_profile,
-                    "quality",
-                    stringListResource(R.array.pref_key_performance_profile_values),
-                ),
+            state = profileState,
             title = {
                 Text(text = stringResource(id = R.string.settings_title_performance_profile))
             },
             items = stringListResource(R.array.pref_key_performance_profile_names),
+            subtitle = { Text(stringResource(R.string.settings_description_performance_profile)) },
+        )
+        LemuroidSettingsMenuLink(
+            title = { Text(stringResource(R.string.settings_title_system_performance_profiles)) },
+            subtitle = { Text(stringResource(R.string.settings_description_system_performance_profiles)) },
+            onClick = {
+                context.startActivity(android.content.Intent(context,
+                    com.swordfish.lemuroid.app.shared.gamepreferences.SystemProfilesActivity::class.java))
+            },
         )
         LemuroidSettingsList(
             state =
@@ -184,33 +195,14 @@ private fun GeneralSettings() {
             title = { Text(text = stringResource(id = R.string.settings_title_immersive_mode)) },
             subtitle = { Text(text = stringResource(id = R.string.settings_description_immersive_mode)) },
         )
-        LemuroidSettingsSwitch(
-            state = hdMode,
-            title = { Text(text = stringResource(id = R.string.settings_title_hd_mode)) },
-            subtitle = { Text(text = stringResource(id = R.string.settings_description_hd_mode)) },
-        )
-        LemuroidSettingsSlider(
-            enabled = hdMode.value,
-            state =
-                intPreferenceState(
-                    key = stringResource(id = R.string.pref_key_hd_mode_quality),
-                    default = 2,
-                ),
-            steps = 1,
-            valueRange = 0f..2f,
-            title = { Text(text = stringResource(R.string.settings_title_hd_quality)) },
-            subtitle = { Text(text = stringResource(id = R.string.settings_description_hd_quality)) },
-        )
-        LemuroidSettingsList(
-            enabled = !hdMode.value,
-            state =
-                indexPreferenceState(
-                    R.string.pref_key_shader_filter,
-                    "auto",
-                    stringListResource(R.array.pref_key_shader_filter_values).toList(),
-                ),
-            title = { Text(text = stringResource(id = R.string.display_filter)) },
-            items = stringListResource(R.array.pref_key_shader_filter_display_names),
+        // Legacy HD/filter preferences remain stored; explicit mode policies own rendering now.
+        LemuroidSettingsMenuLink(
+            title = { Text(stringResource(R.string.settings_title_profile_rendering)) },
+            subtitle = {
+                Text(com.swordfish.lemuroid.app.shared.gamepreferences.PerformanceProfileUi.description(context, selectedProfile) +
+                    "\n" + stringResource(R.string.settings_description_profile_rendering))
+            },
+            onClick = { com.swordfish.lemuroid.app.shared.gamepreferences.PerformanceProfileUi.showHelp(context) },
         )
         LemuroidSettingsList(
             state =

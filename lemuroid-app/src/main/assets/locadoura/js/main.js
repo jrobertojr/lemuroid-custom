@@ -16,6 +16,7 @@ import {
 import {
   loadConsoles,
   loadConsoleGames,
+  loadConsoleGamesProgressive,
   loadConsoleArt,
   getGameKey,
   getDownloadUrl,
@@ -71,6 +72,7 @@ import {
   initMobileView,
   setMobileData,
   renderMobileGames,
+  refreshMobileCatalog,
   invalidateMobileLibrary,
 } from "./views-mobile.js";
 import {
@@ -143,35 +145,64 @@ function syncAppMode(settings = getSettings()) {
 
 let consoleLoadSequence = 0;
 
+function showCatalogSourceStatus(loading) {
+  for (const [id, anchorId] of [["mobile-catalog-sources", "mobile-result-count"], ["tv-catalog-sources", "tv-shelf-count"]]) {
+    let status = document.getElementById(id);
+    const anchor = document.getElementById(anchorId);
+    if (!status && anchor?.parentElement) {
+      status = document.createElement("span");
+      status.id = id;
+      status.className = "catalog-source-status";
+      status.setAttribute("role", "status");
+      anchor.parentElement.appendChild(status);
+    }
+    if (status) status.textContent = loading ? "Consultando fontes online…" : "";
+  }
+}
+
 async function selectConsole(consoleId) {
   const loadSequence = ++consoleLoadSequence;
   currentConsoleId = consoleId;
   setMobileData({ consoles, consoleId, loading: true });
   setTvData({ consoles, consoleId, loading: true });
 
-  try {
-    const [bundle] = await Promise.all([
-      loadConsoleGames(consoleId),
-      loadConsoleArt(consoleId),
-    ]);
-    if (loadSequence !== consoleLoadSequence) return;
+  showCatalogSourceStatus(true);
+  let received = false;
+  let focusedInitialGames = false;
+  let releaseInitial;
+  const initialReady = new Promise((resolve) => { releaseInitial = resolve; });
+  const applyBundle = (bundle) => {
+    if (loadSequence !== consoleLoadSequence) { releaseInitial(); return; }
+    received = true;
     currentGames = Array.isArray(bundle?.games) ? bundle.games : [];
-
-    setMobileData({ consoles, consoleId, games: currentGames, loading: false });
-    setTvData({ consoles, consoleId, games: currentGames, loading: false });
-
-    if (currentEffectiveMode === "tv" && !isSidebarOpen() && !isAnyModalOpen()) {
-      const gridEl = document.getElementById("tv-game-grid");
-      focusFirst(gridEl, { silent: true });
+    const loading = !currentGames.length && Boolean(bundle?.loadingSources);
+    setMobileData({ consoles, consoleId, games: currentGames, loading });
+    setTvData({ consoles, consoleId, games: currentGames, loading });
+    showCatalogSourceStatus(Boolean(bundle?.loadingSources));
+    if (!focusedInitialGames && currentGames.length && currentEffectiveMode === "tv" && !isSidebarOpen() && !isAnyModalOpen()) {
+      focusedInitialGames = true;
+      focusFirst(document.getElementById("tv-game-grid"), { silent: true });
     }
-  } catch (err) {
+    releaseInitial();
+  };
+  // Artwork enriches available cards independently; online sources never block the shell.
+  loadConsoleArt(consoleId).then(() => {
+    if (loadSequence !== consoleLoadSequence || !received) return;
+    refreshMobileCatalog();
+    if (currentEffectiveMode === "tv" && !isSidebarOpen() && !isAnyModalOpen()) renderTvGameGrid();
+  }).catch(() => {});
+  loadConsoleGamesProgressive(consoleId, applyBundle).then((bundle) => {
+    if (!received) applyBundle(bundle);
+  }).catch((err) => {
     if (loadSequence !== consoleLoadSequence) return;
     playError();
-    currentGames = [];
-    setMobileData({ consoles, consoleId, games: [], loading: false });
-    setTvData({ consoles, consoleId, games: [], loading: false });
+    if (!received) currentGames = [];
+    setMobileData({ consoles, consoleId, games: currentGames, loading: false });
+    setTvData({ consoles, consoleId, games: currentGames, loading: false });
+    showCatalogSourceStatus(false);
     showToast(`Erro ao carregar ${consoleId}: ${err?.message || "falha de rede"}`);
-  }
+  }).finally(releaseInitial);
+  await initialReady;
 }
 
 /* ==========================================================================
@@ -209,8 +240,11 @@ function renderSearchModalResults() {
 
   const q = (input?.value || "").trim().toLowerCase();
   const matches = [];
+  const visibility = getSettings().catalogVisibility;
   for (let i = 0; i < currentGames.length; i++) {
     const g = currentGames[i];
+    if (visibility === "available" && matchLocalRom(currentConsoleId, g)) continue;
+    if (visibility === "downloaded" && !matchLocalRom(currentConsoleId, g)) continue;
     if (searchModalRegion !== "all" && g.region !== searchModalRegion) continue;
     if (searchModalSource !== "all" && (g._sourceId || "bundled") !== searchModalSource) continue;
     if (q) {
@@ -1117,9 +1151,8 @@ async function prepareDashboard() {
   subscribeSettings((nextSettings) => {
     syncAppMode(nextSettings);
     renderTvPrompts();
-    if (currentEffectiveMode === "mobile") {
-      renderMobileGames();
-    } else if (!isSidebarOpen() && !isAnyModalOpen()) {
+    refreshMobileCatalog();
+    if (currentEffectiveMode === "tv" && !isSidebarOpen() && !isAnyModalOpen()) {
       renderTvGameGrid();
     }
   });
@@ -1172,21 +1205,13 @@ async function prepareDashboard() {
   });
   startInputLoop(handleInputAction);
 
-  try {
-    consoles = await loadConsoles();
-    const defaultConsole =
-      consoles.find((c) => c.id === "snes")?.id || consoles[0]?.id || "snes";
-    await selectConsole(defaultConsole);
-  } catch (err) {
-    playError();
-    showToast(`Erro ao carregar lista de consoles: ${err?.message || "verifique data/consoles.json"}`);
-  }
-
-  subscribeLibrarySync(() => {
+  let observedLibraryRevision = -1;
+  subscribeLibrarySync((snapshot) => {
+    if (snapshot?.isSyncing && snapshot.revision === observedLibraryRevision) return;
+    observedLibraryRevision = snapshot?.revision;
     invalidateMobileLibrary();
-    if (currentEffectiveMode === "mobile") {
-      renderMobileGames();
-    } else if (!isSidebarOpen() && !isAnyModalOpen()) {
+    refreshMobileCatalog();
+    if (currentEffectiveMode === "tv" && !isSidebarOpen() && !isAnyModalOpen()) {
       renderTvGameGrid();
     }
   });
@@ -1203,6 +1228,16 @@ async function prepareDashboard() {
     }
   });
   syncLocalLibrary().catch(() => {});
+
+  try {
+    consoles = await loadConsoles();
+    const defaultConsole =
+      consoles.find((c) => c.id === "snes")?.id || consoles[0]?.id || "snes";
+    await selectConsole(defaultConsole);
+  } catch (err) {
+    playError();
+    showToast(`Erro ao carregar lista de consoles: ${err?.message || "verifique data/consoles.json"}`);
+  }
 
 }
 

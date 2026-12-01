@@ -1847,3 +1847,19 @@ img {
   border-color: var(--accent);
 }
 
+
+/* Catalog batches share the real mobile scroll container; fallback remains touch accessible. */
+.mobile-catalog-footer {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 16px 0;
+}
+.mobile-catalog-footer button { min-height: 44px; }
+
+/* Background source discovery must not obscure the immediately usable catalog. */
+.catalog-source-status { color: var(--text-secondary); font-size: 0.78rem; margin-inline-start: 8px; }
+.catalog-source-status:empty { display: none; }

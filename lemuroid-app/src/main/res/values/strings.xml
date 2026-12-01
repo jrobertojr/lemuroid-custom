@@ -28,7 +28,7 @@
     <string name="settings_category_misc">Miscellaneous</string>
     <string name="settings_title_frontend_theme">Frontend theme</string>
     <string name="settings_title_performance_profile">Performance mode</string>
-    <string name="settings_description_performance_profile">Quality (default), Balanced, or Max performance (auto-detected)</string>
+    <string name="settings_description_performance_profile">Five levels, from image quality to lower processing cost. Changes apply when a game is next opened.</string>
     <string name="settings_title_console_bezel_mode">Console side bezels</string>
     <string name="settings_description_console_bezel_mode">Display console-themed side artwork instead of black bars</string>
     <string name="settings_title_frontend_sounds">Frontend sound effects</string>
@@ -283,15 +283,19 @@
     </string-array>
 
     <string-array name="pref_key_performance_profile_values" translatable="false">
+        <item>quality_max</item>
         <item>quality</item>
         <item>balanced</item>
         <item>performance</item>
+        <item>performance_max</item>
     </string-array>
 
     <string-array name="pref_key_performance_profile_names">
+        <item>Maximum quality</item>
         <item>Quality</item>
         <item>Balanced</item>
         <item>Performance</item>
+        <item>Maximum performance</item>
     </string-array>
 
     <string-array name="pref_key_console_bezel_mode_values" translatable="false">
@@ -309,4 +313,19 @@
     <string name="settings_core_selection_reset">Restore default cores</string>
     <string name="settings_core_selection_reset_summary">Restore the original core for each system. Game saves and performance modes are preserved.</string>
     <string name="settings_core_selection_arcade_summary">Choose a core separately for FBNeo and MAME2003 Plus. Each game uses the saved core for its detected system; the ROMset must match the core.</string>
+    <string name="settings_description_profile_rendering">The selected mode controls resolution, image enhancement and filtering. Maximum performance also limits output to 720p in compatible 2D cores, reducing GPU work while controls and borders remain at display resolution. Core features vary; some levels can share the same internal resolution. Manual core options take priority. Borders keep their own setting. No mode guarantees full speed in every game.</string>
+    <string name="performance_profile_help_body" translatable="false">%1$s\n\n%2$s\n\n%3$s</string>
+    <string name="performance_profile_system_help" translatable="false">%1$s\n%2$s</string>
+    <string name="settings_title_profile_rendering">How the modes work</string>
+    <string name="settings_title_system_performance_profiles">Performance by system</string>
+    <string name="settings_description_system_performance_profiles">Choose one of five modes or inherit the general setting.</string>
+    <string name="performance_profile_inherit_global">Use general setting / hardware recommendation</string>
+    <string name="performance_profile_next_launch">Game changes apply on the next launch. Manual core choices take priority; no core or save is changed.</string>
+    <string-array name="pref_key_performance_profile_descriptions">
+        <item>Prioritizes stronger image enhancement and higher-cost options in compatible cores. Requires more processing power.</item>
+        <item>Uses moderate image enhancement and quality options in compatible cores.</item>
+        <item>Uses native internal resolution and a sharp filter by default. Manual core settings still take priority.</item>
+        <item>Prioritizes speed with simple smoothing and fewer effects. Some cores reduce audio processing quality.</item>
+        <item>Reduces optional graphics and audio processing further. Compatibility and full speed still depend on the game and core.</item>
+    </string-array>
 </resources>

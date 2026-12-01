@@ -16,6 +16,7 @@ import com.swordfish.lemuroid.R
 import com.swordfish.libretrodroid.GLRetroView
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -82,18 +83,43 @@ class GameViewModelSaves(
     }
 
     suspend fun captureSaveSnapshot(useEmulationThread: Boolean): SaveSnapshot? {
-        val retroGameView = retroGameView.retroGameView ?: return null
-        val sramState = retroGameView.serializeSRAM(useEmulationThread)
-        var autoSaveFailure: Exception? = null
-        val autoSaveState = try {
-            if (isAutoSaveEnabled()) getCurrentSaveState(useEmulationThread) else null
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            // A declined save state must not discard the independently captured native save.
-            autoSaveFailure = e
-            null
+        val retroView = retroGameView.retroGameView ?: return null
+        val autoSaveEnabled = isAutoSaveEnabled()
+        if (!useEmulationThread || Thread.currentThread().name.startsWith("GLThread")) {
+            return captureSaveSnapshotInline(retroView, autoSaveEnabled, useEmulationThread = false)
         }
+        // Batch SRAM, disk index, and state serialization in a single GLThread event so we
+        // avoid blocking the Main thread and avoid extra emulated frames between reads.
+        val deferred = CompletableDeferred<SaveSnapshot>()
+        retroView.queueEvent {
+            try {
+                deferred.complete(
+                    captureSaveSnapshotInline(retroView, autoSaveEnabled, useEmulationThread = false),
+                )
+            } catch (t: Throwable) {
+                deferred.completeExceptionally(t)
+            }
+        }
+        return deferred.await()
+    }
+
+    private fun captureSaveSnapshotInline(
+        retroView: GLRetroView,
+        autoSaveEnabled: Boolean,
+        useEmulationThread: Boolean,
+    ): SaveSnapshot {
+        val sramState = retroView.serializeSRAM(useEmulationThread)
+        var autoSaveFailure: Exception? = null
+        val autoSaveState =
+            try {
+                if (autoSaveEnabled) getCurrentSaveState(useEmulationThread) else null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // A declined save state must not discard the independently captured native save.
+                autoSaveFailure = e
+                null
+            }
         return SaveSnapshot(sramState, autoSaveState, autoSaveFailure)
     }
 

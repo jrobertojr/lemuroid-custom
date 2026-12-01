@@ -58,7 +58,6 @@ import com.swordfish.lemuroid.lib.injection.PerFragment
 import com.swordfish.lemuroid.lib.library.SystemID
 import com.swordfish.lemuroid.lib.library.covers.CustomCoverManager
 import com.swordfish.lemuroid.lib.library.db.RetrogradeDatabase
-import com.swordfish.lemuroid.lib.preferences.PerformanceProfile
 import com.swordfish.lemuroid.lib.preferences.PerformanceProfileManager
 import com.swordfish.lemuroid.lib.preferences.SharedPreferencesHelper
 import dagger.Provides
@@ -169,7 +168,7 @@ class MainTVActivity : BaseTVActivity(), BusyActivity, DescriptionScrollHost {
 
     override fun onStop() {
         super.onStop()
-        if ((GameLauncher.pendingLaunchProfile ?: PerformanceProfileManager.getActiveProfile(this)) != PerformanceProfile.QUALITY) {
+        if (!(GameLauncher.pendingLaunchProfile ?: PerformanceProfileManager.getActiveProfile(this)).isQuality) {
             isForegroundVisible.value = false
             runCatching { imageLoader.memoryCache?.clear() }
         }

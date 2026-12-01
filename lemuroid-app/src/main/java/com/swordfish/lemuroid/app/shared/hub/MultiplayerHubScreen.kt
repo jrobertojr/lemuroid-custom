@@ -176,6 +176,9 @@ fun MultiplayerHubScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val visuals = remember(activeTheme) { HubConfigManager.visualsFor(activeTheme) }
+    val processAbis = remember {
+        (if (android.os.Process.is64Bit()) android.os.Build.SUPPORTED_64_BIT_ABIS else android.os.Build.SUPPORTED_32_BIT_ABIS).toSet()
+    }
 
     var activeTab by remember { mutableStateOf(MultiplayerTab.ROOMS) }
     var activeServer by remember { mutableStateOf(HubConfigManager.getSelectedMultiplayerServer(context)) }
@@ -259,7 +262,7 @@ fun MultiplayerHubScreen(
                     when (roomQuickFilter) {
                         RoomQuickFilter.ALL -> true
                         RoomQuickFilter.READY -> room.id in readyRoomIds
-                        RoomQuickFilter.NO_PASSWORD -> !room.hasPassword && !room.hasSpectatePassword
+                        RoomQuickFilter.NO_PASSWORD -> !room.hasPassword
                     }
                 val matchesConsole =
                     roomConsoleFilter == null ||
@@ -527,7 +530,11 @@ fun MultiplayerHubScreen(
         room: MultiplayerRoom,
         providedPassword: String? = null,
     ) {
-        if ((room.hasPassword || room.hasSpectatePassword) && providedPassword == null) {
+        if (room.protocol == MultiplayerProtocol.RETROARCH && MultiplayerRomSyncManager.connectionTargetForRoom(room) == null) {
+            statusBanner = "Sala sem endereço de conexão válido. Atualize a lista ou peça ao anfitrião para revisar a rede/relay."
+            return
+        }
+        if (room.hasPassword && providedPassword == null) {
             pendingPasswordRoom = room
             return
         }
@@ -542,7 +549,20 @@ fun MultiplayerHubScreen(
             statusBanner = "Servidor PSP Ad-Hoc configurado (${room.ip}). Escolha um jogo de PSP em Criar!"
             return
         }
-        val localMatch = MultiplayerRomSyncManager.findMatchingLocalGame(localGames, room)
+        if (!MultiplayerRomSyncManager.hasSupportedRoomCore(room)) {
+            statusBanner = "Núcleo incompatível: ${room.coreName} não está disponível neste aplicativo."
+            return
+        }
+        if (!MultiplayerRomSyncManager.hasSupportedRoomCore(room, processAbis)) {
+            statusBanner = "Núcleo incompatível com a arquitetura deste aplicativo: ${room.coreName}."
+            return
+        }
+        val compatibleGames = localGames.filter { MultiplayerRomSyncManager.supportsRoomCoreForGame(room, it, processAbis) }
+        val localMatch = MultiplayerRomSyncManager.findMatchingLocalGame(compatibleGames, room)
+        if (localMatch == null && MultiplayerRomSyncManager.findMatchingLocalGame(localGames, room) != null) {
+            statusBanner = "Núcleo incompatível: ${room.coreName} não está disponível para o sistema da ROM local."
+            return
+        }
         if (localMatch != null) {
             val token =
                 com.swordfish.lemuroid.app.shared.game.GameLauncher.stageMultiplayerSession(
@@ -565,10 +585,10 @@ fun MultiplayerHubScreen(
                             hostDisplayName = playerDisplayName,
                             gameTitle = room.gameName,
                             romFileName = room.romVersionName,
-                            gameCrcHex = room.gameCrc,
+                            gameCrcHex = "",
                             consoleId = room.consoleId,
                             coreName = room.coreName,
-                            coreVersion = room.coreVersion,
+                            coreVersion = "",
                             roomPassword = providedPassword.orEmpty(),
                         ),
                 )
@@ -1612,7 +1632,7 @@ private fun MultiplayerTvConsoleLayout(
                                 }
                                 InspectorKeyValueRow(
                                     label = "Estado da ROM",
-                                    value = if (hasExact) "Pronta na biblioteca" else "Precisa baixar",
+                                    value = if (hasExact) "Candidata na biblioteca (CRC não verificado)" else "Precisa baixar",
                                     valueColor = if (hasExact) Color(0xFF34D399) else visuals.secondaryAccent,
                                 )
                                 if (effectivePing != null && effectivePing > 150) {
@@ -2428,11 +2448,11 @@ private fun roomBadgesFor(
         if (room.isLan) {
             add(BadgeSpec("REDE LOCAL", Color(0xFF1E3A8A), Color(0xFFBFDBFE)))
         }
-        if (room.hasPassword || room.hasSpectatePassword) {
+        if (room.hasPassword) {
             add(BadgeSpec("SENHA", Color(0xFF78350F), Color(0xFFFDE68A)))
         }
         if (hasExact) {
-            add(BadgeSpec("PRONTO", Color(0xFF065F46), Color(0xFFA7F3D0)))
+            add(BadgeSpec("ROM LOCAL", Color(0xFF065F46), Color(0xFFA7F3D0)))
         } else {
             add(BadgeSpec("BAIXAR", visuals.secondaryAccent.copy(alpha = 0.22f), visuals.secondaryAccent))
         }

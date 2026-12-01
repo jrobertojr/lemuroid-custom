@@ -56,7 +56,7 @@ class KailleraProtocolTest {
     }
 
     @Test
-    fun kailleraDataCacheInsertHitLookupAndWraparoundAt256Slots() {
+    fun kailleraDataCacheUsesFifoLogicalIndicesAfter256Entries() {
         val cache = KailleraDataCache(256)
         assertEquals(256, cache.capacity)
         assertEquals(-1, cache.indexOf(byteArrayOf(0x01, 0x02)))
@@ -75,21 +75,68 @@ class KailleraProtocolTest {
         val originalSlot0 = byteArrayOf(0x00, 0x5A)
         assertEquals(0, cache.indexOf(originalSlot0))
 
-        // 257th insert wraps around to slot 0, evicting originalSlot0
+        // 257th insert evicts oldest and shifts all logical indices, as EmuLinker does.
         val wrappedPayload = byteArrayOf(0x7F, 0x7E)
         val wrappedIdx = cache.put(wrappedPayload)
-        assertEquals(0, wrappedIdx)
-        assertEquals(0, cache.indexOf(wrappedPayload))
-        assertArrayEquals(wrappedPayload, cache.get(0))
+        assertEquals(255, wrappedIdx)
+        assertEquals(255, cache.indexOf(wrappedPayload))
+        assertArrayEquals(wrappedPayload, cache.get(255))
         assertEquals(-1, cache.indexOf(originalSlot0))
 
-        // Slot 1 still intact
+        // Previous slot 1 becomes logical slot 0.
         val slot1Payload = byteArrayOf(0x01, (1 xor 0x5A).toByte())
-        assertEquals(1, cache.indexOf(slot1Payload))
+        assertEquals(0, cache.indexOf(slot1Payload))
+        assertArrayEquals(slot1Payload, cache.get(0))
 
         // Out-of-range get returns null
         assertNull(cache.get(-1))
         assertNull(cache.get(256))
+    }
+
+    @Test
+    fun receiveWindowRecoversNewestFirstBundlesAndLateMissingPayloadBeforeCacheReference() {
+        val window = KailleraReceiveWindow()
+        val data = KailleraMsg(0, 0x12, byteArrayOf(0, 2, 0, 1, 2))
+        val cached = KailleraMsg(1, 0x13, byteArrayOf(0, 0))
+        assertTrue(window.accept(listOf(cached)).isEmpty())
+        assertEquals(listOf(0, 1), window.accept(listOf(cached, data)).map { it.seq })
+        assertTrue(window.accept(listOf(cached, data)).isEmpty())
+        assertEquals(listOf(2, 3), window.accept(listOf(KailleraMsg(3, 9, byteArrayOf(0)), KailleraMsg(2, 9, byteArrayOf(0)))).map { it.seq })
+    }
+
+    @Test
+    fun receiveWindowAcceptsNewMessagesAfterSequenceWrapWithoutReplayingOldOnes() {
+        val window = KailleraReceiveWindow()
+        for (sequence in 0..0xFFFF) {
+            assertEquals(sequence, window.accept(listOf(KailleraMsg(sequence, 9, byteArrayOf(0)))).single().seq)
+        }
+        assertEquals(0, window.accept(listOf(KailleraMsg(0, 9, byteArrayOf(0)), KailleraMsg(0xFFFF, 9, byteArrayOf(0)))).single().seq)
+        assertTrue(window.accept(listOf(KailleraMsg(0xFFFF, 9, byteArrayOf(0)))).isEmpty())
+    }
+
+    @Test
+    fun dataCacheReturnsLatestDuplicateAndProtectsStoredBytes() {
+        val cache = KailleraDataCache(3)
+        val first = byteArrayOf(1)
+        cache.put(first)
+        first[0] = 9
+        cache.put(byteArrayOf(2))
+        cache.put(byteArrayOf(1))
+        assertEquals(2, cache.indexOf(byteArrayOf(1)))
+        cache.get(0)!![0] = 8
+        assertArrayEquals(byteArrayOf(1), cache.get(0))
+        cache.put(byteArrayOf(3))
+        assertEquals(1, cache.indexOf(byteArrayOf(1)))
+        assertArrayEquals(byteArrayOf(2), cache.get(0))
+        cache.clear()
+        assertNull(cache.get(0))
+        assertEquals(0, cache.put(byteArrayOf(4)))
+    }
+
+    @Test
+    fun wireIgnoresTruncatedOrOversizedDatagramBounds() {
+        assertTrue(KailleraWire.decodeBundle(byteArrayOf(1), 99).isEmpty())
+        assertTrue(KailleraWire.decodeBundle(byteArrayOf(1, 0, 0, 4, 0, 0x12), 6).isEmpty())
     }
 
     @Test
@@ -121,6 +168,107 @@ class KailleraProtocolTest {
             assertEquals("Later frames must not duplicate the release", listOf(down, up), events)
         } finally {
             session.close()
+        }
+    }
+
+    @Test
+    fun silentLoopbackHandshakeTimesOutAndNeverReportsActiveSession() {
+        DatagramSocket(0, InetAddress.getByName("127.0.0.1")).use { silentServer ->
+            val statuses = CopyOnWriteArrayList<String>()
+            val session = KailleraNetplaySession(
+                config = MultiplayerSessionConfig(
+                    isHost = false,
+                    protocol = MultiplayerProtocol.KAILLERA,
+                    hostIp = "127.0.0.1",
+                    port = silentServer.localPort,
+                    hostDisplayName = "Client",
+                ),
+                onStatusNotice = { statuses += it },
+                onRemoteKeyEvent = { _, _, _ -> },
+            )
+            try {
+                session.start()
+                assertTrue(awaitUntil { statuses.any { "Handshake Kaillera sem resposta" in it } })
+                assertFalse(session.isConnecting)
+                assertFalse(session.isPeerConnected)
+                assertFalse(session.isPlayingLocally)
+            } finally {
+                session.close()
+            }
+        }
+    }
+
+    @Test
+    fun loopbackRetriesLostHelloAndLoginWithoutAllocatingNewSequencesThenClosesRejectedSession() {
+        val server = DatagramSocket(0, InetAddress.getByName("127.0.0.1"))
+        server.soTimeout = 200
+        val stopped = AtomicBoolean(false)
+        val helloCount = AtomicInteger(0)
+        val loginSequences = CopyOnWriteArrayList<Int>()
+        val statuses = CopyOnWriteArrayList<String>()
+        val events = CopyOnWriteArrayList<Triple<Int, Int, Int>>()
+        val worker = Thread {
+            val buffer = ByteArray(4096)
+            while (!stopped.get()) {
+                try {
+                    val packet = DatagramPacket(buffer, buffer.size)
+                    server.receive(packet)
+                    val text = String(packet.data, 0, packet.length, Charsets.ISO_8859_1)
+                    if (text.startsWith("HELLO0.83")) {
+                        if (helloCount.incrementAndGet() == 1) continue // deliberately lost response
+                        val reply = "HELLOD00D${server.localPort}\u0000".toByteArray(Charsets.ISO_8859_1)
+                        server.send(DatagramPacket(reply, reply.size, packet.address, packet.port))
+                        continue
+                    }
+                    for (message in KailleraWire.decodeBundle(packet.data, packet.length)) {
+                        if (message.id == 0x03) {
+                            loginSequences += message.seq
+                            if (loginSequences.size == 1) continue // deliberately lost first login
+                            val body = "Client\u0000".toByteArray(Charsets.ISO_8859_1) +
+                                byteArrayOf(0, 0) + "Servidor de teste recusou login\u0000".toByteArray(Charsets.ISO_8859_1)
+                            val reply = KailleraWire.encodeBundle(listOf(KailleraMsg(0, 0x16, body)))
+                            server.send(DatagramPacket(reply, reply.size, packet.address, packet.port))
+                        }
+                    }
+                } catch (_: SocketTimeoutException) {
+                    continue
+                } catch (_: Exception) {
+                    break
+                }
+            }
+        }.apply { isDaemon = true; start() }
+        val session = KailleraNetplaySession(
+            config = MultiplayerSessionConfig(
+                isHost = false,
+                protocol = MultiplayerProtocol.KAILLERA,
+                hostIp = "127.0.0.1",
+                port = server.localPort,
+                hostDisplayName = "Client",
+                gameTitle = "Test",
+            ),
+            onStatusNotice = { statuses += it },
+            onRemoteKeyEvent = { action, keyCode, port -> events += Triple(action, keyCode, port) },
+        )
+        try {
+            // Simulate a held remote key to ensure a transport failure releases frontend input.
+            session.applyGameDataPayload(byteArrayOf(1, 0, 0, 0))
+            session.start()
+            session.start() // must not allocate a second concurrent connection
+            assertTrue("Lost UDP packets should be retried and the rejection surfaced", awaitUntil {
+                statuses.any { "Servidor de teste recusou login" in it }
+            })
+            assertEquals(2, helloCount.get())
+            assertTrue(loginSequences.size >= 2)
+            assertTrue("Login retry must reuse the same sequence", loginSequences.all { it == 0 })
+            assertFalse(session.isConnecting)
+            assertFalse(session.isPeerConnected)
+            assertFalse(session.isPlayingLocally)
+            assertTrue(events.any { it.first == KeyEvent.ACTION_UP && it.second == KeyEvent.KEYCODE_BUTTON_B && it.third == 0 })
+        } finally {
+            session.close()
+            stopped.set(true)
+            server.close()
+            worker.join(1_000)
         }
     }
 

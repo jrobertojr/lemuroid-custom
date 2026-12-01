@@ -5,6 +5,7 @@ import android.net.wifi.WifiManager
 import android.os.Handler
 import android.os.Looper
 import com.swordfish.lemuroid.app.shared.library.LibraryIndexScheduler
+import com.swordfish.lemuroid.lib.library.GameSystem
 import com.swordfish.lemuroid.lib.library.db.entity.Game
 import com.swordfish.lemuroid.lib.preferences.SharedPreferencesHelper
 import kotlinx.coroutines.CancellationException
@@ -72,6 +73,12 @@ data class MultiplayerRoom(
     val kailleraGameId: Int = 0,
     val romTransferToken: String = "",
     val pingMs: Int? = null,
+)
+
+data class MultiplayerRoomConnectionTarget(
+    val host: String,
+    val port: Int,
+    val usesRelay: Boolean,
 )
 
 data class CatalogRomMatch(
@@ -424,7 +431,7 @@ object MultiplayerRomSyncManager {
         val filtered =
             rooms
                 .distinctBy { it.id }
-                .filter { it.connectable || it.mitmSession.isNotBlank() }
+                .filter { connectionTargetForRoom(it) != null }
                 .filter { room ->
                     when (server) {
                         MultiplayerServerPreset.GLOBAL_ALL -> true
@@ -450,6 +457,47 @@ object MultiplayerRomSyncManager {
             )
             .take(50)
     }
+
+    /** A relay address without its session is not a direct game server. */
+    fun connectionTargetForRoom(room: MultiplayerRoom): MultiplayerRoomConnectionTarget? {
+        if (room.protocol == MultiplayerProtocol.RETROARCH && (room.hostMethod == 3 || room.mitmSession.isNotBlank())) {
+            return if (room.mitmSession.isNotBlank() && room.mitmIp.isNotBlank() && room.mitmPort in 1..65535) {
+                MultiplayerRoomConnectionTarget(room.mitmIp.trim(), room.mitmPort, usesRelay = true)
+            } else {
+                null
+            }
+        }
+        return if (room.connectable && room.ip.isNotBlank() && room.port in 1..65535) {
+            MultiplayerRoomConnectionTarget(room.ip.trim(), room.port, usesRelay = false)
+        } else {
+            null
+        }
+    }
+
+    /** Lobby cores can support more than one system (Genesis Plus GX, Gambatte, etc.). */
+    private fun matchingSystemKeysForRoom(room: MultiplayerRoom): Set<String> {
+        if (room.protocol != MultiplayerProtocol.RETROARCH || room.isLan) {
+            return setOf(matchingSystemKey(room.consoleId))
+        }
+        val compatible = GameSystem.all().filter {
+            MultiplayerCoreResolver.resolveCoreForRoom(it, room.coreName) != null
+        }.mapTo(HashSet()) { matchingSystemKey(it.id.dbname) }
+        return compatible.ifEmpty {
+            room.consoleId.takeIf { it.isNotBlank() }?.let { setOf(matchingSystemKey(it)) } ?: emptySet()
+        }
+    }
+
+    fun hasSupportedRoomCore(room: MultiplayerRoom, supportedAbis: Set<String>? = null): Boolean =
+        room.protocol != MultiplayerProtocol.RETROARCH || GameSystem.all().any { system ->
+            val config = MultiplayerCoreResolver.resolveCoreForRoom(system, room.coreName)
+            config != null && (supportedAbis == null || config.supportedOnlyArchitectures?.any { it in supportedAbis } != false)
+        }
+
+    fun supportsRoomCoreForGame(room: MultiplayerRoom, game: Game, supportedAbis: Set<String>? = null): Boolean =
+        room.protocol != MultiplayerProtocol.RETROARCH || runCatching {
+            val config = MultiplayerCoreResolver.resolveCoreForRoom(GameSystem.findById(game.systemId), room.coreName)
+            config != null && (supportedAbis == null || config.supportedOnlyArchitectures?.any { it in supportedAbis } != false)
+        }.getOrDefault(false)
 
     /**
      * Measures TCP connect RTT in milliseconds to [host]:[port], returning `null` on timeout or error.
@@ -496,14 +544,7 @@ object MultiplayerRomSyncManager {
                     result[room.id] = room.pingMs
                     continue
                 }
-                val target =
-                    when {
-                        room.mitmIp.isNotBlank() && room.mitmPort in 1..65535 ->
-                            room.mitmIp.trim() to room.mitmPort
-                        room.ip.isNotBlank() && room.port in 1..65535 ->
-                            room.ip.trim() to room.port
-                        else -> null
-                    }
+                val target = connectionTargetForRoom(room)?.let { it.host to it.port }
                 if (target != null) {
                     targetsByRoomId[room.id] = target
                     uniqueTargets += target
@@ -687,6 +728,7 @@ object MultiplayerRomSyncManager {
             "snes" in lower || "bsnes" in lower || "mesen-s" in lower -> "snes"
             "fceumm" in lower || "nestopia" in lower || "mesen" in lower || "quicknes" in lower -> "nes"
             "genesis" in lower || "picodrive" in lower || "megadrive" in lower -> "md"
+            "gearsystem" in lower -> "sms"
             "mgba" in lower || "vba" in lower || "gpsp" in lower -> "gba"
             "gambatte" in lower || "sameboy" in lower -> "gbc"
             "pcsx" in lower || "swanstation" in lower || "beetle psx" in lower -> "psx"
@@ -695,6 +737,11 @@ object MultiplayerRomSyncManager {
             "desmume" in lower || "melonds" in lower || "noods" in lower || "dsperate" in lower -> "nds"
             "stella" in lower -> "atari2600"
             "dosbox" in lower -> "dos"
+            "handy" in lower || "lynx" in lower -> "lynx"
+            "prosystem" in lower -> "atari7800"
+            lower == "race" || "neopop" in lower || "mednafen_ngp" in lower -> "ngp"
+            "cygne" in lower || "wswan" in lower -> "ws"
+            "citra" in lower -> "3ds"
             "pce" in lower || "mednafen_pce" in lower -> "pce"
             else -> ""
         }
@@ -710,24 +757,20 @@ object MultiplayerRomSyncManager {
         room: MultiplayerRoom,
         crcByUri: Map<String, String> = emptyMap(),
     ): LocalGameMatch? {
-        val roomSystemKey = matchingSystemKey(room.consoleId)
-        val sameSystem =
-            if (roomSystemKey.isBlank()) {
-                localGames
-            } else {
-                localGames.filter { matchingSystemKey(it.systemId) == roomSystemKey }
-            }
-
-        // 1. Exact 8-hex CRC32 match
-        val normalizedRoomCrc = room.gameCrc.trim().uppercase(Locale.ROOT)
-        if (
-            normalizedRoomCrc.length == 8 &&
-            normalizedRoomCrc.all { it in '0'..'9' || it in 'A'..'F' } &&
-            crcByUri.isNotEmpty()
-        ) {
-            sameSystem.firstOrNull { g ->
-                crcByUri[g.fileUri]?.trim()?.equals(normalizedRoomCrc, ignoreCase = true) == true
-            }?.let { return LocalGameMatch(it, LocalMatchConfidence.EXACT_CRC) }
+        val roomSystemKeys = matchingSystemKeysForRoom(room)
+        val sameSystem = localGames.filter { "" in roomSystemKeys || matchingSystemKey(it.systemId) in roomSystemKeys }
+        fun validCrc(raw: String?): String? = raw?.trim()?.uppercase(Locale.ROOT)?.takeIf {
+            it.length == 8 && it != "00000000" && it.all { ch -> ch in '0'..'9' || ch in 'A'..'F' }
+        }
+        val normalizedRoomCrc = validCrc(room.gameCrc)
+        if (normalizedRoomCrc != null) {
+            sameSystem.firstOrNull { validCrc(crcByUri[it.fileUri]) == normalizedRoomCrc }
+                ?.let { return LocalGameMatch(it, LocalMatchConfidence.EXACT_CRC) }
+        }
+        // A known mismatch cannot become a match just because the title is identical.
+        val nameCandidates = sameSystem.filter { game ->
+            val localCrc = validCrc(crcByUri[game.fileUri])
+            normalizedRoomCrc == null || localCrc == null || localCrc == normalizedRoomCrc
         }
 
         val rawRoom = room.romVersionName.ifBlank { room.gameName }
@@ -737,7 +780,7 @@ object MultiplayerRomSyncManager {
         val roomRegion = extractCanonicalRegion(rawRoom)
 
         // 2. Exact normalized filename or title
-        sameSystem.firstOrNull { g ->
+        nameCandidates.firstOrNull { g ->
             val nf = normalizeName(g.fileName)
             val nt = normalizeName(g.title)
             (normRoom.isNotBlank() && (nf == normRoom || nt == normRoom)) ||
@@ -747,7 +790,7 @@ object MultiplayerRomSyncManager {
         // 2b. Downloaded room -> filename/title alias registry (e.g. MAME shortname dino.zip)
         val aliases = getDownloadedAliasesForRoom(room)
         if (aliases.isNotEmpty()) {
-            sameSystem.firstOrNull { g ->
+            nameCandidates.firstOrNull { g ->
                 normalizeName(g.fileName) in aliases ||
                     normalizeBaseTitle(g.fileName) in aliases ||
                     normalizeName(g.title) in aliases ||
@@ -757,7 +800,7 @@ object MultiplayerRomSyncManager {
 
         // 3. Canonical base title + region match (e.g. "(USA)" <-> "(U)" or regionless local game)
         if (roomBase.isNotBlank()) {
-            sameSystem.firstOrNull { g ->
+            nameCandidates.firstOrNull { g ->
                 val fBase = normalizeBaseTitle(g.fileName)
                 val tBase = normalizeBaseTitle(g.title)
                 val sameBase = fBase == roomBase || tBase == roomBase
@@ -767,7 +810,7 @@ object MultiplayerRomSyncManager {
             }?.let { return LocalGameMatch(it, LocalMatchConfidence.NAME_REGION) }
 
             // 4. Fallback: same-system base title match across region variants
-            sameSystem.firstOrNull { g ->
+            nameCandidates.firstOrNull { g ->
                 normalizeBaseTitle(g.fileName) == roomBase || normalizeBaseTitle(g.title) == roomBase
             }?.let { return LocalGameMatch(it, LocalMatchConfidence.NAME_REGION) }
         }
@@ -828,7 +871,6 @@ object MultiplayerRomSyncManager {
             }
         }
         return rooms.filter { room ->
-            val sys = matchingSystemKey(room.consoleId)
             val raw = room.romVersionName.ifBlank { room.gameName }
             val normRaw = normalizeName(raw)
             val normGame = normalizeName(room.gameName)
@@ -836,19 +878,22 @@ object MultiplayerRomSyncManager {
             val base = normalizeBaseTitle(raw)
             val reg = extractCanonicalRegion(raw)
 
-            if (sys.isBlank()) {
-                if (normRaw.isNotBlank() && normRaw in anyExactNames) return@filter true
-                if (normGame.isNotBlank() && normGame in anyExactNames) return@filter true
-                if (aliases.any { it in anyExactNames || it in anyBaseOnlyKeys }) return@filter true
-                return@filter base.isNotBlank() && base in anyBaseOnlyKeys
-            }
+            fun matchesSystem(sys: String): Boolean {
+                if (sys.isBlank()) {
+                    if (normRaw.isNotBlank() && normRaw in anyExactNames) return true
+                    if (normGame.isNotBlank() && normGame in anyExactNames) return true
+                    if (aliases.any { it in anyExactNames || it in anyBaseOnlyKeys }) return true
+                    return base.isNotBlank() && base in anyBaseOnlyKeys
+                }
 
-            if (normRaw.isNotBlank() && (sys to normRaw) in exactNames) return@filter true
-            if (normGame.isNotBlank() && (sys to normGame) in exactNames) return@filter true
-            if (aliases.any { (sys to it) in exactNames || (sys to it) in baseOnlyKeys }) return@filter true
-            if (base.isBlank()) return@filter false
-            (reg.isNotBlank() && (Triple(sys, base, reg) in baseRegionKeys || (sys to base) in baseNoRegionKeys)) ||
-                (sys to base) in baseOnlyKeys
+                if (normRaw.isNotBlank() && (sys to normRaw) in exactNames) return true
+                if (normGame.isNotBlank() && (sys to normGame) in exactNames) return true
+                if (aliases.any { (sys to it) in exactNames || (sys to it) in baseOnlyKeys }) return true
+                if (base.isBlank()) return false
+                return (reg.isNotBlank() && (Triple(sys, base, reg) in baseRegionKeys || (sys to base) in baseNoRegionKeys)) ||
+                    (sys to base) in baseOnlyKeys
+            }
+            matchingSystemKeysForRoom(room).any(::matchesSystem)
         }.mapTo(HashSet()) { it.id }
     }
 

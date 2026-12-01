@@ -17,7 +17,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
-import com.swordfish.lemuroid.lib.preferences.PerformanceProfile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
@@ -49,7 +48,7 @@ fun Console3DShowcaseView(
     LaunchedEffect(systemKey) {
         renderer.updateConsole(systemKey)
     }
-    LaunchedEffect(profile) { renderer.setSpinning(profile != PerformanceProfile.PERFORMANCE) }
+    LaunchedEffect(profile) { renderer.setSpinning(!profile.isPerformance) }
     Bind3DFrameClock(glSurfaceViewRef, listOf(systemKey, profile))
 
     Bind3DSurfaceLifecycle(glSurfaceViewRef)
@@ -100,7 +99,7 @@ fun LocadoraRing3DView(
     LaunchedEffect(consoleKeys, selectedIndex) {
         renderer.updateState(consoleKeys, selectedIndex)
     }
-    LaunchedEffect(profile) { renderer.setSpinning(profile != PerformanceProfile.PERFORMANCE) }
+    LaunchedEffect(profile) { renderer.setSpinning(!profile.isPerformance) }
     Bind3DFrameClock(glSurfaceViewRef, listOf(consoleKeys, selectedIndex, profile))
 
     Bind3DSurfaceLifecycle(glSurfaceViewRef)
@@ -151,7 +150,7 @@ fun ConsoleRoom3DView(
     LaunchedEffect(consoleKeys, selectedIndex) {
         renderer.updateState(consoleKeys, selectedIndex)
     }
-    LaunchedEffect(profile) { renderer.setSpinning(profile != PerformanceProfile.PERFORMANCE) }
+    LaunchedEffect(profile) { renderer.setSpinning(!profile.isPerformance) }
     Bind3DFrameClock(glSurfaceViewRef, listOf(consoleKeys, selectedIndex, profile))
 
     Bind3DSurfaceLifecycle(glSurfaceViewRef)

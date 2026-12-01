@@ -15,9 +15,16 @@ enum class PerformanceProfile(val prefValue: String) {
     QUALITY("quality"),
     BALANCED("balanced"),
     PERFORMANCE("performance"),
+    MAX_QUALITY("quality_max"),
+    MAX_PERFORMANCE("performance_max"),
     ;
 
+    val isQuality: Boolean get() = this == QUALITY || this == MAX_QUALITY
+    val isPerformance: Boolean get() = this == PERFORMANCE || this == MAX_PERFORMANCE
+
     companion object {
+        val displayOrder = listOf(MAX_QUALITY, QUALITY, BALANCED, PERFORMANCE, MAX_PERFORMANCE)
+
         fun fromPrefValue(value: String?): PerformanceProfile {
             return values().firstOrNull { it.prefValue == value } ?: BALANCED
         }
@@ -92,19 +99,23 @@ object PerformanceProfileManager {
         coreID: CoreID,
     ): List<CoreVariable> {
         CorePerformancePolicies.options(profile, coreID)?.let { return it }
-        // These cores need explicit, portable defaults in all three modes.
+        // Portable settings apply to all five profiles; manual options still win.
         // Manual core preferences are still merged after profile values by CoreVariablesManager.
         when (coreID) {
             CoreID.GPSP -> return listOf(
                 CoreVariable("gpsp_drc", "enabled"),
                 CoreVariable("gpsp_frameskip", "disabled"),
-                CoreVariable("gpsp_color_correction", if (profile == PerformanceProfile.QUALITY) "enabled" else "disabled"),
+                CoreVariable("gpsp_color_correction", if (profile.isQuality) "enabled" else "disabled"),
             )
             CoreID.PARALLEL_N64 -> return listOf(
                 // Rice works with the GLES frontend; never silently select Vulkan/ParaLLEl-RDP.
                 CoreVariable("parallel-n64-gfxplugin", "rice"),
                 CoreVariable("parallel-n64-cpucore", "dynamic_recompiler"),
-                CoreVariable("parallel-n64-screensize", if (profile == PerformanceProfile.QUALITY) "640x480" else "320x240"),
+                CoreVariable("parallel-n64-screensize", when (profile) {
+                    PerformanceProfile.MAX_QUALITY -> "960x720"
+                    PerformanceProfile.QUALITY -> "640x480"
+                    else -> "320x240"
+                }),
             )
             CoreID.SWANSTATION -> return listOf(
                 CoreVariable("swanstation_CPU_ExecutionMode", "Recompiler"),
@@ -122,7 +133,7 @@ object PerformanceProfileManager {
         }
         if (coreID == CoreID.DSPERATE) {
             // Keep accurate CPU/audio and full frame output in every mode.
-            // HD/filter differences remain owned by the frontend's three profiles.
+            // This core has no internal-resolution control; do not advertise a fake HD mode.
             return listOf(
                 CoreVariable("dsperate_jit", "enabled"),
                 CoreVariable("dsperate_frameskip", "disabled"),
@@ -130,7 +141,7 @@ object PerformanceProfileManager {
             )
         }
         if (coreID == CoreID.DESMUME_2015) {
-            val settings = if (profile == PerformanceProfile.QUALITY) {
+            val settings = if (profile.isQuality) {
                 listOf(
                     CoreVariable("desmume_cpu_mode", "jit"),
                     CoreVariable("desmume_jit_block_size", "12"),
@@ -156,17 +167,17 @@ object PerformanceProfileManager {
                 // Two renderer workers outperform one on the reference four-core ARM TV.
                 CoreVariable("noods_threaded2D", "enabled"),
                 CoreVariable("noods_threaded3D", "2 Threads"),
-                CoreVariable("noods_highRes3D", if (profile == PerformanceProfile.QUALITY) "enabled" else "disabled"),
+                CoreVariable("noods_highRes3D", if (profile.isQuality) "enabled" else "disabled"),
                 // Upstream HLE stubs audio commands and can black-screen commercial games.
                 CoreVariable("noods_arm7Hle", "disabled"),
-                CoreVariable("noods_screenFilter", if (profile == PerformanceProfile.QUALITY) "Linear" else "Nearest"),
+                CoreVariable("noods_screenFilter", if (profile.isQuality) "Linear" else "Nearest"),
                 CoreVariable("noods_screenGhost", "disabled"),
             )
         }
         return when (profile) {
-            PerformanceProfile.QUALITY -> emptyList()
+            PerformanceProfile.QUALITY, PerformanceProfile.MAX_QUALITY -> emptyList()
             PerformanceProfile.BALANCED -> getBalancedOverrides(coreID)
-            PerformanceProfile.PERFORMANCE -> {
+            PerformanceProfile.PERFORMANCE, PerformanceProfile.MAX_PERFORMANCE -> {
                 val merged = linkedMapOf<String, String>()
                 getBalancedOverrides(coreID).forEach { merged[it.key] = it.value }
                 getPerformanceExtraOverrides(coreID).forEach { merged[it.key] = it.value }
@@ -188,7 +199,7 @@ object PerformanceProfileManager {
                     CoreVariable("desmume_jit_block_size", "12"),
                     CoreVariable("desmume_num_cores", "2"),
                     CoreVariable("desmume_internal_resolution", "256x192"),
-                    CoreVariable("desmume_frameskip", "1"),
+                    CoreVariable("desmume_frameskip", "0"),
                 )
             CoreID.MGBA ->
                 listOf(

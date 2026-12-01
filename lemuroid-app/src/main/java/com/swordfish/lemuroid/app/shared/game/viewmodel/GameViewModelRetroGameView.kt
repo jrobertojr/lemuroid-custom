@@ -10,6 +10,8 @@ import com.swordfish.lemuroid.BuildConfig
 import com.swordfish.lemuroid.R
 import com.swordfish.lemuroid.app.mobile.feature.settings.SettingsManager
 import com.swordfish.lemuroid.app.shared.game.ShaderChooser
+import com.swordfish.lemuroid.app.shared.game.GameRenderingPolicy
+import com.swordfish.lemuroid.app.shared.game.GameSurfaceBudget
 import com.swordfish.lemuroid.app.shared.rumble.RumbleManager
 import com.swordfish.lemuroid.app.shared.settings.HDModeQuality
 import com.swordfish.lemuroid.common.coroutines.MutableStateProperty
@@ -77,6 +79,9 @@ class GameViewModelRetroGameView(
     private var launchProfile: PerformanceProfile? = null
     private var sessionCoreVariables: List<CoreVariable> = emptyList()
 
+    @Volatile
+    var isFinishing: Boolean = false
+
     private val retroGameViewFlow = MutableStateFlow<GLRetroView?>(null)
     var retroGameView: GLRetroView? by MutableStateProperty(retroGameViewFlow)
 
@@ -101,40 +106,19 @@ class GameViewModelRetroGameView(
         launchProfile = performanceProfile
         Timber.i("Game launch settings: game=%s core=%s profile=%s", game.id, systemCoreConfig.coreID.coreName, performanceProfile.prefValue)
         val autoSaveEnabled = settingsManager.autoSave()
-        val userFilter = settingsManager.screenFilter()
-        val userHdMode = settingsManager.hdMode()
-        val hdModeQuality = settingsManager.hdModeQuality()
+        val rendering = GameRenderingPolicy.forProfile(performanceProfile)
+        val hdModeQuality = rendering.hdQuality
         val alignment = settingsManager.viewportAlignment()
         val userLowLatencyAudio = settingsManager.lowLatencyAudio()
         val enableRumble = settingsManager.enableRumble()
         val directLoad = settingsManager.allowDirectGameLoad()
         val userEnableImmersiveMode = settingsManager.enableImmersiveMode()
 
-        val hdMode =
-            when (performanceProfile) {
-                PerformanceProfile.PERFORMANCE -> false
-                PerformanceProfile.BALANCED -> userHdMode
-                PerformanceProfile.QUALITY -> userHdMode
-            }
-        val lowLatencyAudio =
-            when (performanceProfile) {
-                PerformanceProfile.PERFORMANCE -> false
-                PerformanceProfile.BALANCED -> false
-                PerformanceProfile.QUALITY -> userLowLatencyAudio
-            }
-        val filter =
-            when (performanceProfile) {
-                // "default" falls back to the system's LCD/CRT shader, not a plain blit.
-                PerformanceProfile.PERFORMANCE -> "smooth"
-                PerformanceProfile.BALANCED -> userFilter
-                PerformanceProfile.QUALITY -> userFilter
-            }
-        val enableImmersiveMode =
-            when (performanceProfile) {
-                PerformanceProfile.PERFORMANCE -> false
-                PerformanceProfile.BALANCED -> userEnableImmersiveMode
-                PerformanceProfile.QUALITY -> userEnableImmersiveMode
-            }
+        val hdMode = rendering.hdMode
+        val lowLatencyAudio = performanceProfile.isQuality && userLowLatencyAudio
+        // "default" can fall back to CRT/LCD; the profile policy always names its shader.
+        val filter = rendering.screenFilter
+        val enableImmersiveMode = !performanceProfile.isPerformance && userEnableImmersiveMode
         // Always respect each core's own skipDuplicateFrames flag to prevent SurfaceFlinger/Mali flicker
         val forceSkipDuplicateFrames = false
 
@@ -215,6 +199,7 @@ class GameViewModelRetroGameView(
             result.disableTouchEvents()
         }
 
+        GameSurfaceBudget.attach(result, launchProfile ?: PerformanceProfile.BALANCED, systemCoreConfig.coreID)
         lifecycle.lifecycle.addObserver(result)
 
         if (BuildConfig.DEBUG) {
@@ -362,8 +347,11 @@ class GameViewModelRetroGameView(
 
     private suspend fun initializeCoreVariablesFlow() {
         try {
+            if (isFinishing) return
             waitRetroGameViewInitialized()
+            if (isFinishing) return
             val baseOptions = coreVariablesManager.getOptionsForCore(system.id, systemCoreConfig, launchProfile)
+            if (isFinishing) return
             val options = CoreVariablesManager.mergeCoreOptions(baseOptions, emptyList(), sessionCoreVariables)
             currentNdsScreenLayout =
                 options.firstOrNull { it.key == MELONDS_SCREEN_LAYOUT_KEY }?.value

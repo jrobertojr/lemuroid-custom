@@ -116,9 +116,19 @@ class TVGameMenuActivity : TVBaseSettingsActivity() {
         }
     }
 
+    private var suppressExitTransition = false
+
+    fun markQuitting() {
+        suppressExitTransition = true
+    }
+
     override fun finish() {
         super.finish()
-        overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
+        if (suppressExitTransition) {
+            overridePendingTransition(0, 0)
+        } else {
+            overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
+        }
     }
 
     class TVGameMenuFragmentWrapper(

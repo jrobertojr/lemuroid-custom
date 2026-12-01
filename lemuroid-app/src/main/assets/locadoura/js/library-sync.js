@@ -104,9 +104,20 @@ function scoreCatalogCandidate(queryTokens, queryNums, candidateSet, candidateNu
 let lastSyncAt = 0;
 let lastTotalFiles = 0;
 let isSyncing = false;
+let activeSyncPromise = null;
+let scanMutations = null;
+let activeScanTriggersRescan = false;
+let pendingTriggerRescan = false;
 let consoleIndexes = new Map(); // consoleId -> FolderIndex
 let defaultIndex = null;
 const syncListeners = new Set();
+let libraryRevision = 0;
+let localMatchCache = new WeakMap();
+
+function invalidateLocalMatches() {
+  libraryRevision += 1;
+  localMatchCache = new WeakMap();
+}
 
 function stripExtension(filename) {
   const str = String(filename || "").trim();
@@ -216,6 +227,7 @@ export function getSyncStatus() {
       (window.__lemuroidGlobalRomUri || window.Capacitor?.Plugins?.LocadouraNative)
   );
   return {
+    revision: libraryRevision,
     isSyncing,
     lastSyncAt,
     lastTotalFiles,
@@ -232,6 +244,15 @@ export function getSyncStatus() {
  */
 export function registerLocalFile(consoleId, filename, size = 0, docId = "", treeUri = "") {
   if (!consoleId || !filename) return;
+  if (scanMutations) scanMutations.push({ kind: "register", consoleId, filename, size, docId, treeUri });
+  addRegisteredFile(consoleId, filename, size, docId, treeUri);
+  lastSyncAt = Date.now();
+  invalidateLocalMatches();
+  notifySyncListeners();
+}
+
+function addRegisteredFile(consoleId, filename, size, docId, treeUri) {
+  const alreadyIndexed = Boolean(consoleIndexes.get(consoleId)?.exactNames.has(String(filename).toLowerCase()) || defaultIndex?.exactNames.has(String(filename).toLowerCase()));
   const idx = consoleIndexes.get(consoleId) || buildFolderIndex([]);
   const lowerName = String(filename).toLowerCase();
   const stem = stripExtension(lowerName);
@@ -250,15 +271,53 @@ export function registerLocalFile(consoleId, filename, size = 0, docId = "", tre
   if (tk) idx.tokenKeys.set(tk, entry);
   idx.count = idx.exactNames.size;
   consoleIndexes.set(consoleId, idx);
-  lastTotalFiles += 1;
-  lastSyncAt = Date.now();
-  notifySyncListeners();
+  if (!alreadyIndexed) lastTotalFiles += 1;
+}
+
+function removeIndexedFile(consoleId, match) {
+  const lowerName = match.localName.toLowerCase();
+  let removed = false;
+  for (const idx of [consoleIndexes.get(consoleId), defaultIndex]) {
+    if (!idx) continue;
+    // Rebuild all aliases from the surviving files, including archive inner names.
+    // Deleting only the outer stem could otherwise retain an extracted-ROM match.
+    const remaining = [...idx.exactNames.values()].filter((entry) => entry.name.toLowerCase() !== lowerName);
+    if (remaining.length === idx.exactNames.size) continue;
+    removed = true;
+    const rebuilt = buildFolderIndex(remaining);
+    Object.assign(idx, rebuilt);
+  }
+  if (removed) lastTotalFiles = Math.max(0, lastTotalFiles - 1);
+}
+
+/** Shared scans serialize native results; registrations/deletions are replayed over each snapshot. */
+export function syncLocalLibrary(options = {}) {
+  if (activeSyncPromise) {
+    if (options.triggerRescan && !activeScanTriggersRescan) pendingTriggerRescan = true;
+    return activeSyncPromise;
+  }
+  let triggerRescan = Boolean(options.triggerRescan);
+  activeScanTriggersRescan = triggerRescan;
+  activeSyncPromise = Promise.resolve().then(async () => {
+    do {
+      triggerRescan = triggerRescan || pendingTriggerRescan;
+      pendingTriggerRescan = false;
+      activeScanTriggersRescan = triggerRescan;
+      await runLocalLibraryScan({ triggerRescan });
+      triggerRescan = pendingTriggerRescan;
+    } while (triggerRescan);
+    return getSyncStatus();
+  }).finally(() => {
+    activeSyncPromise = null;
+    activeScanTriggersRescan = false;
+  });
+  return activeSyncPromise;
 }
 
 /**
  * Scans configured Android SAF folders via LocadouraNative.scanFolders().
  */
-export async function syncLocalLibrary(options = {}) {
+async function runLocalLibraryScan(options = {}) {
   const native = window.Capacitor?.Plugins?.LocadouraNative;
   const settings = getSettings();
   const consoleUris = settings.consoleFolderUris || {};
@@ -286,10 +345,12 @@ export async function syncLocalLibrary(options = {}) {
     defaultIndex = null;
     lastTotalFiles = 0;
     lastSyncAt = Date.now();
+    invalidateLocalMatches();
     notifySyncListeners();
     return getSyncStatus();
   }
 
+  scanMutations = [];
   isSyncing = true;
   notifySyncListeners();
 
@@ -320,10 +381,19 @@ export async function syncLocalLibrary(options = {}) {
       : null;
     const computedCount = Array.from(nextMap.values()).reduce((sum, idx) => sum + (idx?.count || 0), 0);
     lastTotalFiles = Number(res?.totalScanned || computedCount || 0);
+    for (const mutation of scanMutations) {
+      if (mutation.kind === "register") {
+        addRegisteredFile(mutation.consoleId, mutation.filename, mutation.size, mutation.docId, mutation.treeUri);
+      } else {
+        removeIndexedFile(mutation.consoleId, mutation.match);
+      }
+    }
     lastSyncAt = Date.now();
+    invalidateLocalMatches();
   } catch {
     // Keep previous index on error
   } finally {
+    scanMutations = null;
     isSyncing = false;
     notifySyncListeners();
   }
@@ -374,6 +444,19 @@ function lookupInIndex(idx, expectedFilename, expectedStem, baseTitleKey, tokenK
  * Returns null or { localName, localSize, kind: "exact" | "extracted" | "variant" | "mod" }.
  */
 export function matchLocalRom(consoleId, game) {
+  if (!game || typeof game !== "object") return null;
+  let byConsole = localMatchCache.get(game);
+  if (byConsole?.has(consoleId)) return byConsole.get(consoleId);
+  const match = findLocalRom(consoleId, game);
+  if (!byConsole) {
+    byConsole = new Map();
+    localMatchCache.set(game, byConsole);
+  }
+  byConsole.set(consoleId, match);
+  return match;
+}
+
+function findLocalRom(consoleId, game) {
   if (!game) return null;
   const cIdx = consoleIndexes.get(consoleId);
   if (!cIdx && !defaultIndex) return null;
@@ -666,21 +749,9 @@ export async function deleteLocalRom(consoleId, match) {
 
   if (!res?.deleted) return false;
 
-  const lowerName = match.localName.toLowerCase();
-  const stem = stripExtension(lowerName);
-  const removeFromIdx = (idx) => {
-    if (!idx) return;
-    idx.exactNames.delete(lowerName);
-    idx.stems.delete(stem);
-    const bk = normalizeBaseTitle(match.localName);
-    if (bk) idx.baseKeys.delete(bk);
-    const tk = tokenizeStrict(match.localName);
-    if (tk && idx.tokenKeys) idx.tokenKeys.delete(tk);
-    idx.count = idx.exactNames.size;
-  };
-  removeFromIdx(consoleIndexes.get(consoleId));
-  removeFromIdx(defaultIndex);
-  lastTotalFiles = Math.max(0, lastTotalFiles - 1);
+  if (scanMutations) scanMutations.push({ kind: "delete", consoleId, match: { ...match } });
+  removeIndexedFile(consoleId, match);
+  invalidateLocalMatches();
   notifySyncListeners();
   return true;
 }

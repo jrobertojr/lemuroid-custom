@@ -114,6 +114,7 @@ export const DEFAULT_SETTINGS = {
   consoleFolderUris: {},
   favorites: {},
   showInlineArt: true,
+  catalogVisibility: "all", // "all" | "available" | "downloaded"
 };
 
 const listeners = new Set();
@@ -173,6 +174,9 @@ function sanitizeSettings(raw) {
   }
   if (typeof raw.rumbleEnabled === "boolean") base.rumbleEnabled = raw.rumbleEnabled;
   if (typeof raw.showInlineArt === "boolean") base.showInlineArt = raw.showInlineArt;
+  if (["all", "available", "downloaded"].includes(raw.catalogVisibility)) {
+    base.catalogVisibility = raw.catalogVisibility;
+  }
 
   if (raw.folders && typeof raw.folders === "object") {
     for (const key of Object.keys(base.folders)) {

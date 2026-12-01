@@ -12,15 +12,23 @@ import {
 } from "./catalog.js";
 import { getButtonLabels } from "./gamepad.js";
 import { playConfirm, playSwitch } from "./sound.js";
-import { focusFirst, focusElement } from "./focus-engine.js";
+import { focusFirst, focusElement, refreshFocus } from "./focus-engine.js";
 import { matchLocalRom } from "./library-sync.js";
 
-const TV_PAGE_SIZE = 60;
+const TV_BATCH_SIZE = 24;
+// Bound spatial-navigation scans and artwork nodes even for very large consoles.
+const TV_WINDOW_SIZE = 240;
+const VISIBILITY_LABELS = { all: "Todos", available: "Não baixados", downloaded: "Baixados" };
 
 let consolesList = [];
 let activeConsoleId = "snes";
 let gamesList = [];
-let currentPage = 1;
+let filteredGames = [];
+let windowStart = 0;
+let renderedCount = 0;
+let pagingObserver = null;
+let appendPending = false;
+let renderedVisibility = "all";
 let isLoading = false;
 let selectedHeroGame = null;
 let heroArtTimer = null;
@@ -277,7 +285,7 @@ export function updateTvHeroForElement(el) {
   }
 }
 
-export function renderTvConsoleRail() {
+export function renderTvConsoleRail({ resetScroll = true } = {}) {
   const { consoleRail, activeConsolePill, shelfTitle } = getEls();
   const activeMeta = consolesList.find((c) => c.id === activeConsoleId);
 
@@ -290,6 +298,46 @@ export function renderTvConsoleRail() {
 
   if (!consoleRail) return;
   const labels = getButtonLabels(getSettings().gamepadStyle);
+  const existingCards = [...consoleRail.querySelectorAll("[data-tv-console-id]")];
+  if (!resetScroll && existingCards.length) {
+    // Source chunks update counts without replacing a rail being navigated.
+    const previousFocus = consoleRail.contains(document.activeElement) ? document.activeElement : null;
+    const previousScroll = consoleRail.scrollLeft;
+    const byId = new Map(existingCards.map((card) => [card.dataset.tvConsoleId, card]));
+    const ids = new Set(consolesList.map((console) => console.id));
+    for (const card of existingCards) {
+      if (!ids.has(card.dataset.tvConsoleId)) card.remove();
+    }
+    const trailingHint = consoleRail.querySelector(".tv-rail-hint:last-child");
+    for (let index = 0; index < consolesList.length; index++) {
+      const console = consolesList[index];
+      let card = byId.get(console.id);
+      if (!card) {
+        card = document.createElement("button");
+        card.type = "button";
+        card.tabIndex = -1;
+        card.className = "tv-console-card";
+        card.dataset.tvConsoleId = console.id;
+        const name = document.createElement("span");
+        const count = document.createElement("span");
+        count.className = "badge";
+        card.append(name, count);
+      }
+      card.classList.toggle("is-active", console.id === activeConsoleId);
+      const spans = card.querySelectorAll("span");
+      spans[0].textContent = console.shortName || console.name;
+      spans[1].textContent = Number(console.count || 0) === 0 && console.isRemoteOnly && !console._loaded
+        ? "Online" : Number(console.count || 0).toLocaleString("pt-BR");
+      const current = consoleRail.querySelectorAll("[data-tv-console-id]")[index];
+      if (current !== card) consoleRail.insertBefore(card, current || trailingHint);
+    }
+    // Reordering existing nodes can blur native focus; restore only that rail's focus.
+    if (previousFocus && consoleRail.contains(previousFocus) && document.activeElement !== previousFocus) {
+      previousFocus.focus({ preventScroll: true });
+    }
+    consoleRail.scrollLeft = previousScroll;
+    return;
+  }
   consoleRail.innerHTML =
     `<span class="tv-rail-hint" aria-hidden="true">${labels.prevTab.svg}</span>` +
     consolesList
@@ -312,7 +360,7 @@ export function renderTvConsoleRail() {
 
   // Auto-scroll the horizontal console rail so the active console is always centered and visible on TV.
   const activeCard = consoleRail.querySelector(".tv-console-card.is-active");
-  if (activeCard) {
+  if (activeCard && resetScroll) {
     requestAnimationFrame(() => {
       const targetLeft = Math.max(
         0,
@@ -325,46 +373,45 @@ export function renderTvConsoleRail() {
     });
   }
   const tvStage = document.getElementById("tv-stage");
-  if (tvStage) tvStage.scrollTop = 0;
+  if (resetScroll && tvStage) tvStage.scrollTop = 0;
   const tvGrid = document.getElementById("tv-game-grid");
-  if (tvGrid) tvGrid.scrollTop = 0;
+  if (resetScroll && tvGrid) tvGrid.scrollTop = 0;
 }
 
-export function renderTvGameGrid() {
-  const { shelfCount, gameGrid } = getEls();
-  if (!gameGrid) return;
+function visibilityMode() {
+  const value = getSettings().catalogVisibility;
+  return Object.prototype.hasOwnProperty.call(VISIBILITY_LABELS, value) ? value : "all";
+}
 
-  if (isLoading) {
-    if (shelfCount) shelfCount.textContent = "Carregando...";
-    gameGrid.innerHTML = `<div class="tv-game-card" style="padding:20px;"><strong>Carregando títulos...</strong></div>`;
-    return;
+function ensureVisibilityButton(gameGrid) {
+  let button = document.getElementById("tv-catalog-visibility");
+  if (!button) {
+    button = document.createElement("button");
+    button.id = "tv-catalog-visibility";
+    button.type = "button";
+    button.className = "tv-top-btn tv-catalog-visibility";
+    button.dataset.focusable = "true";
+    button.dataset.focusGroup = "tv-games";
+    button.addEventListener("click", () => {
+      const modes = Object.keys(VISIBILITY_LABELS);
+      windowStart = 0;
+      renderedCount = 0;
+      gameGrid.scrollTop = 0;
+      updateSetting("catalogVisibility", modes[(modes.indexOf(visibilityMode()) + 1) % modes.length]);
+      renderTvGameGrid();
+    });
+    gameGrid.before(button);
   }
+  button.textContent = `Exibir: ${VISIBILITY_LABELS[visibilityMode()]}`;
+  button.setAttribute("aria-label", `Exibir: ${VISIBILITY_LABELS[visibilityMode()]}. Alterar filtro de jogos baixados`);
+}
 
-  const focusedIndex = gameGrid.contains(document.activeElement)
-    ? document.activeElement.dataset.tvGameIdx : undefined;
-  const total = gamesList.length;
-  const totalPages = Math.max(1, Math.ceil(total / TV_PAGE_SIZE));
-  if (currentPage > totalPages) currentPage = totalPages;
-
-  if (shelfCount) {
-    shelfCount.textContent = `${total.toLocaleString("pt-BR")} títulos` + (totalPages > 1 ? ` • Página ${currentPage}/${totalPages}` : "");
-  }
-
-  if (total === 0) {
-    gameGrid.innerHTML = `<div class="tv-game-card" style="padding:20px;"><strong>Nenhum título encontrado</strong></div>`;
-    updateTvHero(null);
-    return;
-  }
-
-  const startIdx = (currentPage - 1) * TV_PAGE_SIZE;
-  const pageItems = gamesList.slice(startIdx, startIdx + TV_PAGE_SIZE);
-
+function cardMarkup(entries) {
   // CRITICAL: Only the .tv-game-card button itself has data-focusable="true".
   // Inner badges, titles, and images MUST NOT have data-focusable="true".
   const consoleMeta = consolesList.find((c) => c.id === activeConsoleId);
-  const cardsHtml = pageItems
-    .map((game, i) => {
-      const globalIdx = startIdx + i;
+  return entries
+    .map(({ game, index: globalIdx }) => {
       const key = getGameKey(activeConsoleId, game);
       const art = getArtUrls(activeConsoleId, game);
       const thumbUrl = art.boxUrl || art.snapUrl;
@@ -386,6 +433,7 @@ export function renderTvGameGrid() {
           type="button"
           class="tv-game-card"
           data-tv-game-idx="${globalIdx}"
+          data-tv-game-key="${escapeHtml(key)}"
           data-focusable="true"
           data-focus-group="tv-games"
         >
@@ -411,45 +459,173 @@ export function renderTvGameGrid() {
     })
     .join("");
 
-  const paginationHtml =
-    totalPages > 1
-      ? `
-      <div style="grid-column:1/-1;display:flex;align-items:center;justify-content:center;gap:14px;padding:12px 0;">
-        ${
-          currentPage > 1
-            ? `<button type="button" class="tv-top-btn" data-tv-page="prev" data-focusable="true" data-focus-group="tv-games">◀ Página Anterior</button>`
-            : ""
-        }
-        <span class="badge">Página ${currentPage} de ${totalPages}</span>
-        ${
-          currentPage < totalPages
-            ? `<button type="button" class="tv-top-btn" data-tv-page="next" data-focusable="true" data-focus-group="tv-games">Próxima Página ▶</button>`
-            : ""
-        }
-      </div>
-    `
-      : "";
-
-  gameGrid.innerHTML = cardsHtml + paginationHtml;
-  const retained = focusedIndex === undefined ? null
-    : gameGrid.querySelector(`[data-tv-game-idx="${focusedIndex}"]`);
-  if (retained) focusElement(retained, { scroll: false, silent: true });
-  updateTvHero(retained ? gamesList[Number(focusedIndex)]
-    : pageItems.includes(selectedHeroGame) ? selectedHeroGame : pageItems[0]);
 }
 
-export function setTvData({ consoles, consoleId, games, loading }) {
+function updatePagingControls(gameGrid) {
+  let controls = gameGrid.querySelector(".tv-catalog-paging");
+  if (!controls) {
+    controls = document.createElement("div");
+    controls.className = "tv-catalog-paging";
+    gameGrid.append(controls);
+  }
+  const end = windowStart + renderedCount;
+  const total = filteredGames.length;
+  const nextAction = renderedCount < TV_WINDOW_SIZE ? "more" : "next";
+  const nextLabel = nextAction === "more" ? "Carregar mais" : "Próximos títulos ▶";
+  // Keep the load button node while appending: a focused fallback never disappears.
+  let previous = controls.querySelector('[data-tv-page="prev"]');
+  if (windowStart > 0 && !previous) {
+    previous = document.createElement("button");
+    previous.type = "button";
+    previous.className = "tv-top-btn";
+    previous.dataset.tvPage = "prev";
+    previous.dataset.focusable = "true";
+    previous.dataset.focusGroup = "tv-games";
+    previous.textContent = "◀ Títulos anteriores";
+    controls.prepend(previous);
+  } else if (windowStart === 0) previous?.remove();
+  let next = controls.querySelector('[data-tv-page="more"], [data-tv-page="next"], [data-tv-complete]');
+  if (end < total) {
+    if (!next) {
+      next = document.createElement("button");
+      next.type = "button";
+      next.className = "tv-top-btn";
+      next.dataset.focusable = "true";
+      next.dataset.focusGroup = "tv-games";
+      controls.append(next);
+    }
+    delete next.dataset.tvComplete;
+    next.dataset.tvPage = nextAction;
+    next.textContent = nextLabel;
+    next.disabled = false;
+  } else if (next) {
+    // Keep keyboard focus valid when the last manual batch is appended.
+    next.textContent = "Todos os títulos desta lista carregados";
+    next.removeAttribute("data-tv-page");
+    next.dataset.tvComplete = "true";
+  }
+  const { shelfCount } = getEls();
+  if (shelfCount) shelfCount.textContent = total
+    ? `${windowStart + 1}–${end} de ${total.toLocaleString("pt-BR")} títulos`
+    : "0 títulos";
+  pagingObserver?.disconnect();
+  if (next?.dataset.tvPage === "more" && typeof IntersectionObserver === "function") {
+    const root = getComputedStyle(gameGrid).overflowY.match(/auto|scroll/)
+      ? gameGrid : document.getElementById("tv-stage");
+    pagingObserver = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) scheduleAppend();
+    }, { root, rootMargin: "0px 0px 200px 0px" });
+    pagingObserver.observe(next);
+  }
+}
+
+function appendBatch() {
+  const { gameGrid } = getEls();
+  if (!gameGrid || isLoading || renderedCount >= TV_WINDOW_SIZE) return;
+  const end = Math.min(filteredGames.length - windowStart, TV_WINDOW_SIZE, renderedCount + TV_BATCH_SIZE);
+  if (end <= renderedCount) return;
+  const controls = gameGrid.querySelector(".tv-catalog-paging");
+  const html = cardMarkup(filteredGames.slice(windowStart + renderedCount, windowStart + end));
+  if (controls) controls.insertAdjacentHTML("beforebegin", html);
+  else gameGrid.insertAdjacentHTML("beforeend", html);
+  renderedCount = end;
+  updatePagingControls(gameGrid);
+  // Appended cards are discovered by the focus engine without replacing existing nodes.
+  // Refresh only a focus already in this grid; never steal it from a modal or header.
+  if (gameGrid.contains(document.activeElement)) refreshFocus({ silent: true, scroll: false });
+}
+
+function scheduleAppend() {
+  if (appendPending) return;
+  appendPending = true;
+  requestAnimationFrame(() => {
+    appendPending = false;
+    appendBatch();
+  });
+}
+
+export function renderTvGameGrid() {
+  const { shelfCount, gameGrid } = getEls();
+  if (!gameGrid) return;
+  pagingObserver?.disconnect();
+  ensureVisibilityButton(gameGrid);
+  if (isLoading) {
+    if (shelfCount) shelfCount.textContent = "Carregando...";
+    gameGrid.innerHTML = `<div class="tv-game-card" style="padding:20px;"><strong>Carregando títulos...</strong></div>`;
+    return;
+  }
+  const focused = gameGrid.contains(document.activeElement) ? document.activeElement : null;
+  const oldIndex = Number(focused?.dataset.tvGameIdx);
+  const focusedKey = focused?.dataset.tvGameKey ?? null;
+  const oldPosition = filteredGames.findIndex((entry) => entry.index === oldIndex);
+  const oldScroll = gameGrid.scrollTop;
+  const mode = visibilityMode();
+  renderedVisibility = mode;
+  filteredGames = gamesList.flatMap((game, index) => {
+    const include = mode === "all" || Boolean(matchLocalRom(activeConsoleId, game)) === (mode === "downloaded");
+    return include ? [{ game, index }] : [];
+  });
+  let targetPosition = focusedKey === null ? -1 : filteredGames.findIndex(({ game }) => getGameKey(activeConsoleId, game) === focusedKey);
+  if (targetPosition < 0 && focused) targetPosition = Math.max(0, Math.min(oldPosition, filteredGames.length - 1));
+  if (targetPosition >= 0 && (targetPosition < windowStart || targetPosition >= windowStart + TV_WINDOW_SIZE)) {
+    windowStart = Math.floor(targetPosition / TV_WINDOW_SIZE) * TV_WINDOW_SIZE;
+  }
+  if (windowStart >= filteredGames.length) windowStart = 0;
+  renderedCount = Math.min(TV_WINDOW_SIZE, filteredGames.length - windowStart,
+    Math.max(TV_BATCH_SIZE, renderedCount, targetPosition >= 0 ? targetPosition - windowStart + 1 : 0));
+  const pageItems = filteredGames.slice(windowStart, windowStart + renderedCount);
+  gameGrid.innerHTML = pageItems.length ? cardMarkup(pageItems)
+    : `<div class="tv-catalog-empty"><strong>Nenhum título neste filtro</strong><p>Altere “Exibir” para consultar os outros jogos.</p></div>`;
+  updatePagingControls(gameGrid);
+  gameGrid.scrollTop = oldScroll;
+  const targetIndex = filteredGames[targetPosition]?.index;
+  const retained = focused && targetIndex !== undefined
+    ? gameGrid.querySelector(`[data-tv-game-idx="${targetIndex}"]`) : null;
+  if (retained) focusElement(retained, { scroll: false, silent: true });
+  else if (focused) focusElement(document.getElementById("tv-catalog-visibility"), { scroll: false, silent: true });
+  const hero = retained ? gamesList[targetIndex]
+    : pageItems.some(({ game }) => game === selectedHeroGame) ? selectedHeroGame : pageItems[0]?.game;
+  updateTvHero(hero || null);
+}
+
+export function setTvData({ consoles, consoleId, games, loading, reset = false }) {
+  const changedConsole = typeof consoleId === "string" && consoleId !== activeConsoleId;
+  if (changedConsole || reset) {
+    windowStart = 0;
+    renderedCount = 0;
+    filteredGames = [];
+    const { gameGrid } = getEls();
+    if (gameGrid) gameGrid.scrollTop = 0;
+  }
+  const extending = !changedConsole && !reset && !isLoading && loading !== true
+    && Array.isArray(games) && games.length >= gamesList.length && renderedCount > 0
+    && renderedVisibility === visibilityMode()
+    && gamesList.every((game, index) => game === games[index]);
+  const oldLength = gamesList.length;
   if (Array.isArray(consoles)) consolesList = consoles;
   if (typeof consoleId === "string") activeConsoleId = consoleId;
   if (Array.isArray(games)) {
     gamesList = games;
-    currentPage = 1;
   }
   if (typeof loading === "boolean") isLoading = loading;
   if (isLoading) updateTvHero(null);
 
-  renderTvConsoleRail();
-  renderTvGameGrid();
+  renderTvConsoleRail({ resetScroll: changedConsole || reset });
+  if (extending) {
+    const mode = visibilityMode();
+    for (let index = oldLength; index < gamesList.length; index++) {
+      const game = gamesList[index];
+      if (mode === "all" || Boolean(matchLocalRom(activeConsoleId, game)) === (mode === "downloaded")) {
+        filteredGames.push({ game, index });
+      }
+    }
+    const { gameGrid } = getEls();
+    if (gameGrid) {
+      // A newly arrived catalogue chunk must not replace cards being navigated.
+      if (renderedCount < TV_BATCH_SIZE) appendBatch();
+      else updatePagingControls(gameGrid);
+    }
+  } else renderTvGameGrid();
 }
 
 export function cycleTvConsole(delta) {
@@ -524,7 +700,15 @@ function bindEvents() {
       const pageBtn = e.target.closest("[data-tv-page]");
       if (pageBtn) {
         playSwitch();
-        currentPage += pageBtn.dataset.tvPage === "next" ? 1 : -1;
+        if (pageBtn.dataset.tvPage === "more") {
+          appendBatch();
+          return;
+        }
+        windowStart = pageBtn.dataset.tvPage === "next"
+          ? windowStart + TV_WINDOW_SIZE : Math.max(0, windowStart - TV_WINDOW_SIZE);
+        renderedCount = 0;
+        // Page transitions deliberately reset focus, unlike incremental batches.
+        pageBtn.blur();
         renderTvGameGrid();
         gameGrid.scrollTop = 0;
         const tvStage = document.getElementById("tv-stage");
@@ -545,7 +729,14 @@ function bindEvents() {
 
     gameGrid.addEventListener("focusin", (e) => {
       const card = e.target.closest("[data-tv-game-idx]");
-      if (card) updateTvHeroForElement(card);
+      if (card) {
+        // Native Tab/pointer focus and controller focus must agree before prefetching a row.
+        focusElement(card, { scroll: false, silent: true });
+        updateTvHeroForElement(card);
+        const position = filteredGames.findIndex((entry) => entry.index === Number(card.dataset.tvGameIdx));
+        const columns = Math.max(1, getComputedStyle(gameGrid).gridTemplateColumns.split(" ").length);
+        if (position >= windowStart + renderedCount - columns * 2) scheduleAppend();
+      }
     });
   }
 }

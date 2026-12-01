@@ -26,7 +26,7 @@
             app:entryValues="@array/pref_key_performance_profile_values"
             android:defaultValue="quality"/>
 
-        <Preference android:key="system_performance_profiles" android:title="Desempenho por sistema" android:summary="Escolha um dos três modos ou use a configuração geral" app:iconSpaceReserved="false" />
+        <Preference android:key="system_performance_profiles" android:title="@string/settings_title_system_performance_profiles" android:summary="@string/settings_description_system_performance_profiles" app:iconSpaceReserved="false" />
 
         <ListPreference
             android:key="@string/pref_key_console_bezel_mode"
@@ -76,34 +76,11 @@
             app:iconSpaceReserved="false"
             android:defaultValue="false"/>
 
-        <SwitchPreference
-            android:key="@string/pref_key_hd_mode"
-            android:title="@string/settings_title_hd_mode"
-            android:summary="@string/settings_description_hd_mode"
-            app:iconSpaceReserved="false"
-            app:disableDependentsState="true"
-            android:defaultValue="false"/>
-
-        <SeekBarPreference
-            android:key="@string/pref_key_hd_mode_quality"
-            android:title="@string/settings_title_hd_quality"
-            android:summary="@string/settings_description_hd_quality"
-            app:min="0"
-            android:max="2"
-            app:seekBarIncrement="1"
-            app:showSeekBarValue="false"
-            app:iconSpaceReserved="false"
-            android:defaultValue="2"/>
-
-        <ListPreference
-            android:key="@string/pref_key_shader_filter"
-            android:title="@string/display_filter"
-            app:iconSpaceReserved="false"
-            app:useSimpleSummaryProvider="true"
-            android:entries="@array/pref_key_shader_filter_display_names"
-            app:entryValues="@array/pref_key_shader_filter_values"
-            app:dependency="@string/pref_key_hd_mode"
-            android:defaultValue="auto"/>
+        <Preference
+            android:key="profile_rendering_help"
+            android:title="@string/settings_title_profile_rendering"
+            android:summary="@string/settings_description_profile_rendering"
+            app:iconSpaceReserved="false"/>
 
     </PreferenceCategory>
 

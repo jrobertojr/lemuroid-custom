@@ -98,3 +98,9 @@ html[data-mode="tv"] button:disabled { opacity: .45; cursor: default; }
   #tv-view .tv-game-grid { min-height: 0; overflow-y: auto; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); align-content: start; grid-auto-rows: max-content; flex: 1; }
   #tv-view .tv-game-card { min-height: 210px; }
 }
+
+/* Incremental TV catalogue: controls remain outside the card focus targets. */
+#tv-view .tv-catalog-visibility { align-self: flex-start; flex-shrink: 0; margin-bottom: 8px; }
+#tv-view .tv-catalog-paging { grid-column: 1 / -1; display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; padding: 14px 3px; }
+#tv-view .tv-catalog-empty { grid-column: 1 / -1; padding: 20px; }
+#tv-view .tv-section-count { font-variant-numeric: tabular-nums; }

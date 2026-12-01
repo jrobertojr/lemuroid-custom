@@ -281,8 +281,12 @@ class GameMenuActivity : RetrogradeComponentActivity() {
     private fun onResult(block: Intent.() -> Unit) {
         val resultIntent = Intent()
         resultIntent.block()
+        val isQuitting = resultIntent.getBooleanExtra(GameMenuContract.RESULT_QUIT, false)
         setResult(RESULT_OK, resultIntent)
         finish()
+        if (isQuitting) {
+            overridePendingTransition(0, 0)
+        }
     }
 
     @dagger.Module

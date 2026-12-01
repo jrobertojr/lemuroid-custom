@@ -52,6 +52,28 @@ class GamePreferencesManagerTest {
         assertNotEquals(key, GamePreferencesManager.gameProfileKey(game.copy(systemId = "gba")))
     }
 
+    @Test
+    fun allFiveProfilesRoundTripAndInheritWithoutMutatingCoreOrGlobalChoice() {
+        PerformanceProfile.displayOrder.forEach { profile ->
+            val values = mutableMapOf(
+                PerformanceProfileManager.PREF_KEY_PERFORMANCE_PROFILE to "balanced",
+                GamePreferencesManager.coreKey(game) to CoreID.DSPERATE.coreName,
+            )
+            val manager = GamePreferencesManager(preferences(values))
+            assertTrue(manager.setSystemProfileOverride(SystemID.NDS, profile))
+            assertEquals(profile, manager.getEffectiveProfile(game, PerformanceProfile.BALANCED))
+            assertTrue(manager.setGameProfileOverride(game, PerformanceProfile.MAX_QUALITY))
+            assertEquals(PerformanceProfile.MAX_QUALITY, manager.getEffectiveProfile(game, profile))
+            assertTrue(manager.setGameProfileOverride(game, null))
+            assertEquals(profile, manager.getEffectiveProfile(game, PerformanceProfile.BALANCED))
+            assertTrue(manager.setSystemProfileOverride(SystemID.NDS, null))
+            assertEquals(PerformanceProfile.BALANCED, manager.getEffectiveProfile(game, PerformanceProfile.BALANCED))
+            assertEquals(CoreID.DSPERATE, manager.getCoreOverride(game))
+            assertEquals("balanced", values[PerformanceProfileManager.PREF_KEY_PERFORMANCE_PROFILE])
+            assertEquals(2, values.size)
+        }
+    }
+
     private fun preferences(values: MutableMap<String, String>): SharedPreferences {
         val editor = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(SharedPreferences.Editor::class.java)) { proxy, method, args ->
             when (method.name) {

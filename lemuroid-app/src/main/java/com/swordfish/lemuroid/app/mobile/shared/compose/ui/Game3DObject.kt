@@ -55,7 +55,6 @@ import com.swordfish.lemuroid.R
 import com.swordfish.lemuroid.app.shared.covers.CoverFallbackInterceptor
 import com.swordfish.lemuroid.app.shared.covers.CoverUtils
 import com.swordfish.lemuroid.lib.library.db.entity.Game
-import com.swordfish.lemuroid.lib.preferences.PerformanceProfile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -164,7 +163,7 @@ private fun OpenGLHardwareShowcase(
 ) {
     val context = LocalContext.current
     val profile = rememberFrontend3DProfile()
-    val coverSize = if (profile == PerformanceProfile.PERFORMANCE) 256 else 512
+    val coverSize = if (profile.isPerformance) 256 else 512
 
     // Single reusable renderer & GLSurfaceView — never keyed by game.id so EGL context is never recreated.
     val renderer =

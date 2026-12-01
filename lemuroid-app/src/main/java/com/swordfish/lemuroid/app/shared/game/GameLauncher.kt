@@ -11,13 +11,17 @@ import com.swordfish.lemuroid.lib.library.GameSystem
 import com.swordfish.lemuroid.lib.library.db.entity.Game
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.GlobalScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 class GameLauncher(
     private val coresSelection: CoresSelection,
     private val gameLaunchTaskHandler: GameLaunchTaskHandler,
     private val coreUpdater: com.swordfish.lemuroid.lib.core.CoreUpdater,
 ) {
+    private val launchInProgress = AtomicBoolean(false)
+
     @OptIn(DelicateCoroutinesApi::class)
     fun launchGameAsync(
         activity: Activity,
@@ -27,15 +31,32 @@ class GameLauncher(
         multiplayerSessionToken: String? = null,
         onPreparationFailed: () -> Unit = {},
     ): Boolean {
-        val stagedMp = consumePendingMultiplayerSession(game.id, multiplayerSessionToken)
-        if (GameProcessLock.isHeldByAnotherProcess(activity.applicationContext)) {
-            clearPendingMultiplayerSession(multiplayerSessionToken)
-            activity.displayToast(R.string.game_process_another_game_running)
+        if (!launchInProgress.compareAndSet(false, true)) {
             return false
         }
+        val stagedMp = consumePendingMultiplayerSession(game.id, multiplayerSessionToken)
+        val appContext = activity.applicationContext
 
         GlobalScope.launch(kotlinx.coroutines.Dispatchers.Main) {
             try {
+                // If the previous :game process just exited and is still flushing its atomic save
+                // in GameService, wait briefly for the OS to release its file lock rather than
+                // failing immediately on a rapid relaunch.
+                val lockCleared =
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        awaitPreviousGameProcessExit(
+                            isLockHeld = { GameProcessLock.isHeldByAnotherProcess(appContext) },
+                        )
+                    }
+                if (!lockCleared) {
+                    clearPendingMultiplayerSession(multiplayerSessionToken)
+                    onPreparationFailed()
+                    if (!activity.isFinishing && !activity.isDestroyed) {
+                        activity.displayToast(R.string.game_process_another_game_running)
+                    }
+                    return@launch
+                }
+                if (activity.isFinishing || activity.isDestroyed) return@launch
                 val system = GameSystem.findById(game.systemId)
                 val coreConfig =
                     if (stagedMp != null && !stagedMp.second.isHost) {
@@ -50,12 +71,13 @@ class GameLauncher(
                         mpConfig.copy(supportsSavestateSync = supportsSync)
                     }
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    coreUpdater.downloadCores(activity.applicationContext, listOf(coreConfig.coreID))
+                    coreUpdater.downloadCores(appContext, listOf(coreConfig.coreID))
                 }
                 if (activity.isFinishing || activity.isDestroyed) return@launch
                 pendingLaunchProfile =
                     com.swordfish.lemuroid.lib.preferences.PerformanceProfileManager.getActiveProfile(activity, game)
-                gameLaunchTaskHandler.handleGameStart(activity.applicationContext)
+                gameLaunchTaskHandler.handleGameStart(appContext)
+                com.swordfish.lemuroid.app.shared.hub.AppEntrySessionTracker.suppressNextEntry()
                 BaseGameActivity.launchGame(
                     activity,
                     coreConfig,
@@ -73,6 +95,8 @@ class GameLauncher(
                 android.app.AlertDialog.Builder(activity).setTitle("Não foi possível preparar o núcleo")
                     .setMessage("Verifique a conexão e tente novamente, ou selecione outro núcleo.")
                     .setPositiveButton(android.R.string.ok, null).show()
+            } finally {
+                launchInProgress.set(false)
             }
         }
 
@@ -88,10 +112,26 @@ class GameLauncher(
 
     companion object {
         private const val PENDING_MP_TTL_MS = 15_000L
+        private const val PREVIOUS_PROCESS_EXIT_TIMEOUT_MS = 3_000L
+        private const val PREVIOUS_PROCESS_POLL_INTERVAL_MS = 25L
         private val pendingMpLock = Any()
         private var pendingMpEntry: PendingMultiplayerEntry? = null
 
         var pendingLaunchProfile: com.swordfish.lemuroid.lib.preferences.PerformanceProfile? = null
+
+        internal suspend fun awaitPreviousGameProcessExit(
+            isLockHeld: () -> Boolean,
+            timeoutMs: Long = PREVIOUS_PROCESS_EXIT_TIMEOUT_MS,
+            pollIntervalMs: Long = PREVIOUS_PROCESS_POLL_INTERVAL_MS,
+        ): Boolean {
+            if (!isLockHeld()) return true
+            val deadlineNanos = System.nanoTime() + timeoutMs * 1_000_000L
+            while (System.nanoTime() < deadlineNanos) {
+                delay(pollIntervalMs)
+                if (!isLockHeld()) return true
+            }
+            return !isLockHeld()
+        }
 
         fun stageMultiplayerSession(
             gameId: Int,

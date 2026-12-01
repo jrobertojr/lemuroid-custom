@@ -149,6 +149,11 @@ class BaseGameScreenViewModel(
 
     val loadingState = MutableStateFlow(false)
 
+    @Volatile
+    private var finishRequested = false
+
+    fun isFinishRequested(): Boolean = finishRequested
+
     private inline fun withLoading(block: () -> Unit) {
         loadingState.value = true
         try {
@@ -254,7 +259,7 @@ class BaseGameScreenViewModel(
     }
 
     suspend fun saveSlot(index: Int) {
-        if (loadingState.value) return
+        if (loadingState.value || finishRequested) return
         withLoading {
             try {
                 saves.saveSlot(index)
@@ -268,7 +273,7 @@ class BaseGameScreenViewModel(
     }
 
     suspend fun loadSlot(index: Int) {
-        if (loadingState.value) return
+        if (loadingState.value || finishRequested) return
         withLoading {
             saves.loadSlot(index)
         }
@@ -276,7 +281,7 @@ class BaseGameScreenViewModel(
 
     fun saveQuickSave() {
         Timber.d("Saving quick save")
-        if (loadingState.value) return
+        if (loadingState.value || finishRequested) return
         withLoading {
             saves.saveQuickSave()
         }
@@ -284,7 +289,7 @@ class BaseGameScreenViewModel(
 
     fun loadQuickSave() {
         Timber.d("Loading quick save")
-        if (loadingState.value) return
+        if (loadingState.value || finishRequested) return
         withLoading {
             saves.loadQuickSave()
         }
@@ -297,7 +302,8 @@ class BaseGameScreenViewModel(
         }
     }
 
-    suspend fun reset() =
+    suspend fun reset() {
+        if (loadingState.value || finishRequested) return
         withLoading {
             try {
                 delay(appContext.longAnimationDuration().toLong())
@@ -306,28 +312,57 @@ class BaseGameScreenViewModel(
                 Timber.e(e, "Error in reset")
             }
         }
+    }
 
     fun requestFinish() {
-        if (loadingState.value) return
+        if (loadingState.value || finishRequested) return
+        finishRequested = true
+        retroGameView.isFinishing = true
+        val retroView = retroGameView.retroGameView
+        val previousAudioEnabled = retroView?.audioEnabled
+        retroView?.audioEnabled = false
         viewModelScope.launch {
-            withLoading {
-                try {
-                    val snapshot = saves.captureSaveSnapshot(true) ?: return@launch
-                    saves.writeSaveSnapshot(snapshot)
+            try {
+                val snapshot = saves.captureSaveSnapshot(true)
+                if (snapshot == null) {
                     sideEffects.requestSuccessfulFinish()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    // Keep the game open so the player can retry without losing the session.
-                    Timber.e(e, "Could not save before finishing game")
-                    sideEffects.showToast(appContext.getString(R.string.game_toast_save_state_failed))
+                    return@launch
                 }
+                if (snapshot.autoSaveFailure != null) {
+                    // Persist captured SRAM and propagate the auto-save error so the player can retry.
+                    saves.writeSaveSnapshot(snapshot)
+                    return@launch
+                }
+                val scheduled =
+                    GameService.scheduleIfRunning {
+                        saves.writeSaveSnapshot(snapshot)
+                    }
+                if (!scheduled) {
+                    saves.writeSaveSnapshot(snapshot)
+                }
+                sideEffects.requestSuccessfulFinish()
+            } catch (e: CancellationException) {
+                finishRequested = false
+                retroGameView.isFinishing = false
+                if (previousAudioEnabled != null) {
+                    retroView.audioEnabled = previousAudioEnabled
+                }
+                throw e
+            } catch (e: Exception) {
+                // Keep the game open so the player can retry without losing the session.
+                finishRequested = false
+                retroGameView.isFinishing = false
+                if (previousAudioEnabled != null) {
+                    retroView.audioEnabled = previousAudioEnabled
+                }
+                Timber.e(e, "Could not save before finishing game")
+                sideEffects.showToast(appContext.getString(R.string.game_toast_save_state_failed))
             }
         }
     }
 
     fun requestBackgroundSave() {
-        if (loadingState.value) return
+        if (loadingState.value || finishRequested) return
         GameService.schedule {
             val snapshot = saves.captureSaveSnapshot(false)
             saves.writeSaveSnapshot(snapshot)

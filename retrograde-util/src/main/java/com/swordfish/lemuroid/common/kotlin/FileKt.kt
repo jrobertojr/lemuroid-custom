@@ -21,21 +21,24 @@ package com.swordfish.lemuroid.common.kotlin
 
 import android.util.AtomicFile
 import androidx.documentfile.provider.DocumentFile
-import java.io.ByteArrayInputStream
+import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FilterOutputStream
 import java.io.InputStream
+import java.io.OutputStream
 import java.io.PushbackInputStream
 import java.security.MessageDigest
 import java.util.zip.CRC32
 import java.util.zip.CheckedInputStream
+import java.util.zip.Deflater
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 import java.util.zip.ZipInputStream
 
 private const val CRC32_BYTE_ARRAY_SIZE = 16 * 1024
 private const val GZIP_INPUT_STREAM_BUFFER_SIZE = 8 * 1024
+private const val GZIP_OUTPUT_STREAM_BUFFER_SIZE = 32 * 1024
 
 fun InputStream.calculateCrc32(): String =
     this.use { fileStream ->
@@ -141,6 +144,49 @@ fun File.writeTextAtomic(text: String) {
     }
 }
 
+/**
+ * Wraps an [OutputStream] so callers can close higher-level streams (like GZIP)
+ * without closing the underlying [AtomicFile] descriptor prior to `finishWrite()`.
+ * Always delegates bulk writes to avoid [FilterOutputStream]'s byte-by-byte loop.
+ */
+internal class NonClosingOutputStream(out: OutputStream) : FilterOutputStream(out) {
+    override fun write(b: Int) {
+        out.write(b)
+    }
+
+    override fun write(b: ByteArray) {
+        out.write(b)
+    }
+
+    override fun write(
+        b: ByteArray,
+        off: Int,
+        len: Int,
+    ) {
+        out.write(b, off, len)
+    }
+
+    override fun close() {
+        flush()
+    }
+}
+
+/** Write GZIP-compressed bytes to [target] using fast compression and bulk buffered writes without closing [target]. */
+fun writeGzipWithoutClosing(
+    target: OutputStream,
+    array: ByteArray,
+) {
+    val nonClosing = NonClosingOutputStream(target)
+    val buffered = BufferedOutputStream(nonClosing, GZIP_OUTPUT_STREAM_BUFFER_SIZE)
+    val gzip =
+        object : GZIPOutputStream(buffered, GZIP_OUTPUT_STREAM_BUFFER_SIZE) {
+            init {
+                def.setLevel(Deflater.BEST_SPEED)
+            }
+        }
+    gzip.use { it.write(array) }
+}
+
 /** Write bytes to file using GZIP compression via AtomicFile. */
 fun File.writeBytesCompressedAtomic(array: ByteArray) {
     val atomicFile = AtomicFile(this)
@@ -148,14 +194,7 @@ fun File.writeBytesCompressedAtomic(array: ByteArray) {
     try {
         // Closing gzip must finish compression/release its deflater without closing
         // AtomicFile's descriptor before finishWrite has synced it.
-        val compressionTarget = object : FilterOutputStream(outputStream) {
-            override fun close() = flush()
-        }
-        ByteArrayInputStream(array).use { input ->
-            GZIPOutputStream(compressionTarget).use { usedOutput ->
-                input.copyTo(usedOutput)
-            }
-        }
+        writeGzipWithoutClosing(outputStream, array)
         atomicFile.finishWrite(outputStream)
     } catch (e: Throwable) {
         atomicFile.failWrite(outputStream)

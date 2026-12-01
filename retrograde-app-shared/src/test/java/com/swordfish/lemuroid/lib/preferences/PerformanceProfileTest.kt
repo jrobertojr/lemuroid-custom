@@ -22,10 +22,11 @@ class PerformanceProfileTest {
     }
 
     @Test
-    fun balancedKeepsItsExistingDesmumeTradeoff() {
+    fun balancedUsesNativeResolutionAndFullDesmumeFrames() {
         val options = options(PerformanceProfile.BALANCED)
 
-        assertEquals("1", options["desmume_frameskip"])
+        assertEquals("0", options["desmume_frameskip"])
+        assertEquals("256x192", options["desmume_internal_resolution"])
         assertEquals("jit", options["desmume_cpu_mode"])
         assertTrue("desmume_gfx_edgemark" !in options)
         assertTrue("desmume_advanced_timing" !in options)
@@ -66,7 +67,7 @@ class PerformanceProfileTest {
                     PerformanceProfileManager.getCoreOverridesForProfile(it, SystemID.SNES, core)
                         .associate { option -> option.key to option.value }
                 }
-            assertEquals("All three budgets should differ for $core", 3, settings.toSet().size)
+            assertTrue("Profiles must change actual core work for $core", settings.toSet().size >= 2)
             assertTrue(settings.all { options -> options.keys.none { it.contains("frameskip") } })
         }
     }
@@ -134,7 +135,7 @@ class PerformanceProfileTest {
             assertEquals("256x192", settings["desmume2015_internal_resolution"])
         }
         assertEquals("0", profiles.getValue(PerformanceProfile.QUALITY)["desmume2015_frameskip"])
-        assertEquals("1", profiles.getValue(PerformanceProfile.BALANCED)["desmume2015_frameskip"])
+        assertEquals("0", profiles.getValue(PerformanceProfile.BALANCED)["desmume2015_frameskip"])
         assertEquals("2", profiles.getValue(PerformanceProfile.PERFORMANCE)["desmume2015_frameskip"])
     }
 
@@ -167,7 +168,7 @@ class PerformanceProfileTest {
             assertEquals("enabled", gba["gpsp_drc"])
             assertEquals("disabled", gba["gpsp_frameskip"])
             assertEquals(
-                if (profile == PerformanceProfile.QUALITY) "enabled" else "disabled",
+                if (profile.isQuality) "enabled" else "disabled",
                 gba["gpsp_color_correction"],
             )
 
@@ -175,7 +176,11 @@ class PerformanceProfileTest {
             assertEquals("rice", n64["parallel-n64-gfxplugin"])
             assertEquals("dynamic_recompiler", n64["parallel-n64-cpucore"])
             assertEquals(
-                if (profile == PerformanceProfile.QUALITY) "640x480" else "320x240",
+                when (profile) {
+                    PerformanceProfile.MAX_QUALITY -> "960x720"
+                    PerformanceProfile.QUALITY -> "640x480"
+                    else -> "320x240"
+                },
                 n64["parallel-n64-screensize"],
             )
 
@@ -210,6 +215,80 @@ class PerformanceProfileTest {
             assertEquals("enabled", merged["pcsx_rearmed_drc"])
             assertEquals("disabled", merged["pcsx_rearmed_neon_enhancement_enable"])
             assertEquals("dualshock", merged["input"])
+        }
+    }
+
+    @Test
+    fun fiveProfilesKeepLegacyStorageAndOrdinalContracts() {
+        assertEquals(listOf("quality", "balanced", "performance"), PerformanceProfile.entries.take(3).map { it.prefValue })
+        assertEquals(listOf(0, 1, 2), listOf(PerformanceProfile.QUALITY.ordinal, PerformanceProfile.BALANCED.ordinal, PerformanceProfile.PERFORMANCE.ordinal))
+        assertEquals(listOf("quality_max", "quality", "balanced", "performance", "performance_max"), PerformanceProfile.displayOrder.map { it.prefValue })
+        PerformanceProfile.entries.forEach { profile ->
+            assertEquals(profile, PerformanceProfile.fromPrefValue(profile.prefValue))
+            assertEquals(profile, GamePreferencePolicy.parseProfile(profile.prefValue))
+        }
+        assertEquals(PerformanceProfile.BALANCED, PerformanceProfile.fromPrefValue("unknown"))
+        assertEquals(null, GamePreferencePolicy.parseProfile("unknown"))
+        assertTrue(PerformanceProfile.MAX_QUALITY.isQuality)
+        assertTrue(PerformanceProfile.MAX_PERFORMANCE.isPerformance)
+        assertTrue(!PerformanceProfile.BALANCED.isQuality && !PerformanceProfile.BALANCED.isPerformance)
+    }
+
+    @Test
+    fun balancedIsNativeAndQualityProfilesSpendReal3dWork() {
+        fun get(profile: PerformanceProfile, core: CoreID) =
+            PerformanceProfileManager.getCoreOverridesForProfile(profile, SystemID.N64, core)
+                .associate { it.key to it.value }
+        val order = PerformanceProfile.displayOrder
+        assertEquals(listOf("960x720", "640x480", "320x240", "320x240", "320x240"),
+            order.map { get(it, CoreID.MUPEN64_PLUS_NEXT)["mupen64plus-43screensize"] })
+        assertEquals(listOf("1440x816", "960x544", "480x272", "480x272", "480x272"),
+            order.map { get(it, CoreID.PPSSPP)["ppsspp_internal_resolution"] })
+        assertEquals("disabled", get(PerformanceProfile.BALANCED, CoreID.PCSX_REARMED)["pcsx_rearmed_neon_enhancement_enable"])
+        listOf(PerformanceProfile.MAX_QUALITY, PerformanceProfile.QUALITY).forEach {
+            assertEquals("enabled", get(it, CoreID.PCSX_REARMED)["pcsx_rearmed_neon_enhancement_enable"])
+        }
+        assertEquals("gaussian", get(PerformanceProfile.BALANCED, CoreID.SNES9X)["snes9x_audio_interpolation"])
+        assertEquals("gaussian", get(PerformanceProfile.BALANCED, CoreID.PCSX_REARMED)["pcsx_rearmed_spu_interpolation"])
+        assertEquals("High", get(PerformanceProfile.BALANCED, CoreID.PPSSPP)["ppsspp_spline_quality"])
+        assertEquals("mame (ym2612)", get(PerformanceProfile.BALANCED, CoreID.GENESIS_PLUS_GX)["genesis_plus_gx_ym2612"])
+        assertEquals("disabled", get(PerformanceProfile.BALANCED, CoreID.GENESIS_PLUS_GX)["genesis_plus_gx_audio_filter"])
+    }
+
+    @Test
+    fun nativeAndQualityRestoreN64EffectsOverArm32DefaultsWhileFastProfilesRetainLegacyTradeoff() {
+        val arm32Defaults = listOf(
+            CoreVariable("mupen64plus-cpucore", "cached_interpreter"),
+            CoreVariable("mupen64plus-EnableFBEmulation", "False"),
+            CoreVariable("mupen64plus-EnableCopyColorToRDRAM", "Off"),
+            CoreVariable("mupen64plus-EnableCopyDepthToRDRAM", "Off"),
+        )
+        PerformanceProfile.entries.forEach { profile ->
+            val budget = PerformanceProfileManager.getCoreOverridesForProfile(profile, SystemID.N64, CoreID.MUPEN64_PLUS_NEXT)
+            val merged = CoreVariablesManager.mergeCoreOptions(arm32Defaults, budget, emptyList()).associate { it.key to it.value }
+            assertEquals("dynamic_recompiler", merged["mupen64plus-cpucore"])
+            assertEquals(if (profile.isPerformance) "False" else "True", merged["mupen64plus-EnableFBEmulation"])
+            assertEquals(if (profile.isPerformance) "Off" else "Async", merged["mupen64plus-EnableCopyColorToRDRAM"])
+            assertEquals(if (profile.isPerformance) "Off" else "Software", merged["mupen64plus-EnableCopyDepthToRDRAM"])
+            val manual = listOf(CoreVariable("mupen64plus-EnableCopyColorToRDRAM", "Sync"))
+            val customized = CoreVariablesManager.mergeCoreOptions(arm32Defaults, budget, manual).associate { it.key to it.value }
+            assertEquals("Sync", customized["mupen64plus-EnableCopyColorToRDRAM"])
+        }
+    }
+
+    @Test
+    fun extremeProfilesDoNotEnableCompatibilityHacksOrInventDsperateResolution() {
+        PerformanceProfile.entries.forEach { profile ->
+            fun get(core: CoreID) = PerformanceProfileManager.getCoreOverridesForProfile(profile, SystemID.NDS, core)
+                .associate { it.key to it.value }
+            val psp = get(CoreID.PPSSPP)
+            assertEquals("disabled", psp["ppsspp_lazy_texture_caching"])
+            assertTrue(psp.keys.none { it.contains("frameskip") || it.contains("cpu_clock") || it.contains("skip_buffer") || it.contains("gpu_readback") })
+            assertEquals("disabled", get(CoreID.PCSX_REARMED)["pcsx_rearmed_neon_enhancement_no_main"])
+            assertEquals(setOf("dsperate_jit", "dsperate_frameskip", "dsperate_slot2"), get(CoreID.DSPERATE).keys)
+            assertEquals("disabled", get(CoreID.NOODS)["noods_arm7Hle"])
+            assertEquals(if (profile.isQuality) "enabled" else "disabled", get(CoreID.NOODS)["noods_highRes3D"])
+            assertTrue(get(CoreID.DESMUME_2015).keys.all { it.startsWith("desmume2015_") })
         }
     }
 

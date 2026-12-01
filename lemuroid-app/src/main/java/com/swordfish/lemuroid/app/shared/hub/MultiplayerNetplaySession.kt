@@ -24,6 +24,8 @@ import java.io.Closeable
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.EOFException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.HttpURLConnection
@@ -768,17 +770,18 @@ class MultiplayerNetplaySession(
             socket.tcpNoDelay = true
             socket.keepAlive = true
             applyLowLatencyQos(socket)
-            socket.soTimeout = 7000
+            socket.soTimeout = 15000
             val input = DataInputStream(BufferedInputStream(socket.getInputStream()))
             val output = DataOutputStream(BufferedOutputStream(socket.getOutputStream()))
 
-            // 1. Read client's 24-byte RANP pre-header (accept any peerPlatformMagic without rejecting!)
+            // 1. Read client's 24-byte RANP pre-header; state transfer checks actual ABI separately.
             val cHeader = IntArray(6) { input.readInt() }
             if (cHeader[0] != NETPLAY_MAGIC) return
             val peerPlatformMagic = cHeader[1]
             val usesZlib = (cHeader[2] and NETPLAY_COMPRESSION_ZLIB) != 0
             val clientMaxProto = if (cHeader[3] != 0) cHeader[3] else cHeader[4]
-            val proto = clientMaxProto.coerceIn(LOW_PROTOCOL_VERSION, HIGH_PROTOCOL_VERSION)
+            if (clientMaxProto < LOW_PROTOCOL_VERSION || cHeader[4] > HIGH_PROTOCOL_VERSION) return
+            val proto = minOf(clientMaxProto, HIGH_PROTOCOL_VERSION)
             val peerImplMagic = cHeader[5]
 
             val requirePassword = config.roomPassword.isNotBlank()
@@ -802,7 +805,20 @@ class MultiplayerNetplaySession(
             output.writeInt(IMPL_MAGIC)
             output.flush()
 
-            // 1b. Require CMD_PASSWORD when roomPassword is configured
+            // 2. Read client NICK, reply with host NICK
+            val nickCmd = input.readInt()
+            val nickSize = input.readInt()
+            if (nickCmd != CMD_NICK || nickSize != NICK_LEN) return
+            val clientNickBytes = ByteArray(NICK_LEN)
+            input.readFully(clientNickBytes)
+            val clientNick = decodeCString(clientNickBytes).ifBlank { "Jogador ${assignedClientNum + 1}" }
+
+            output.writeInt(CMD_NICK)
+            output.writeInt(NICK_LEN)
+            output.write(encodeCString(config.hostDisplayName, NICK_LEN))
+            output.flush()
+
+            // 2b. Authenticate only after both NICK commands (RetroArch wire order). Require CMD_PASSWORD when roomPassword is configured
             if (requirePassword) {
                 val pwdCmd = input.readInt()
                 val pwdSize = input.readInt()
@@ -826,23 +842,10 @@ class MultiplayerNetplaySession(
                 }
             }
 
-            // 2. Read client NICK, reply with host NICK
-            val nickCmd = input.readInt()
-            val nickSize = input.readInt()
-            if (nickCmd != CMD_NICK || nickSize != NICK_LEN) return
-            val clientNickBytes = ByteArray(NICK_LEN)
-            input.readFully(clientNickBytes)
-            val clientNick = decodeCString(clientNickBytes).ifBlank { "Jogador ${assignedClientNum + 1}" }
-
-            output.writeInt(CMD_NICK)
-            output.writeInt(NICK_LEN)
-            output.write(encodeCString(config.hostDisplayName, NICK_LEN))
-            output.flush()
-
             // 3. Send host INFO, read client INFO
             val crcInt = parseCrc32(config.gameCrcHex)
             val coreName = normalizeRetroArchCoreName(config.coreName, config.consoleId)
-            val coreVer = config.coreVersion.ifBlank { "1.0" }
+            val coreVer = config.coreVersion.ifBlank { "UNKNOWN" }
             output.writeInt(CMD_INFO)
             output.writeInt(4 + NICK_LEN + NICK_LEN)
             output.writeInt(crcInt)
@@ -852,9 +855,18 @@ class MultiplayerNetplaySession(
 
             val infoCmd = input.readInt()
             val infoSize = input.readInt()
-            if (infoCmd != CMD_INFO || infoSize < 4 + NICK_LEN + NICK_LEN) return
+            if (infoCmd != CMD_INFO || infoSize != 4 + NICK_LEN + NICK_LEN) return
             val infoPayload = ByteArray(infoSize)
             input.readFully(infoPayload)
+            val peerCrc = readBeInt(infoPayload, 0)
+            val peerCoreName = normalizeRetroArchCoreName(decodeCString(infoPayload.copyOfRange(4, 4 + NICK_LEN)), config.consoleId)
+            if (!peerCoreName.equals(coreName, ignoreCase = true) || (crcInt != 0 && peerCrc != 0 && crcInt != peerCrc)) {
+                output.writeInt(CMD_NAK)
+                output.writeInt(0)
+                output.flush()
+                emitStatusNotice("Ingresso recusado: núcleo ou ROM do jogador incompatível com a sala.")
+                return
+            }
 
             // 4. Register peer & send SYNC reflecting all currently assigned players
             val newPeer =
@@ -1272,7 +1284,7 @@ class MultiplayerNetplaySession(
     ) {
         if (!canTransferBinaryState(peer.peerPlatformMagic)) return
         val wrapped = if (peer.negotiatedProtocol >= 7) wrapNetplayStateContainer(raw) else raw
-        val payloadBytes = if (peer.peerUsesZlib) deflateZlib(wrapped) ?: wrapped else wrapped
+        val payloadBytes = if (peer.peerUsesZlib) deflateZlib(wrapped) ?: return else wrapped
         writePeerPacket(peer) {
             writeInt(CMD_LOAD_SAVESTATE)
             writeInt(8 + payloadBytes.size)
@@ -1330,16 +1342,15 @@ class MultiplayerNetplaySession(
                     },
                 )
 
-                val initialPlatform =
-                    if (config.hostFrontend.isBlank() || config.hostFrontend.equals("android", ignoreCase = true)) {
-                        localPlatformMagic
-                    } else {
-                        inferPlatformMagicFromFrontend(config.hostFrontend)
+                // Report our real ABI. Pretending to be the host can admit incompatible states.
+                for (attempt in 0..2) {
+                    if (closed.get()) break
+                    val transientFailure = runClientAttempt(targetHost, targetPort, useMitm, localPlatformMagic, reportFailure = attempt == 2)
+                    if (!transientFailure) break
+                    if (attempt < 2) {
+                        emitStatusNotice("Conexão temporariamente indisponível. Tentando novamente (${attempt + 2}/3)...")
+                        delay(500L * (attempt + 1))
                     }
-                val retryPlatform = runClientAttempt(targetHost, targetPort, useMitm, initialPlatform, allowRetry = true)
-                if (retryPlatform != null && !closed.get()) {
-                    Timber.i("MultiplayerNetplay: Retrying with host platform magic 0x%08X", retryPlatform)
-                    runClientAttempt(targetHost, targetPort, useMitm, retryPlatform, allowRetry = false)
                 }
             } finally {
                 isConnecting = false
@@ -1350,16 +1361,16 @@ class MultiplayerNetplaySession(
 
     /**
      * Runs one RetroArch client connection attempt.
-     * Returns a non-null host `platformMagic` if the host closed right after `RANP` due to
-     * platform magic mismatch (same endianness) and a single retry should be attempted.
+     * Only transient connect/read failures before admission permit a bounded fresh attempt.
+     * Auth/protocol refusals and established games never silently reconnect into another state.
      */
     private suspend fun runClientAttempt(
         targetHost: String,
         targetPort: Int,
         useMitm: Boolean,
         platformMagic: Int,
-        allowRetry: Boolean,
-    ): Int? {
+        reportFailure: Boolean,
+    ): Boolean {
         var fallbackPumpJob: Job? = null
         var pingJob: Job? = null
         var udpRecvJob: Job? = null
@@ -1372,9 +1383,10 @@ class MultiplayerNetplaySession(
             socket.keepAlive = true
             applyLowLatencyQos(socket)
             val connectStartNs = System.nanoTime()
-            socket.connect(InetSocketAddress(targetHost, targetPort), 6000)
+            clientSocket = socket
+            socket.connect(InetSocketAddress(targetHost, targetPort), 10000)
             val connectRttMs = ((System.nanoTime() - connectStartNs) / 1_000_000L).toInt().coerceIn(1, 9999)
-            socket.soTimeout = 7000
+            socket.soTimeout = 15000
             clientSocket = socket
             val input = DataInputStream(BufferedInputStream(socket.getInputStream()))
             val output = DataOutputStream(BufferedOutputStream(socket.getOutputStream()))
@@ -1386,7 +1398,7 @@ class MultiplayerNetplaySession(
                 val sessionRaw = decodeMitmSession(config.mitmSession)
                 if (sessionRaw == null || sessionRaw.size != 12) {
                     emitStatusNotice("Sessão MITM inválida. Jogando localmente.")
-                    return null
+                    return false
                 }
                 output.writeInt(MITM_SESSION_MAGIC)
                 output.write(sessionRaw)
@@ -1409,16 +1421,16 @@ class MultiplayerNetplaySession(
             when (sHeader[0]) {
                 FULL_MAGIC -> {
                     emitStatusNotice("A sala está cheia! Jogando localmente.")
-                    return null
+                    return false
                 }
                 BANNED_MAGIC -> {
                     emitStatusNotice("Acesso recusado pela sala. Jogando localmente.")
-                    return null
+                    return false
                 }
                 NETPLAY_MAGIC -> Unit
                 else -> {
                     emitStatusNotice("Resposta inesperada do servidor. Jogando localmente.")
-                    return null
+                    return false
                 }
             }
             hostPlatformMagic = sHeader[1]
@@ -1427,23 +1439,10 @@ class MultiplayerNetplaySession(
             connectedHostPlatformMagic = hostPlatformMagic
             connectedHostImplMagic = hostImplMagic
 
-            if (serverSalt != 0) {
-                if (config.roomPassword.isBlank()) {
-                    emitStatusNotice("Esta sala exige senha. Volte e informe a senha.")
-                    return null
-                }
-                handshakeStage = "password"
-                val hashHex = computePasswordHashHex(serverSalt, config.roomPassword)
-                writeClientPacket(output) {
-                    writeInt(CMD_PASSWORD)
-                    writeInt(PASSWORD_HASH_LEN)
-                    write(hashHex.toByteArray(Charsets.US_ASCII))
-                }
-            }
             val hostProto = sHeader[4]
             if (hostProto < LOW_PROTOCOL_VERSION || hostProto > HIGH_PROTOCOL_VERSION) {
                 emitStatusNotice("Protocolo da sala incompatível (v$hostProto). Jogando localmente.")
-                return null
+                return false
             }
             negotiatedProtocol = hostProto
             peerUsesZlib = (sHeader[2] and NETPLAY_COMPRESSION_ZLIB) != 0
@@ -1458,24 +1457,41 @@ class MultiplayerNetplaySession(
             val hNickCmd = input.readInt()
             if (hNickCmd == BANNED_MAGIC || hNickCmd == CMD_NAK) {
                 emitStatusNotice("Senha incorreta ou acesso recusado pela sala. Jogando localmente.")
-                return null
+                return false
             }
             val hNickSize = input.readInt()
             if (hNickCmd != CMD_NICK || hNickSize != NICK_LEN) {
                 emitStatusNotice("Falha no handshake de apelido. Jogando localmente.")
-                return null
+                return false
             }
             val hostNickBytes = ByteArray(NICK_LEN)
             input.readFully(hostNickBytes)
             val hostNick = decodeCString(hostNickBytes).ifBlank { "Host" }
 
+            if (serverSalt != 0) {
+                if (config.roomPassword.isBlank()) {
+                    emitStatusNotice("Esta sala exige senha. Volte e informe a senha.")
+                    return false
+                }
+                handshakeStage = "password"
+                val hashHex = computePasswordHashHex(serverSalt, config.roomPassword)
+                writeClientPacket(output) {
+                    writeInt(CMD_PASSWORD)
+                    writeInt(PASSWORD_HASH_LEN)
+                    write(hashHex.toByteArray(Charsets.US_ASCII))
+                }
+            }
             // 3. Read host INFO, validate core mismatch cleanly, and send compatible CMD_INFO
             handshakeStage = "info"
             val hInfoCmd = input.readInt()
             val hInfoSize = input.readInt()
-            if (hInfoCmd != CMD_INFO || hInfoSize < 4 + NICK_LEN + NICK_LEN) {
+            if (hInfoCmd == CMD_NAK || hInfoCmd == BANNED_MAGIC) {
+                emitStatusNotice("Senha incorreta ou acesso recusado pela sala.")
+                return false
+            }
+            if (hInfoCmd != CMD_INFO || hInfoSize != 4 + NICK_LEN + NICK_LEN) {
                 emitStatusNotice("Falha ao receber dados da sala. Jogando localmente.")
-                return null
+                return false
             }
             val hostInfoPayload = ByteArray(hInfoSize)
             input.readFully(hostInfoPayload)
@@ -1502,14 +1518,22 @@ class MultiplayerNetplaySession(
                     hostCoreNormalized,
                     localCoreNormalized,
                 )
-                emitStatusNotice("Aviso: núcleo da sala ($hostCoreName) difere do local ($localCoreNormalized).")
+                emitStatusNotice("Núcleo incompatível: a sala usa $hostCoreName e o jogo local usa $localCoreNormalized.")
+                return false
             }
 
             val localCrc32 = parseCrc32(config.gameCrcHex)
-            val localCoreVer = config.coreVersion.ifBlank { "1.0" }
-            val replyCrc = if (coresMatch && localCrc32 == 0) hostCrc else localCrc32
+            if (localCrc32 != 0 && hostCrc != 0 && localCrc32 != hostCrc) {
+                emitStatusNotice("ROM incompatível com a sala (CRC diferente). Use a mesma versão do jogo.")
+                return false
+            }
+            if (config.coreVersion.isNotBlank() && !hostCoreVersion.equals(config.coreVersion, ignoreCase = true)) {
+                emitStatusNotice("A versão do núcleo difere da sala; a sincronização pode ser incompatível.")
+            }
+            val localCoreVer = config.coreVersion.ifBlank { "UNKNOWN" }
+            val replyCrc = localCrc32
             val replyCoreName = if (coresMatch) hostCoreName else localCoreNormalized
-            val replyCoreVer = if (coresMatch) hostCoreVersion.ifBlank { localCoreVer } else localCoreVer
+            val replyCoreVer = localCoreVer
             writeClientPacket(output) {
                 writeInt(CMD_INFO)
                 writeInt(4 + NICK_LEN + NICK_LEN)
@@ -1522,9 +1546,9 @@ class MultiplayerNetplaySession(
             handshakeStage = "sync"
             val syncCmd = input.readInt()
             val syncSize = input.readInt()
-            if (syncCmd != CMD_SYNC || syncSize < 8) {
+            if (syncCmd != CMD_SYNC || syncSize < 8 || syncSize > MAX_PACKET_BYTES) {
                 emitStatusNotice("Sala recusou sincronização (núcleo ou ROM diferente).")
-                return null
+                return false
             }
             val syncPayload = ByteArray(syncSize)
             input.readFully(syncPayload)
@@ -1594,6 +1618,7 @@ class MultiplayerNetplaySession(
                 if (udp != null) {
                     udpFastSocket = udp
                     val targetAddr = InetSocketAddress(targetHost, targetPort)
+                    udp.connect(targetAddr)
                     udpClientTargetAddress = targetAddr
                     udpRecvJob =
                         scope.launch {
@@ -1661,13 +1686,9 @@ class MultiplayerNetplaySession(
             if (!closed.get() && disconnectReason != null) {
                 emitStatusNotice(disconnectReason)
             }
-            return null
+            return false
         } catch (e: EOFException) {
             Timber.w(e, "RetroArch client EOF at stage=%s (hostPlatform=0x%08X)", handshakeStage, hostPlatformMagic)
-            val sameEndian = ((hostPlatformMagic xor platformMagic) and (1 shl 30)) == 0
-            if (allowRetry && handshakeStage == "nick" && hostPlatformMagic != 0 && hostPlatformMagic != platformMagic && sameEndian) {
-                return hostPlatformMagic
-            }
             if (!closed.get()) {
                 emitStatusNotice(
                     if (isPeerConnected) {
@@ -1677,13 +1698,16 @@ class MultiplayerNetplaySession(
                     },
                 )
             }
-            return null
+            return false
         } catch (e: Exception) {
             Timber.w(e, "RetroArch client connection failed at stage=%s", handshakeStage)
-            if (!closed.get()) {
+            val transientFailure = !isPeerConnected && (e is ConnectException || e is SocketTimeoutException)
+            if (!closed.get() && (!transientFailure || reportFailure)) {
                 val reason = e.message?.take(44).orEmpty()
                 emitStatusNotice(
-                    if (isPeerConnected) {
+                    if (isPeerConnected && e is IllegalStateException) {
+                        "Falha de sincronização: ${e.message.orEmpty()}"
+                    } else if (isPeerConnected) {
                         "Conexão com a sala encerrada. Continuando localmente."
                     } else if (reason.isNotBlank()) {
                         "Falha ao conectar ($reason). Jogando localmente."
@@ -1692,7 +1716,7 @@ class MultiplayerNetplaySession(
                     },
                 )
             }
-            return null
+            return transientFailure && !closed.get()
         } finally {
             fallbackPumpJob?.cancel()
             pingJob?.cancel()
@@ -1934,19 +1958,16 @@ class MultiplayerNetplaySession(
                 CMD_LOAD_SAVESTATE -> {
                     if (payload.size > 8) {
                         if (!canTransferBinaryState(connectedHostPlatformMagic)) {
-                            Timber.w(
-                                "MultiplayerNetplay: Dropping cross-ABI/unsupported savestate (hostPlatform=0x%08X, local=0x%08X)",
-                                connectedHostPlatformMagic,
-                                localPlatformMagic,
-                            )
+                            lastDisconnectReason = "Estado da sala incompatível com este núcleo ou arquitetura. Use equipamentos e núcleos compatíveis."
+                            break
                         } else {
                             val frame = readBeInt(payload, 0)
                             val expectedRawSize = readBeInt(payload, 4)
                             hostFrame.updateWithCas { maxOf(it, frame) }
-                            clientSendFrame.updateWithCas { maxOf(it, frame + 1) }
+                            clientSendFrame.updateWithCas { maxOf(it, frame) }
                             val stateData = payload.copyOfRange(8, payload.size)
                             val inflated: ByteArray? =
-                                if (peerUsesZlib && expectedRawSize > 0 && stateData.size != expectedRawSize) {
+                                if (peerUsesZlib && expectedRawSize > 0) {
                                     if (expectedRawSize > MAX_DECOMPRESSED_STATE_BYTES) {
                                         Timber.w(
                                             "MultiplayerNetplay: Rejecting oversized savestate (%d bytes)",
@@ -1960,7 +1981,8 @@ class MultiplayerNetplaySession(
                                     stateData
                                 }
                             if (inflated == null) {
-                                Timber.w("MultiplayerNetplay: Failed to decompress remote savestate (frame=%d), dropping", frame)
+                                lastDisconnectReason = "Estado de sincronização inválido recebido da sala."
+                                break
                             } else {
                                 val coreState = unwrapNetplayStateContainer(inflated)
                                 if (coreState.isNotEmpty()) {
@@ -2215,9 +2237,11 @@ class MultiplayerNetplaySession(
         if (closed.get() || !isPeerConnected || !clientIsPlaying || isRemotePaused || isVideoGameLockstepActive) return
         val out = clientOutputStream ?: return
         val currentHost = hostFrame.get()
-        clientSendFrame.updateWithCas { maxOf(it, currentHost) }
         val targetMax = currentHost + 12
-        if (clientSendFrame.get() <= targetMax) {
+        // RetroArch NAKs gaps in INPUT frame numbers. Catch up in bounded consecutive
+        // bursts instead of jumping our counter when a host packet arrives ahead.
+        repeat(4) {
+            if (clientSendFrame.get() > targetMax) return
             sendSequentialClientInput(out)
         }
     }
@@ -2613,6 +2637,9 @@ class MultiplayerNetplaySession(
             runCatching {
                 peer.output.block()
                 peer.output.flush()
+            }.onFailure { error ->
+                Timber.w(error, "Netplay peer write failed; closing transport")
+                runCatching { peer.socket.close() }
             }
         }
     }
@@ -2625,6 +2652,9 @@ class MultiplayerNetplaySession(
             runCatching {
                 out.block()
                 out.flush()
+            }.onFailure { error ->
+                Timber.w(error, "Netplay client write failed; closing transport")
+                if (clientOutputStream === out) runCatching { clientSocket?.close() }
             }
         }
     }
@@ -2729,15 +2759,6 @@ class MultiplayerNetplaySession(
             MessageDigest.getInstance("SHA-256")
                 .digest(salted.toByteArray(Charsets.UTF_8))
         return digest.joinToString("") { "%02x".format(Locale.US, it) }
-    }
-
-    private fun inferPlatformMagicFromFrontend(frontend: String): Int {
-        val f = frontend.lowercase(Locale.ROOT)
-        return when {
-            "win32 x64" in f || "win64" in f -> PLATFORM_MAGIC_WIN64
-            "x64" in f || "x86_64" in f || "arm64" in f || "armv8" in f || "aarch64" in f -> PLATFORM_MAGIC_LP64
-            else -> PLATFORM_MAGIC_32
-        }
     }
 
     private fun encodeBase64NoWrap(bytes: ByteArray): String = encodeNetplayBase64(bytes)

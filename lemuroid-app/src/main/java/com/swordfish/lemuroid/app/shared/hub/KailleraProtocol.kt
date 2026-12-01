@@ -443,7 +443,7 @@ internal object KailleraWire {
         data: ByteArray,
         length: Int,
     ): List<KailleraMsg> {
-        if (length < 1) return emptyList()
+        if (length < 1 || length > data.size) return emptyList()
         val count = data[0].toInt() and 0xFF
         var pos = 1
         val out = ArrayList<KailleraMsg>(count.coerceAtMost(16))
@@ -482,19 +482,47 @@ internal object KailleraWire {
 }
 
 /**
- * Fixed-capacity ring buffer cache for Kaillera v0.83 `0x12` (`GAME_DATA`) and `0x13`
- * (`GAME_CACHE_DATA`) payloads.
+ * Orders redundant newest-first UDP bundles before stateful cache/control processing.
+ * Reference: EmuLinker-K V086ClientHandler handles Multi messages from last index down to zero.
+ * Sequence comparison is modulo 65536; a lifetime set incorrectly rejects every message on wrap.
+ */
+internal class KailleraReceiveWindow {
+    private var expected = 0
+    private val pending = HashMap<Int, KailleraMsg>()
+
+    fun accept(messages: List<KailleraMsg>): List<KailleraMsg> {
+        for (message in messages) {
+            val distance = (message.seq - expected) and 0xFFFF
+            if (distance >= 0x8000) continue // duplicate or an old datagram, including across wrap
+            check(distance < 256) { "Kaillera perdeu mensagens além da janela de retransmissão." }
+            if (!pending.containsKey(message.seq)) pending[message.seq] = message
+        }
+        val ready = ArrayList<KailleraMsg>()
+        while (true) {
+            val message = pending.remove(expected) ?: break
+            ready += message
+            expected = (expected + 1) and 0xFFFF
+        }
+        return ready
+    }
+}
+
+/**
+ * Kaillera v0.83 data cache: FIFO logical indices (oldest at zero), matching EmuLinker.
+ * A full insertion shifts all surviving indices; wire indices are not physical ring slots.
+ * Reference: EmuLinker-K GameDataCache/FastGameDataCache (FIFO, latest duplicate lookup).
  */
 class KailleraDataCache(
     capacity: Int = 256,
 ) {
     val capacity: Int = capacity.coerceIn(1, 256)
     private val entries = arrayOfNulls<ByteArray>(this.capacity)
-    private var nextIndex: Int = 0
+    private var head: Int = 0
+    private var size: Int = 0
 
     fun indexOf(payload: ByteArray): Int {
-        for (i in entries.indices) {
-            val existing = entries[i]
+        for (i in size - 1 downTo 0) {
+            val existing = entries[(head + i) % capacity]
             if (existing != null && existing.contentEquals(payload)) {
                 return i
             }
@@ -503,20 +531,24 @@ class KailleraDataCache(
     }
 
     fun put(payload: ByteArray): Int {
-        val idx = nextIndex
-        entries[idx] = payload.copyOf()
-        nextIndex = (nextIndex + 1) % capacity
-        return idx
+        if (size == capacity) {
+            head = (head + 1) % capacity
+            size--
+        }
+        val index = size++
+        entries[(head + index) % capacity] = payload.copyOf()
+        return index
     }
 
     fun get(index: Int): ByteArray? {
-        if (index !in 0 until capacity) return null
-        return entries[index]?.copyOf()
+        if (index !in 0 until size) return null
+        return entries[(head + index) % capacity]?.copyOf()
     }
 
     fun clear() {
         entries.fill(null)
-        nextIndex = 0
+        head = 0
+        size = 0
     }
 }
 
@@ -552,6 +584,7 @@ class KailleraNetplaySession(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val closed = AtomicBoolean(false)
+    private val started = AtomicBoolean(false)
     private var socket: DatagramSocket? = null
     private var serverAddr: InetAddress? = null
     private var gamePort: Int = 0
@@ -671,6 +704,7 @@ class KailleraNetplaySession(
     }
 
     override fun start() {
+        if (closed.get() || !started.compareAndSet(false, true)) return
         scope.launch {
             isConnecting = true
             updateHudState()
@@ -706,9 +740,24 @@ class KailleraNetplaySession(
                 val hello = "HELLO0.83\u0000".toByteArray(Charsets.ISO_8859_1)
                 val handshakeStartNs = System.nanoTime()
                 sock.send(DatagramPacket(hello, hello.size, addr, targetPort))
-                val buf = ByteArray(8192)
+                val buf = ByteArray(65507)
                 val respPkt = DatagramPacket(buf, buf.size)
-                sock.receive(respPkt)
+                sock.soTimeout = 1_000
+                var receivedHello = false
+                for (attempt in 0 until 3) {
+                    if (attempt > 0) sock.send(DatagramPacket(hello, hello.size, addr, targetPort))
+                    try {
+                        respPkt.length = buf.size
+                        sock.receive(respPkt)
+                        if (respPkt.address == addr && respPkt.port == targetPort) {
+                            receivedHello = true
+                            break
+                        }
+                    } catch (_: SocketTimeoutException) {
+                        // Reuse this socket/source port; creating a new login would leak a server slot.
+                    }
+                }
+                if (!receivedHello) throw SocketTimeoutException("Handshake Kaillera sem resposta.")
                 val handshakeRttMs =
                     ((System.nanoTime() - handshakeStartNs) / 1_000_000L).toInt().coerceAtLeast(1)
                 val respStr = String(respPkt.data, 0, respPkt.length, Charsets.ISO_8859_1)
@@ -716,6 +765,8 @@ class KailleraNetplaySession(
                     throw IllegalStateException("Servidor Kaillera recusou handshake ($respStr).")
                 }
                 gamePort = respStr.removePrefix("HELLOD00D").substringBefore('\u0000').trim().toInt()
+                require(gamePort in 1..65535) { "Porta Kaillera inválida." }
+                sock.connect(addr, gamePort) // Ignore datagrams from unrelated peers/old control-port replies.
                 handshakePingMs = handshakeRttMs
                 val selectedConnType = selectAdaptiveConnectionType(handshakeRttMs)
                 connectionType = selectedConnType
@@ -732,8 +783,10 @@ class KailleraNetplaySession(
                 sendMsg(0x03, userInfo)
 
                 var loggedIn = false
-                val seenSeq = HashSet<Int>()
-                sock.soTimeout = 2_500
+                val receiveWindow = KailleraReceiveWindow()
+                val loginDeadlineNs = System.nanoTime() + 12_000_000_000L
+                var lastServerMessageNs = System.nanoTime()
+                sock.soTimeout = 1_000
 
                 keepAliveJob =
                     launch {
@@ -744,15 +797,30 @@ class KailleraNetplaySession(
                     }
 
                 while (!closed.get() && isActive) {
+                    val nowNs = System.nanoTime()
+                    if (!loggedIn && nowNs >= loginDeadlineNs) throw SocketTimeoutException("Login Kaillera sem confirmação.")
+                    if (inGame && nowNs - lastServerMessageNs >= 15_000_000_000L) {
+                        throw SocketTimeoutException("Servidor Kaillera parou de enviar dados da partida.")
+                    }
                     val pkt = DatagramPacket(buf, buf.size)
                     try {
                         sock.receive(pkt)
                     } catch (_: SocketTimeoutException) {
+                        if (!loggedIn) resendRecentMessages()
                         continue
                     }
-                    for (m in KailleraWire.decodeBundle(pkt.data, pkt.length)) {
-                        if (!seenSeq.add(m.seq)) continue
+                    for (m in receiveWindow.accept(KailleraWire.decodeBundle(pkt.data, pkt.length))) {
+                        lastServerMessageNs = System.nanoTime()
                         when (m.id) {
+                            0x16 -> { // CONNECTION_REJECTED: username zstr, user id, reason zstr
+                                val (_, afterName) = KailleraWire.readZStr(m.body, 0)
+                                val reason = if (afterName + 2 < m.body.size) KailleraWire.readZStr(m.body, afterName + 2).first else "Login recusado"
+                                throw IllegalStateException(reason)
+                            }
+                            0x01 -> { // QUIT_NOTIFICATION for this user is a real disconnect.
+                                val username = KailleraWire.readZStr(m.body, 0).first.trim().lowercase(Locale.ROOT)
+                                if (username == localUsernameKey) throw IllegalStateException("Servidor encerrou a conexão Kaillera.")
+                            }
                             0x05 -> { // Server ACK
                                 val ack =
                                     ByteBuffer.allocate(17).order(ByteOrder.LITTLE_ENDIAN)
@@ -888,10 +956,18 @@ class KailleraNetplaySession(
             } catch (e: Exception) {
                 if (!closed.get()) {
                     Timber.w(e, "KailleraNetplay: session error")
+                    inGame = false
                     isConnecting = false
                     isPeerConnected = false
-                    emitStatus("Kaillera indisponível (${e.message ?: "tempo esgotado"}). Jogando localmente.")
+                    connectedPlayersCount = 1
+                    releaseAllRemoteKeys()
+                    emitStatus("Kaillera indisponível (${e.message ?: "tempo esgotado"}). Conexão encerrada.")
                 }
+            } finally {
+                pumpJob?.cancel()
+                keepAliveJob?.cancel()
+                runCatching { socket?.close() }
+                socket = null
             }
         }
     }
@@ -970,6 +1046,15 @@ class KailleraNetplaySession(
             }
             val bytes = KailleraWire.encodeBundle(recentSentMsgs.toList())
             runCatching { sock.send(DatagramPacket(bytes, bytes.size, addr, gamePort)) }
+        }
+    }
+
+    private fun resendRecentMessages() {
+        val sock = socket ?: return
+        synchronized(sendLock) {
+            if (recentSentMsgs.isEmpty()) return
+            val bytes = KailleraWire.encodeBundle(recentSentMsgs.toList())
+            sock.send(DatagramPacket(bytes, bytes.size))
         }
     }
 

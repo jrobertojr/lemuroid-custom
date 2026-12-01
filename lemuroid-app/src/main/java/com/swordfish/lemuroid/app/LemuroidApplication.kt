@@ -8,6 +8,7 @@ import coil.ImageLoader
 import coil.ImageLoaderFactory
 import com.google.android.material.color.DynamicColors
 import com.swordfish.lemuroid.app.shared.covers.CoverUtils
+import com.swordfish.lemuroid.app.shared.hub.AppEntrySessionTracker
 import com.swordfish.lemuroid.app.shared.startup.GameProcessInitializer
 import com.swordfish.lemuroid.app.shared.startup.MainProcessInitializer
 import com.swordfish.lemuroid.app.utils.android.isMainProcess
@@ -27,8 +28,12 @@ class LemuroidApplication : DaggerApplication(), HasWorkerInjector, ImageLoaderF
     override fun onCreate() {
         super.onCreate()
 
+        val mainProcess = isMainProcess()
+        if (mainProcess) {
+            AppEntrySessionTracker.install(this)
+        }
         val initializeComponent =
-            if (isMainProcess()) {
+            if (mainProcess) {
                 MainProcessInitializer::class.java
             } else {
                 GameProcessInitializer::class.java

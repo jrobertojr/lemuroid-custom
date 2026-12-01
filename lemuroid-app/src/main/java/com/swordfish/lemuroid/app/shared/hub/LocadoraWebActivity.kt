@@ -465,6 +465,7 @@ class LocadoraWebActivity : AppCompatActivity() {
                                 )
                             }
                         try {
+                            AppEntrySessionTracker.suppressNextEntry()
                             pickFolderLauncher.launch(intent)
                         } catch (e: Exception) {
                             pendingPickCallbackId = null

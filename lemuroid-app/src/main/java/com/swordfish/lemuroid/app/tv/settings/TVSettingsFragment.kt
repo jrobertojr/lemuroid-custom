@@ -125,13 +125,18 @@ class TVSettingsFragment : LeanbackPreferenceFragmentCompat() {
 
         findPreference<ListPreference>(PerformanceProfileManager.PREF_KEY_PERFORMANCE_PROFILE)?.let { pref ->
             if (pref.value.isNullOrEmpty()) {
-                pref.value =
-                    when (PerformanceProfileManager.getActiveProfile(requireContext())) {
-                        PerformanceProfile.QUALITY -> "quality"
-                        PerformanceProfile.BALANCED -> "balanced"
-                        PerformanceProfile.PERFORMANCE -> "performance"
-                    }
+                pref.value = PerformanceProfileManager.getActiveProfile(requireContext()).prefValue
             }
+            pref.summaryProvider = Preference.SummaryProvider<ListPreference> { selected ->
+                val profile = PerformanceProfile.fromPrefValue(selected.value)
+                val ui = com.swordfish.lemuroid.app.shared.gamepreferences.PerformanceProfileUi
+                "${ui.name(requireContext(), profile)}\n${ui.description(requireContext(), profile)}\n" +
+                    getString(R.string.performance_profile_next_launch)
+            }
+        }
+        findPreference<Preference>("profile_rendering_help")?.setOnPreferenceClickListener {
+            com.swordfish.lemuroid.app.shared.gamepreferences.PerformanceProfileUi.showHelp(requireContext())
+            true
         }
 
         getCoresSelectionScreen()?.let {

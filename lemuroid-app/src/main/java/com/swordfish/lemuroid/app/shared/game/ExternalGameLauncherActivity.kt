@@ -97,6 +97,11 @@ class ExternalGameLauncherActivity : ImmersiveActivity() {
                 game,
                 true,
                 TVHelper.isTV(applicationContext),
+                onPreparationFailed = {
+                    if (!isFinishing && !isDestroyed) {
+                        finish()
+                    }
+                },
             )
 
         if (!gameLaunchSuccessful) {

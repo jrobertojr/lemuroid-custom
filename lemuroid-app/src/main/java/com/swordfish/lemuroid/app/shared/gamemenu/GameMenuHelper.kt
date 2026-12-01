@@ -241,8 +241,15 @@ object GameMenuHelper {
         activity: Activity?,
         resultIntent: Intent,
     ) {
+        val isQuitting = resultIntent.getBooleanExtra(GameMenuContract.RESULT_QUIT, false)
+        if (isQuitting && activity is com.swordfish.lemuroid.app.tv.gamemenu.TVGameMenuActivity) {
+            activity.markQuitting()
+        }
         activity?.setResult(Activity.RESULT_OK, resultIntent)
         activity?.finish()
+        if (isQuitting) {
+            activity?.overridePendingTransition(0, 0)
+        }
     }
 
     fun getSaveStateDescription(saveInfo: SaveInfo): String {

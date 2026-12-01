@@ -15,7 +15,6 @@ import coil.request.CachePolicy
 import com.swordfish.lemuroid.common.drawable.TextDrawable
 import com.swordfish.lemuroid.common.graphics.ColorUtils
 import com.swordfish.lemuroid.lib.library.db.entity.Game
-import com.swordfish.lemuroid.lib.preferences.PerformanceProfile
 import com.swordfish.lemuroid.lib.preferences.PerformanceProfileManager
 import kotlinx.coroutines.Dispatchers
 import okhttp3.OkHttpClient
@@ -74,7 +73,7 @@ object CoverUtils {
     }
 
     fun shouldCrossfade(context: Context): Boolean =
-        PerformanceProfileManager.getActiveProfile(context) != PerformanceProfile.PERFORMANCE
+        !PerformanceProfileManager.getActiveProfile(context).isPerformance
 
     fun getFallbackDrawable(game: Game) = TextDrawable(computeTitle(game), computeColor(game))
 

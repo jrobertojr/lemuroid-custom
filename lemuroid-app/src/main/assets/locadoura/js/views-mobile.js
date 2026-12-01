@@ -1,7 +1,7 @@
 /**
  * Touch-First Mobile Dashboard view for Locadoura (#mobile-view).
  * Renders console pills, live search, favorites/region filters, inline Cover+Print toggle,
- * and paginated game cards (50 per page).
+ * and incrementally rendered game cards.
  */
 
 import {
@@ -29,16 +29,21 @@ import {
   subscribeDownloadQueue,
 } from "./download-queue.js";
 
-const PAGE_SIZE = 50;
+const BATCH_SIZE = 24;
+const WINDOW_SIZE = 240; // Keep long sessions bounded; explicit window navigation retains access to every game.
 
 let consolesList = [];
 let activeConsoleId = "snes";
 let allGames = [];
 let filteredGames = [];
-let currentPage = 1;
+let windowStart = 0;
+let visibleCount = BATCH_SIZE;
+let renderedCatalogGames = [];
+let catalogObserver = null;
+let localMatches = new Map();
+let lastCatalogVisibility = null;
 let searchQuery = "";
 let onlyFavorites = false;
-let onlyDownloaded = false;
 let regionFilter = "all";
 let sourceFilter = "all";
 let mobileSubView = "games"; // "games" | "consoles" | "library" | "downloads"
@@ -119,7 +124,7 @@ function ensureFilterControls() {
       type="button"
       class="sb-pill-btn"
       style="min-height:34px;padding:4px 10px;font-size:0.78rem;"
-    >✓ Baixados</button>
+    >Todos</button>
     <select
       id="mobile-region-filter"
       aria-label="Filtrar por região"
@@ -154,8 +159,9 @@ function ensureFilterControls() {
   if (dlBtn) {
     dlBtn.addEventListener("click", () => {
       playSwitch();
-      onlyDownloaded = !onlyDownloaded;
-      dlBtn.classList.toggle("is-active", onlyDownloaded);
+      const values = ["all", "available", "downloaded"];
+      const next = values[(values.indexOf(catalogVisibility()) + 1) % values.length];
+      updateSetting("catalogVisibility", next);
       applyFiltersAndRender(true);
     });
   }
@@ -262,36 +268,111 @@ export function renderMobileConsolePills() {
     .join("");
 }
 
-function applyFiltersAndRender(resetPage = false) {
-  if (resetPage) currentPage = 1;
-  const q = searchQuery.trim().toLowerCase();
+function catalogVisibility() {
+  const value = getSettings().catalogVisibility;
+  return value === "available" || value === "downloaded" ? value : "all";
+}
 
+function getLocalMatch(game) {
+  if (!localMatches.has(game)) localMatches.set(game, matchLocalRom(activeConsoleId, game));
+  return localMatches.get(game);
+}
+
+function recomputeFilters() {
+  const q = searchQuery.trim().toLowerCase();
+  const visibility = catalogVisibility();
+  if (lastCatalogVisibility !== null && visibility !== lastCatalogVisibility) {
+    windowStart = 0;
+    visibleCount = BATCH_SIZE;
+    document.getElementById("mobile-content-scroll")?.scrollTo({ top: 0, behavior: "auto" });
+  }
+  lastCatalogVisibility = visibility;
+  localMatches = new Map();
   filteredGames = allGames.filter((g) => {
-    if (onlyFavorites) {
-      const key = getGameKey(activeConsoleId, g);
-      if (!isFavorite(activeConsoleId, key)) return false;
-    }
-    if (onlyDownloaded) {
-      if (!matchLocalRom(activeConsoleId, g)) return false;
-    }
-    if (regionFilter !== "all" && g.region !== regionFilter) {
-      return false;
-    }
-    if (sourceFilter !== "all") {
-      const gSource = g._sourceId || "bundled";
-      if (gSource !== sourceFilter) return false;
-    }
-    if (q) {
-      const hay = `${g.title || ""} ${g.rom || ""} ${g.file || ""} ${g.maker || ""}`.toLowerCase();
-      if (!hay.includes(q)) return false;
+    if (onlyFavorites && !isFavorite(activeConsoleId, getGameKey(activeConsoleId, g))) return false;
+    if (regionFilter !== "all" && g.region !== regionFilter) return false;
+    if (sourceFilter !== "all" && (g._sourceId || "bundled") !== sourceFilter) return false;
+    if (q && !`${g.title || ""} ${g.rom || ""} ${g.file || ""} ${g.maker || ""}`.toLowerCase().includes(q)) return false;
+    if (visibility !== "all") {
+      const downloaded = Boolean(getLocalMatch(g));
+      if (visibility === "downloaded" ? !downloaded : downloaded) return false;
     }
     return true;
   });
+  const button = document.getElementById("mobile-dl-filter");
+  if (button) {
+    button.textContent = { all: "Todos", available: "Não baixados", downloaded: "Baixados" }[visibility];
+    button.classList.toggle("is-active", visibility !== "all");
+    button.setAttribute("aria-label", `Visibilidade do catálogo: ${button.textContent}. Toque para alternar.`);
+  }
+}
 
+function applyFiltersAndRender(resetBatch = false) {
+  if (resetBatch) {
+    windowStart = 0;
+    visibleCount = BATCH_SIZE;
+    document.getElementById("mobile-content-scroll")?.scrollTo({ top: 0, behavior: "auto" });
+  }
+  renderMobileGames({ preserveCards: !resetBatch });
+}
+
+// Called after a local-library sync/download: visibility is filtering only, never deletion.
+export function refreshMobileCatalog() {
   renderMobileGames();
 }
 
-export function renderMobileGames() {
+function disconnectCatalogObserver() {
+  catalogObserver?.disconnect();
+  catalogObserver = null;
+}
+
+function appendCatalogBatch() {
+  if (mobileSubView !== "games" || isLoading) return;
+  visibleCount = Math.min(visibleCount + BATCH_SIZE, WINDOW_SIZE);
+  renderCatalogCards(true);
+}
+
+function renderCatalogCards(preserveCards = false) {
+  const { gameList } = getEls();
+  if (!gameList) return;
+  disconnectCatalogObserver();
+  const end = Math.min(windowStart + visibleCount, windowStart + WINDOW_SIZE, filteredGames.length);
+  const items = filteredGames.slice(windowStart, end);
+  const canAppend = preserveCards && renderedCatalogGames.length > 0 &&
+    renderedCatalogGames.length <= items.length &&
+    renderedCatalogGames.every((game, i) => game === items[i]) &&
+    Boolean(gameList.querySelector("[data-game-idx]"));
+  if (!canAppend) {
+    gameList.innerHTML = "";
+    renderedCatalogGames = [];
+  }
+  gameList.querySelector("[data-mobile-catalog-footer]")?.remove();
+  const start = renderedCatalogGames.length;
+  gameList.insertAdjacentHTML("beforeend", items.slice(start).map((game, i) => renderCatalogCard(game, windowStart + start + i)).join(""));
+  renderedCatalogGames = items;
+  const moreInWindow = end < Math.min(filteredGames.length, windowStart + WINDOW_SIZE);
+  const moreWindows = end < filteredGames.length && !moreInWindow;
+  if (moreInWindow || moreWindows || windowStart > 0) {
+    gameList.insertAdjacentHTML("beforeend", `<div class="mobile-catalog-footer" data-mobile-catalog-footer>
+      <span class="sb-desc">${windowStart + 1}–${end} de ${filteredGames.length.toLocaleString("pt-BR")}</span>
+      ${windowStart > 0 ? '<button type="button" class="sb-btn-secondary" data-mobile-window="prev">◀ Lote anterior</button>' : ""}
+      ${moreInWindow ? '<button type="button" class="sb-btn-secondary" data-mobile-more>Carregar mais</button>' : ""}
+      ${moreWindows ? '<button type="button" class="sb-btn-secondary" data-mobile-window="next">Próximo lote ▶</button>' : ""}
+    </div>`);
+  }
+  const sentinel = gameList.querySelector("[data-mobile-more]");
+  if (sentinel && typeof IntersectionObserver !== "undefined") {
+    const observer = new IntersectionObserver((entries) => {
+      if (catalogObserver === observer && entries.some((entry) => entry.isIntersecting)) appendCatalogBatch();
+    }, { root: document.getElementById("mobile-content-scroll"), rootMargin: "0px 0px 240px 0px" });
+    catalogObserver = observer;
+    observer.observe(sentinel);
+  }
+}
+
+export function renderMobileGames({ preserveCards = false } = {}) {
+  disconnectCatalogObserver();
+  if (mobileSubView === "games") recomputeFilters();
   const { resultCount, gameList, showArtToggle } = getEls();
   const settings = getSettings();
 
@@ -311,8 +392,7 @@ export function renderMobileGames() {
   }
 
   const total = filteredGames.length;
-  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-  if (currentPage > totalPages) currentPage = totalPages;
+  if (windowStart >= total) windowStart = Math.max(0, Math.floor((total - 1) / WINDOW_SIZE) * WINDOW_SIZE);
 
   if (resultCount) {
     resultCount.textContent = `${total.toLocaleString("pt-BR")} ${total === 1 ? "jogo" : "jogos"}`;
@@ -539,7 +619,7 @@ export function renderMobileGames() {
           </button>
         `;
       })
-      .join("");
+    .join("");
     return;
   }
 
@@ -553,15 +633,13 @@ export function renderMobileGames() {
     return;
   }
 
-  const startIdx = (currentPage - 1) * PAGE_SIZE;
-  const pageItems = filteredGames.slice(startIdx, startIdx + PAGE_SIZE);
+  renderCatalogCards(preserveCards);
+}
 
-  const cardsHtml = pageItems
-    .map((game, i) => {
-      const globalIdx = startIdx + i;
+function renderCatalogCard(game, globalIdx) {
       const key = getGameKey(activeConsoleId, game);
       const fav = isFavorite(activeConsoleId, key);
-      const localMatch = matchLocalRom(activeConsoleId, game);
+      const localMatch = getLocalMatch(game);
       const art = getArtUrls(activeConsoleId, game);
       const metaBadges = [];
       if (localMatch) {
@@ -645,25 +723,11 @@ export function renderMobileGames() {
           </div>
         </article>
       `;
-    })
-    .join("");
-
-  const paginationHtml =
-    totalPages > 1
-      ? `
-      <div style="grid-column:1/-1;display:flex;align-items:center;justify-content:center;gap:12px;padding:12px 0;">
-        <button type="button" class="sb-btn-secondary" data-mobile-page="prev" ${currentPage <= 1 ? "disabled" : ""}>◀ Anterior</button>
-        <span class="badge">Página ${currentPage} de ${totalPages}</span>
-        <button type="button" class="sb-btn-secondary" data-mobile-page="next" ${currentPage >= totalPages ? "disabled" : ""}>Próxima ▶</button>
-      </div>
-    `
-      : "";
-
-  gameList.innerHTML = cardsHtml + paginationHtml;
 }
 
-export function setMobileData({ consoles, consoleId, games, loading }) {
+export function setMobileData({ consoles, consoleId, games, loading, reset = false }) {
   if (Array.isArray(consoles)) consolesList = consoles;
+  const consoleChanged = typeof consoleId === "string" && consoleId !== activeConsoleId;
   if (typeof consoleId === "string") activeConsoleId = consoleId;
   if (Array.isArray(games)) {
     allGames = games;
@@ -692,7 +756,7 @@ export function setMobileData({ consoles, consoleId, games, loading }) {
     return;
   }
 
-  applyFiltersAndRender(typeof games !== "undefined");
+  applyFiltersAndRender(consoleChanged || reset);
 }
 
 function setBottomNavActive(navKey) {
@@ -999,14 +1063,17 @@ function bindEvents() {
         return;
       }
 
-      const pageBtn = e.target.closest("[data-mobile-page]");
-      if (pageBtn) {
+      if (e.target.closest("[data-mobile-more]")) {
+        appendCatalogBatch();
+        return;
+      }
+      const windowBtn = e.target.closest("[data-mobile-window]");
+      if (windowBtn) {
         playSwitch();
-        currentPage += pageBtn.dataset.mobilePage === "next" ? 1 : -1;
+        windowStart = Math.max(0, windowStart + (windowBtn.dataset.mobileWindow === "next" ? WINDOW_SIZE : -WINDOW_SIZE));
+        visibleCount = BATCH_SIZE;
         renderMobileGames();
-        const scrollEl = document.getElementById("mobile-content-scroll");
-        if (scrollEl) scrollEl.scrollTop = 0;
-        window.scrollTo({ top: 0, behavior: "auto" });
+        document.getElementById("mobile-content-scroll")?.scrollTo({ top: 0, behavior: "auto" });
         return;
       }
 
@@ -1031,7 +1098,7 @@ function bindEvents() {
         playConfirm();
         callbacks.onOpenGameModal?.(activeConsoleId, game);
       } else if (action === "delete") {
-        const localMatch = matchLocalRom(activeConsoleId, game);
+        const localMatch = getLocalMatch(game);
         if (localMatch) {
           playSwitch();
           callbacks.onDeleteGame?.(activeConsoleId, game, localMatch, () => {

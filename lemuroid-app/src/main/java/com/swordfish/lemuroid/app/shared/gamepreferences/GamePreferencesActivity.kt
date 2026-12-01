@@ -42,11 +42,7 @@ class GamePreferencesActivity : ImmersiveActivity() {
         render()
     }
 
-    private fun profileName(profile: PerformanceProfile): String = when (profile) {
-        PerformanceProfile.QUALITY -> "Qualidade"
-        PerformanceProfile.BALANCED -> "Equilibrado"
-        PerformanceProfile.PERFORMANCE -> "Desempenho"
-    }
+    private fun profileName(profile: PerformanceProfile): String = PerformanceProfileUi.name(this, profile)
 
     private fun render(focusIndex: Int = 0) {
         val system = GameSystem.findById(game.systemId)
@@ -85,14 +81,18 @@ class GamePreferencesActivity : ImmersiveActivity() {
             }
         }
         button("Modo do sistema: ${systemProfile?.let(::profileName) ?: "Usar o geral (${profileName(global)})"}") {
-            chooseProfile("Modo de ${getString(system.titleResId)}", systemProfile, "Usar configuração geral / automática") {
+            chooseProfile("Modo de ${getString(system.titleResId)}", systemProfile, getString(com.swordfish.lemuroid.R.string.performance_profile_inherit_global)) {
                 preferences.setSystemProfileOverride(system.id, it).also { saved -> if (saved) render(2) }
             }
         }
         text("Prioridade: jogo → sistema → geral. A moldura continua seguindo sua configuração. Estados rápidos são separados por núcleo; teste o mesmo trecho e compare imagem e áudio. Arcade exige um ROMset compatível.")
+        text(getString(com.swordfish.lemuroid.R.string.performance_profile_next_launch), 16f)
+        button(getString(com.swordfish.lemuroid.R.string.settings_title_profile_rendering)) {
+            PerformanceProfileUi.showHelp(this)
+        }
         button("Restaurar este jogo: usar as escolhas do sistema") {
             val prefs = SharedPreferencesHelper.getSharedPreferences(this)
-            if (prefs.edit().remove(GamePreferencesManager.coreKey(game)).remove(GamePreferencesManager.gameProfileKey(game)).commit()) render(3)
+            if (prefs.edit().remove(GamePreferencesManager.coreKey(game)).remove(GamePreferencesManager.gameProfileKey(game)).commit()) render(4)
         }
         if (intent.getBooleanExtra(EXTRA_ALLOW_LAUNCH, true)) {
             button("Iniciar com estas opções / testar núcleo") {
@@ -117,9 +117,9 @@ class GamePreferencesActivity : ImmersiveActivity() {
     }
 
     private fun chooseProfile(title: String, selected: PerformanceProfile?, inherit: String, save: (PerformanceProfile?) -> Boolean) {
-        val profiles = listOf(null) + PerformanceProfile.entries
+        val profiles = listOf(null) + PerformanceProfile.displayOrder
         AlertDialog.Builder(this).setTitle(title)
-            .setSingleChoiceItems((listOf(inherit) + PerformanceProfile.entries.map(::profileName)).toTypedArray(), profiles.indexOf(selected)) { dialog, which ->
+            .setSingleChoiceItems((listOf(inherit) + PerformanceProfile.displayOrder.map(::profileName)).toTypedArray(), profiles.indexOf(selected)) { dialog, which ->
                 if (save(profiles[which])) dialog.dismiss()
             }.setNegativeButton("Cancelar", null).create().showForController()
     }
