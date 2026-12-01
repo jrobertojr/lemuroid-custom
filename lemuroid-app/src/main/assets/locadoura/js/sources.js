@@ -1,8 +1,8 @@
 /**
- * Multi-repository sources & open homebrew/freeware catalog connectors for Locadoura.
+ * Multi-repository sources and homebrew/catalog connectors for Locadoura.
  *
- * Implements legal public repositories (Homebrew Hub, Universal-DB, PSPDEV,
- * PPSSPP Store, Libretro Buildbot, Internet Archive MS-DOS Shareware, FreeDOS Games, Pouët)
+ * Implements public repositories (Homebrew Hub, Universal-DB, PSPDEV,
+ * PPSSPP Store, Libretro Buildbot, Internet Archive PSP/MS-DOS, FreeDOS Games, Pouët)
  * and self-hosted / LAN connectors (RomM, HTTP Autoindex Nginx/Caddy, WebDAV, Repo JSON).
  */
 
@@ -108,6 +108,8 @@ const DEFAULT_REPO_CONFIG = {
     "universal-db": true,
     "pspdev-homebrew": true,
     "ppsspp-store": true,
+    "ia-psp-cso": true,
+    "ia-psp-psn": true,
     "libretro-buildbot": true,
     "ia-dos-shareware": true,
     "freedos-games": true,
@@ -627,6 +629,44 @@ async function fetchPouetDosGames(consoleId) {
   }
 }
 
+/** Direct PSP files from the two user-selected Internet Archive collections.
+ * Only metadata is fetched here. Do not use archiveIdentifier: that field is
+ * reserved for the DOS lazy-ZIP resolver and would replace the selected file.
+ */
+async function fetchArchivePspFiles(consoleId, identifier, extension, sourceId, label) {
+  if (consoleId !== "psp") return [];
+  const metadata = await nativeFetchJson(`https://archive.org/metadata/${encodeURIComponent(identifier)}`, {
+    sourceId,
+    cacheTtlSec: 3600,
+    maxBytes: 2 * 1024 * 1024,
+  });
+  const files = Array.isArray(metadata?.files) ? metadata.files : [];
+  return files.flatMap((entry) => {
+    const filename = String(entry?.name || "");
+    const parts = filename.split("/");
+    if (!filename.toLowerCase().endsWith(extension) || filename.includes("\\") ||
+        parts.some((part) => !part || part === "." || part === "..") ||
+        [true, 1, "true", "1"].includes(entry?.private)) return [];
+    const basename = parts[parts.length - 1];
+    const size = Number(entry.size);
+    const region = /\((?:USA|US|U)(?:\)|,)/i.test(basename) ? "USA"
+      : /\((?:Europe|E)(?:\)|,)/i.test(basename) ? "Europe"
+      : /\((?:Japan|J)(?:\)|,)/i.test(basename) ? "Japan"
+      : /\(World\)/i.test(basename) ? "World" : "Other";
+    return [{
+      title: basename.slice(0, -extension.length),
+      file: filename,
+      url: `https://archive.org/download/${encodeURIComponent(identifier)}/${parts.map(encodeURIComponent).join("/")}`,
+      size: Number.isSafeInteger(size) && size > 0 ? size : 0,
+      region,
+      ext: extension.slice(1),
+      _sourceId: sourceId,
+      _sourceLabel: label,
+      _license: "Conforme cada item",
+    }];
+  });
+}
+
 export const BUILTIN_SOURCES = [
   {
     id: "bundled",
@@ -672,6 +712,24 @@ export const BUILTIN_SOURCES = [
     systems: ["psp"],
     defaultEnabled: true,
     fetchGames: fetchPpssppStoreGames,
+  },
+  {
+    id: "ia-psp-cso",
+    name: "Internet Archive PSP CSO",
+    description: "Coleção psp-cso-collection em arquivos CSO para PSP.",
+    license: "Conforme cada item",
+    systems: ["psp"],
+    defaultEnabled: true,
+    fetchGames: (consoleId) => fetchArchivePspFiles(consoleId, "psp-cso-collection", ".cso", "ia-psp-cso", "PSP CSO"),
+  },
+  {
+    id: "ia-psp-psn",
+    name: "Internet Archive PSN Ghostware",
+    description: "Coleção PSNCollectionByGhostware em arquivos ISO para PSP.",
+    license: "Conforme cada item",
+    systems: ["psp"],
+    defaultEnabled: true,
+    fetchGames: (consoleId) => fetchArchivePspFiles(consoleId, "PSNCollectionByGhostware", ".iso", "ia-psp-psn", "PSP PSN"),
   },
   {
     id: "libretro-buildbot",

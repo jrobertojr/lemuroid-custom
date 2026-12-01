@@ -160,7 +160,7 @@ export async function loadConsoles() {
       if (builtIns["universal-db"] !== false) {
         ["nds", "3ds"].forEach((s) => activeSystems.add(s));
       }
-      if (builtIns["pspdev-homebrew"] !== false || builtIns["ppsspp-store"] !== false) {
+      if (["pspdev-homebrew", "ppsspp-store", "ia-psp-cso", "ia-psp-psn"].some((id) => builtIns[id] !== false)) {
         activeSystems.add("psp");
       }
       if (builtIns["libretro-buildbot"] !== false) {

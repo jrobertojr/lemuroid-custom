@@ -336,6 +336,8 @@ class LocadoraRepoStore(private val context: Context) {
             "universal-db" to true,
             "pspdev-homebrew" to true,
             "ppsspp-store" to true,
+            "ia-psp-cso" to true,
+            "ia-psp-psn" to true,
             "libretro-buildbot" to true,
             "ia-dos-shareware" to true,
             "freedos-games" to true,

@@ -450,6 +450,8 @@ function renderFontesTab(settings) {
       "universal-db": true,
       "pspdev-homebrew": true,
       "ppsspp-store": true,
+      "ia-psp-cso": true,
+      "ia-psp-psn": true,
       "libretro-buildbot": true,
       "ia-dos-shareware": true,
       "freedos-games": true,
@@ -592,7 +594,7 @@ function renderFontesTab(settings) {
       <!-- Seção 2: Repositórios Integrados -->
       <div style="margin-top:10px;">
         <h3 class="sb-group-title">Repositórios Integrados</h3>
-        <p class="sb-desc">Coleções de software livre, homebrew e domínio público integradas diretamente.</p>
+        <p class="sb-desc">Fontes de catálogos integradas ao app. Disponibilidade e licenças variam por coleção.</p>
       </div>
       <div style="display:flex;flex-direction:column;gap:8px;">
         ${builtIns
@@ -618,6 +620,7 @@ function renderFontesTab(settings) {
                 class="sb-toggle"
                 data-action="toggle-builtin-source"
                 data-source-id="${escapeHtml(src.id)}"
+                aria-label="${escapeHtml(src.name)}"
                 ${isEnabled ? "checked" : ""}
                 data-focusable="true"
                 data-focus-group="sidebar"
@@ -1493,6 +1496,12 @@ function bindEvents() {
             if (!cachedRepoConfig) cachedRepoConfig = { enabledBuiltIns: {} };
             if (!cachedRepoConfig.enabledBuiltIns) cachedRepoConfig.enabledBuiltIns = {};
             cachedRepoConfig.enabledBuiltIns[sId] = isEn;
+            try {
+              window.localStorage.setItem("locadoura_repo_config", JSON.stringify(cachedRepoConfig));
+            } catch {
+              showNotice("Não foi possível salvar a seleção das fontes neste navegador.");
+              break;
+            }
             showNotice(`Fonte ${isEn ? "ativada" : "desativada"}.`);
             if (typeof onSourcesChangedCb === "function") onSourcesChangedCb();
           }

@@ -101,6 +101,7 @@ const {
 
 const {
   ALL_SYSTEMS,
+  BUILTIN_SOURCES,
   getBuiltInSourceMeta,
   getRepoConfigSafe,
   nativeFetchJson,
@@ -118,6 +119,7 @@ const {
 
 const quietBuiltIns = { bundled: true, "homebrew-hub": false, "universal-db": false,
   "pspdev-homebrew": false, "ppsspp-store": false, "libretro-buildbot": false,
+  "ia-psp-cso": false, "ia-psp-psn": false,
   "ia-dos-shareware": false, "freedos-games": false, "pouet-dos": false };
 function deferred() { let resolve; const promise = new Promise((r) => { resolve = r; }); return {promise, resolve}; }
 function repoResponse(title, file = "demo.sfc", baseUrl = "https://roms.example/") {
@@ -664,6 +666,65 @@ describe("Locadora Multi-Repository & Catalog Test Suite", () => {
     nativeMocks.deleteLocalFile=async()=>({deleted:true});
     assert.equal(await deleteLocalRom("snes",matchLocalRom("snes",game)),true);
     assert.equal(matchLocalRom("snes",game),null);
+  });
+
+  test("13. PSP Archive sources expose direct CSO/ISO targets, excluding metadata, private files and other formats", async () => {
+    nativeMocks.getRepoConfig = async () => ({enabledBuiltIns: {...quietBuiltIns, bundled: false, "ia-psp-cso": true, "ia-psp-psn": true}});
+    const metadata = {
+      "psp-cso-collection": [
+        {name: "A & B (USA).cso", size: "123456789"},
+        {name: "nested/日本 (Japan).CSO", size: "2048"},
+        {name: "Private.cso", private: "true"}, {name: "Wrong.iso"},
+        {name: "Archive.7z"}, {name: "../Escape.cso"}, {name: "_files.xml"},
+      ],
+      PSNCollectionByGhostware: [
+        {name: "Runner + Plus (Europe) (PSN).iso", size: "1000000000"},
+        {name: "Unknown (World).iso", size: "NaN"},
+        {name: "Private.iso", private: true}, {name: "Other.pkg"},
+      ],
+    };
+    mockFetchRegistry.set("https://archive.org/metadata/", async (url) => ({ok: true, json: async () => ({files: metadata[url.split('/').pop()] || []})}));
+    const consoles = await loadConsoles();
+    assert.deepEqual(consoles.map(c => c.id), ["psp"]);
+    const catalog = await loadConsoleGames("psp");
+    assert.equal(catalog.games.length, 4);
+    const cso = catalog.games.find(g => g.file === "A & B (USA).cso");
+    const target = await resolveDownloadTarget("psp", cso);
+    assert.equal(target.filename, cso.file);
+    assert.equal(target.url, "https://archive.org/download/psp-cso-collection/A%20%26%20B%20(USA).cso");
+    assert.equal(target.sourceId, "ia-psp-cso");
+    assert.equal(cso.archiveIdentifier, undefined, "Direct PSP files must never use the DOS ZIP resolver");
+    assert.equal(cso.size, 123456789);
+    assert.equal(cso.region, "USA");
+    assert.equal(catalog.games.find(g => g.file.startsWith("Runner")).region, "Europe");
+    const nested = catalog.games.find(g => g.file.startsWith("nested/"));
+    assert.equal(nested.region, "Japan");
+    assert.ok(nested.url.endsWith("nested/%E6%97%A5%E6%9C%AC%20(Japan).CSO"));
+    assert.equal((await resolveDownloadTarget("psp", nested)).filename, "日本 (Japan).CSO");
+    assert.equal(catalog.games.find(g => g.file.startsWith("Unknown")).size, 0);
+  });
+
+  test("14. PSP collections toggle independently, retain the other source on failure, and stay out of other systems", async () => {
+    const requested = [];
+    let enablePsn = false;
+    nativeMocks.getRepoConfig = async () => ({enabledBuiltIns: {...quietBuiltIns, bundled: false, "ia-psp-cso": true, "ia-psp-psn": enablePsn}});
+    mockFetchRegistry.set("https://archive.org/metadata/", async (url) => {
+      requested.push(url);
+      if (url.endsWith("PSNCollectionByGhostware")) throw new Error("Service temporarily unavailable");
+      return {ok: true, json: async () => ({files: [{name: "Sample (USA).cso", size: "500"}]})};
+    });
+    assert.equal((await loadConsoleGames("psp")).games.length, 1);
+    assert.equal(requested.length, 1, "Disabled PSN source must not fetch metadata");
+    enablePsn = true;
+    invalidateCatalogCache();
+    assert.equal((await loadConsoleGames("psp")).games.length, 1, "A failed collection cannot hide the working collection");
+    requested.length = 0;
+    await loadConsoleGames("snes");
+    assert.deepEqual(requested, [], "PSP collections must not load for SNES");
+    for (const source of BUILTIN_SOURCES.filter(s => s.id.startsWith("ia-psp-"))) {
+      assert.deepEqual(source.systems, ["psp"]);
+      assert.equal(source.defaultEnabled, true);
+    }
   });
 
 });
