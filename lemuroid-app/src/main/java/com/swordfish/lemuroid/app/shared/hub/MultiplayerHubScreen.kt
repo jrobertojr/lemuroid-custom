@@ -6,6 +6,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -61,10 +63,13 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -78,6 +83,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -109,7 +115,7 @@ private enum class MultiplayerTab(val label: String, val icon: ImageVector) {
 
 private enum class RoomQuickFilter(val label: String) {
     ALL("Todas"),
-    READY("Prontas"),
+    READY("ROM local"),
     NO_PASSWORD("Sem Senha"),
 }
 
@@ -233,6 +239,7 @@ fun MultiplayerHubScreen(
     var showDirectIpModal by remember { mutableStateOf(false) }
     var showNicknameModal by remember { mutableStateOf(false) }
     var showCreateOptionsModal by remember { mutableStateOf(false) }
+    var showNavigationMenu by remember { mutableStateOf(false) }
 
     val availableRoomConsoles =
         remember(rooms) {
@@ -355,9 +362,15 @@ fun MultiplayerHubScreen(
             pendingDownloadRoom != null ||
             showDirectIpModal ||
             showNicknameModal ||
-            showCreateOptionsModal
+            showCreateOptionsModal || showNavigationMenu
 
+    val currentAnyModalOpen by rememberUpdatedState(anyModalOpen)
     val focusRequester = remember { FocusRequester() }
+    val selectedListFocusRequester = remember { FocusRequester() }
+    val headerFocusRequester = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    var rootHasFocus by remember { mutableStateOf(false) }
+    var listHasFocus by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val lifecycleOwner = LocalLifecycleOwner.current
     var roomsJob by remember { mutableStateOf<Job?>(null) }
@@ -366,9 +379,15 @@ fun MultiplayerHubScreen(
     var catalogJob by remember { mutableStateOf<Job?>(null) }
     var downloadJob by remember { mutableStateOf<Job?>(null) }
 
-    LaunchedEffect(anyModalOpen) {
-        if (!anyModalOpen) {
-            runCatching { focusRequester.requestFocus() }
+    LaunchedEffect(anyModalOpen, activeTab) {
+        if (!anyModalOpen && isTvMode) {
+            withFrameNanos { }
+            if (currentAnyModalOpen) return@LaunchedEffect
+            if (runCatching { selectedListFocusRequester.requestFocus() }.isFailure &&
+                runCatching { headerFocusRequester.requestFocus() }.isFailure
+            ) {
+                runCatching { focusRequester.requestFocus() }
+            }
         }
     }
 
@@ -417,6 +436,7 @@ fun MultiplayerHubScreen(
     }
 
     fun refreshRooms() {
+        val restoreListFocusAfterRefresh = rootHasFocus || listHasFocus
         roomsJob?.cancel()
         pingJob?.cancel()
         val requestedServer = activeServer
@@ -437,6 +457,14 @@ fun MultiplayerHubScreen(
                     val distinctRooms = list.distinctBy { it.id }
                     rooms = distinctRooms
                     selectedRowIndex = 0
+                    if (isTvMode && restoreListFocusAfterRefresh && distinctRooms.isNotEmpty() && !currentAnyModalOpen) {
+                        scope.launch {
+                            withFrameNanos { }
+                            if (!currentAnyModalOpen && activeServer == requestedServer && (rootHasFocus || listHasFocus)) {
+                                runCatching { selectedListFocusRequester.requestFocus() }
+                            }
+                        }
+                    }
                     val preSeeded =
                         distinctRooms.mapNotNull { r -> r.pingMs?.let { r.id to it } }.toMap()
                     roomPings = preSeeded
@@ -721,7 +749,12 @@ fun MultiplayerHubScreen(
     fun activateServer(preset: MultiplayerServerPreset) {
         HubConfigManager.setSelectedMultiplayerServer(context, preset)
         activeServer = preset
+        activeTab = MultiplayerTab.ROOMS
         statusBanner = "Servidor ativo: ${preset.displayName}"
+    }
+
+    fun chooseServer(preset: MultiplayerServerPreset) {
+        if (preset == MultiplayerServerPreset.DIRECT_IP) showDirectIpModal = true else activateServer(preset)
     }
 
     fun restoreDefaultServer() {
@@ -767,11 +800,33 @@ fun MultiplayerHubScreen(
             modifier
                 .fillMaxSize()
                 .focusRequester(focusRequester)
+                .onFocusChanged { rootHasFocus = it.isFocused }
                 .focusable()
                 .onPreviewKeyEvent { ev ->
                     if (anyModalOpen) return@onPreviewKeyEvent false
 
                     val code = ev.nativeKeyEvent.keyCode
+                    val focusDirection = when (code) {
+                        KeyEvent.KEYCODE_DPAD_LEFT -> FocusDirection.Left
+                        KeyEvent.KEYCODE_DPAD_RIGHT -> FocusDirection.Right
+                        KeyEvent.KEYCODE_DPAD_UP -> FocusDirection.Up
+                        KeyEvent.KEYCODE_DPAD_DOWN -> FocusDirection.Down
+                        else -> null
+                    }
+                    if (focusDirection != null) {
+                        // Empty/loading lists have no row to focus. Escape the root into real controls.
+                        return@onPreviewKeyEvent if (rootHasFocus && ev.type == KeyEventType.KeyDown) {
+                            focusManager.moveFocus(focusDirection)
+                        } else {
+                            false
+                        }
+                    }
+                    // Focusable controls own navigation and activation, including search fields.
+                    if (!rootHasFocus && code in setOf(
+                            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
+                            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
+                            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_BUTTON_A,
+                        )) return@onPreviewKeyEvent false
                     val releaseAction =
                         when (code) {
                             KeyEvent.KEYCODE_DPAD_CENTER,
@@ -797,9 +852,6 @@ fun MultiplayerHubScreen(
                     }
 
                     when (code) {
-                        KeyEvent.KEYCODE_DPAD_LEFT,
-                        KeyEvent.KEYCODE_DPAD_RIGHT,
-                        -> true
                         KeyEvent.KEYCODE_BUTTON_L1 -> {
                             val tabs = MultiplayerTab.entries
                             activeTab = tabs[(tabs.indexOf(activeTab) - 1 + tabs.size) % tabs.size]
@@ -810,20 +862,6 @@ fun MultiplayerHubScreen(
                             val tabs = MultiplayerTab.entries
                             activeTab = tabs[(tabs.indexOf(activeTab) + 1) % tabs.size]
                             FrontendSoundEngine.playNavigate(context, activeTheme)
-                            true
-                        }
-                        KeyEvent.KEYCODE_DPAD_UP -> {
-                            if (currentItemCount > 0) {
-                                selectedRowIndex = (selectedRowIndex - 1 + currentItemCount) % currentItemCount
-                                FrontendSoundEngine.playNavigate(context, activeTheme)
-                            }
-                            true
-                        }
-                        KeyEvent.KEYCODE_DPAD_DOWN -> {
-                            if (currentItemCount > 0) {
-                                selectedRowIndex = (selectedRowIndex + 1) % currentItemCount
-                                FrontendSoundEngine.playNavigate(context, activeTheme)
-                            }
                             true
                         }
                         KeyEvent.KEYCODE_DPAD_CENTER,
@@ -840,7 +878,7 @@ fun MultiplayerHubScreen(
                                         MultiplayerServerPreset.entries[
                                             selectedRowIndex.coerceIn(0, MultiplayerServerPreset.entries.lastIndex),
                                         ]
-                                    activateServer(preset)
+                                    chooseServer(preset)
                                 }
                             }
                             FrontendSoundEngine.playConfirm(context, activeTheme)
@@ -879,16 +917,18 @@ fun MultiplayerHubScreen(
                             }
                             true
                         }
-                        KeyEvent.KEYCODE_BUTTON_START,
-                        KeyEvent.KEYCODE_MENU,
-                        -> {
+                        KeyEvent.KEYCODE_BUTTON_START -> {
                             showNicknameModal = true
+                            true
+                        }
+                        KeyEvent.KEYCODE_MENU -> {
+                            showNavigationMenu = true
                             true
                         }
                         KeyEvent.KEYCODE_BACK,
                         KeyEvent.KEYCODE_BUTTON_B,
                         -> {
-                            onBackToHub()
+                            if (activeTab == MultiplayerTab.ROOMS) onBackToHub() else activeTab = MultiplayerTab.ROOMS
                             true
                         }
                         else -> false
@@ -944,6 +984,9 @@ fun MultiplayerHubScreen(
                     roomError = roomError,
                     selectedRowIndex = selectedRowIndex,
                     listState = listState,
+                    selectedListFocusRequester = selectedListFocusRequester,
+                    headerFocusRequester = headerFocusRequester,
+                    onListFocusChanged = { listHasFocus = it },
                     onChangeTab = { activeTab = it },
                     onSelectRow = { selectedRowIndex = it },
                     onCycleRoomQuickFilter = { cycleRoomQuickFilter() },
@@ -953,7 +996,7 @@ fun MultiplayerHubScreen(
                     onConfirmRoom = { handleSelectRoom(it) },
                     onConfirmCreate = { handleCreateRoom(it) },
                     onOpenCreateOptions = { showCreateOptionsModal = true },
-                    onActivateServer = { activateServer(it) },
+                    onActivateServer = { chooseServer(it) },
                     onOpenDirectIpModal = { showDirectIpModal = true },
                     onOpenNicknameModal = { showNicknameModal = true },
                     onMeasurePresetPings = {
@@ -992,7 +1035,8 @@ fun MultiplayerHubScreen(
                     isLoadingRooms = isLoadingRooms,
                     roomError = roomError,
                     listState = listState,
-                    onBack = onBackToHub,
+                    onBack = { if (activeTab == MultiplayerTab.ROOMS) onBackToHub() else activeTab = MultiplayerTab.ROOMS },
+                    onOpenDirectIpModal = { showDirectIpModal = true },
                     onChangeTab = { activeTab = it },
                     onToggleSortByLowestPing = { sortByLowestPing = !sortByLowestPing },
                     onChangeRoomQuickFilter = { roomQuickFilter = it },
@@ -1004,11 +1048,7 @@ fun MultiplayerHubScreen(
                     onOpenNicknameModal = { showNicknameModal = true },
                     onConfirmRoom = { handleSelectRoom(it) },
                     onConfirmCreate = { handleCreateRoom(it) },
-                    onActivateServer = { activateServer(it) },
-                    onDirectIpSaved = { host, port ->
-                        directHost = host
-                        directPort = port
-                    },
+                    onActivateServer = { chooseServer(it) },
                     onRestoreDefaults = { restoreDefaultServer() },
                     onRefreshRooms = { refreshRooms() },
                 )
@@ -1056,14 +1096,27 @@ fun MultiplayerHubScreen(
                     directPort = HubConfigManager.getCustomDirectPort(context)
                     showDirectIpModal = false
                     activateServer(MultiplayerServerPreset.DIRECT_IP)
+                    activeTab = MultiplayerTab.CREATE
                     statusBanner =
                         if (directHost.isBlank()) {
                             "Modo Host direto ativado (porta $directPort)."
                         } else {
-                            "IP direto salvo: $directHost:$directPort"
+                            "Escolha a ROM local para conectar a $directHost:$directPort."
                         }
                 },
                 onDismiss = { showDirectIpModal = false },
+            )
+        }
+
+        if (showNavigationMenu) {
+            MultiplayerNavigationMenu(
+                visuals,
+                onRooms = { showNavigationMenu = false; activeTab = MultiplayerTab.ROOMS },
+                onCreate = { showNavigationMenu = false; activeTab = MultiplayerTab.CREATE },
+                onServers = { showNavigationMenu = false; activeTab = MultiplayerTab.SERVER_SETTINGS },
+                onDirect = { showNavigationMenu = false; showDirectIpModal = true },
+                onNickname = { showNavigationMenu = false; showNicknameModal = true },
+                onDismiss = { showNavigationMenu = false },
             )
         }
 
@@ -1154,6 +1207,9 @@ private fun MultiplayerTvConsoleLayout(
     roomError: String?,
     selectedRowIndex: Int,
     listState: LazyListState,
+    selectedListFocusRequester: FocusRequester,
+    headerFocusRequester: FocusRequester,
+    onListFocusChanged: (Boolean) -> Unit,
     onChangeTab: (MultiplayerTab) -> Unit,
     onSelectRow: (Int) -> Unit,
     onCycleRoomQuickFilter: () -> Unit,
@@ -1181,13 +1237,13 @@ private fun MultiplayerTvConsoleLayout(
         modifier =
             Modifier
                 .fillMaxSize()
-                .nonFocusable()
+
                 .padding(horizontal = 24.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // 1. SPACIOUS CONSOLE HEADER (100% non-focusable)
+        // Server selection and player identity remain reachable through native focus.
         Row(
-            modifier = Modifier.fillMaxWidth().nonFocusable(),
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -1206,10 +1262,10 @@ private fun MultiplayerTvConsoleLayout(
                     color = visuals.accent.copy(alpha = 0.16f),
                     shape = RoundedCornerShape(50),
                     border = BorderStroke(1.dp, visuals.accent.copy(alpha = 0.6f)),
-                    modifier = Modifier.nonFocusable(),
+                    modifier = Modifier.focusRequester(headerFocusRequester).multiplayerFocusOutline(visuals.accent).multiplayerGamepadActivation { onChangeTab(MultiplayerTab.SERVER_SETTINGS) }.clickable { onChangeTab(MultiplayerTab.SERVER_SETTINGS) },
                 ) {
                     Text(
-                        text = activeServer.displayName,
+                        text = "${activeServer.displayName} · Trocar",
                         color = visuals.accent,
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.ExtraBold,
@@ -1220,12 +1276,12 @@ private fun MultiplayerTvConsoleLayout(
                 }
             }
 
-            // [START] <Nickname> Pill (non-focusable, controlled via START button or mouse click)
+            // Identity is available through focus, touch, or START.
             Surface(
                 color = Color(0xCC111827),
                 shape = RoundedCornerShape(50),
                 border = BorderStroke(1.dp, visuals.accent.copy(alpha = 0.65f)),
-                modifier = Modifier.nonFocusable().clickable(onClick = onOpenNicknameModal),
+                modifier = Modifier.multiplayerFocusOutline(Color.White).multiplayerGamepadActivation(onOpenNicknameModal).clickable(onClick = onOpenNicknameModal),
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
@@ -1251,9 +1307,9 @@ private fun MultiplayerTvConsoleLayout(
             }
         }
 
-        // 2. BOLD SEGMENTED CONSOLE TAB STRIP ([L1] SALAS | CRIAR SALA | SERVIDORES [R1])
+        // Main destinations have a dedicated line; L1/R1 remain optional shortcuts.
         Row(
-            modifier = Modifier.fillMaxWidth().nonFocusable(),
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -1261,7 +1317,7 @@ private fun MultiplayerTvConsoleLayout(
                 color = Color(0xCC0D1320),
                 shape = RoundedCornerShape(50),
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
-                modifier = Modifier.nonFocusable(),
+                modifier = Modifier,
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -1274,7 +1330,7 @@ private fun MultiplayerTvConsoleLayout(
                         Surface(
                             color = if (selected) visuals.accent else Color.Transparent,
                             shape = RoundedCornerShape(50),
-                            modifier = Modifier.nonFocusable().clickable { onChangeTab(tab) },
+                            modifier = Modifier.multiplayerFocusOutline(Color.White).multiplayerGamepadActivation { onChangeTab(tab) }.clickable { onChangeTab(tab) },
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
@@ -1300,10 +1356,17 @@ private fun MultiplayerTvConsoleLayout(
                     GamepadButtonIcon(glyph = GamepadGlyph.R1, size = 20.dp)
                 }
             }
+            ModalActionButton("Conectar por IP", false, accent = visuals.accent, onClick = onOpenDirectIpModal)
 
-            // 3. SLEEK SHORTCUT STATUS BAR (all shortcuts with inline button glyphs, 100% non-focusable)
+        }
+        // Filters have their own line; they remain reachable with a standard TV remote.
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            // Filters use the same callbacks as gamepad shortcuts.
             Row(
-                modifier = Modifier.nonFocusable(),
+                modifier = Modifier,
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -1393,16 +1456,16 @@ private fun MultiplayerTvConsoleLayout(
                 Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .nonFocusable(),
+                    ,
             horizontalArrangement = Arrangement.spacedBy(18.dp),
         ) {
-            // LEFT COLUMN: Scrollable Console List (D-Pad Up/Down ONLY)
+            // Native focus moves through the list and into the adjacent detail action.
             Box(
                 modifier =
                     Modifier
                         .weight(0.58f)
                         .fillMaxHeight()
-                        .nonFocusable(),
+                        ,
             ) {
                 when (activeTab) {
                     MultiplayerTab.ROOMS -> {
@@ -1419,12 +1482,12 @@ private fun MultiplayerTvConsoleLayout(
                                 activeServer = activeServer,
                                 visuals = visuals,
                                 onRefresh = onRefreshRooms,
-                                focusableButton = false,
+                                focusableButton = true,
                             )
                         } else {
                             LazyColumn(
                                 state = listState,
-                                modifier = Modifier.fillMaxSize().nonFocusable(),
+                                modifier = Modifier.fillMaxSize().onFocusChanged { onListFocusChanged(it.hasFocus) }.focusGroup(),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 itemsIndexed(rooms, key = { _, r -> r.id }) { idx, room ->
@@ -1441,8 +1504,11 @@ private fun MultiplayerTvConsoleLayout(
                                         pingColor = pingColor,
                                         isSelected = isSel,
                                         visuals = visuals,
+                                        modifier = if (isSel) Modifier.focusRequester(selectedListFocusRequester) else Modifier,
+                                        onFocused = { onSelectRow(idx) },
                                         onClick = {
-                                            if (isSel) onConfirmRoom(room) else onSelectRow(idx)
+                                            onSelectRow(idx)
+                                            onConfirmRoom(room)
                                         },
                                     )
                                 }
@@ -1467,7 +1533,7 @@ private fun MultiplayerTvConsoleLayout(
                         } else {
                             LazyColumn(
                                 state = listState,
-                                modifier = Modifier.fillMaxSize().nonFocusable(),
+                                modifier = Modifier.fillMaxSize().onFocusChanged { onListFocusChanged(it.hasFocus) }.focusGroup(),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 itemsIndexed(localGames, key = { _, g -> g.id }) { idx, game ->
@@ -1478,8 +1544,11 @@ private fun MultiplayerTvConsoleLayout(
                                         badges = listOf(createCompatibilityBadge(game.systemId)),
                                         isSelected = isSel,
                                         visuals = visuals,
+                                        modifier = if (isSel) Modifier.focusRequester(selectedListFocusRequester) else Modifier,
+                                        onFocused = { onSelectRow(idx) },
                                         onClick = {
-                                            if (isSel) onConfirmCreate(game) else onSelectRow(idx)
+                                            onSelectRow(idx)
+                                            onConfirmCreate(game)
                                         },
                                     )
                                 }
@@ -1490,7 +1559,7 @@ private fun MultiplayerTvConsoleLayout(
                     MultiplayerTab.SERVER_SETTINGS -> {
                         LazyColumn(
                             state = listState,
-                            modifier = Modifier.fillMaxSize().nonFocusable(),
+                            modifier = Modifier.fillMaxSize().onFocusChanged { onListFocusChanged(it.hasFocus) }.focusGroup(),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             itemsIndexed(MultiplayerServerPreset.entries, key = {
@@ -1551,6 +1620,8 @@ private fun MultiplayerTvConsoleLayout(
                                         pingColor = presetPingColor,
                                         isSelected = isSel,
                                         visuals = visuals,
+                                        modifier = if (isSel) Modifier.focusRequester(selectedListFocusRequester) else Modifier,
+                                        onFocused = { onSelectRow(idx) },
                                         onClick = {
                                             onSelectRow(idx)
                                             onActivateServer(preset)
@@ -1569,7 +1640,7 @@ private fun MultiplayerTvConsoleLayout(
                     Modifier
                         .weight(0.42f)
                         .fillMaxHeight()
-                        .nonFocusable()
+
                         .clip(RoundedCornerShape(14.dp))
                         .background(visuals.cardSurface)
                         .border(1.5.dp, visuals.cardBorder, RoundedCornerShape(14.dp))
@@ -1730,7 +1801,7 @@ private fun MultiplayerTvConsoleLayout(
                                 }
                             }
                             ConsolePrimaryActionButton(
-                                label = "CRIAR SALA (HOST P1)",
+                                label = if (activeServer == MultiplayerServerPreset.DIRECT_IP && directHost.isNotBlank()) "CONECTAR COM ESTA ROM" else "CRIAR SALA (HOST P1)",
                                 accent = visuals.accent,
                                 onClick = { onConfirmCreate(game) },
                             )
@@ -1837,47 +1908,21 @@ private fun MultiplayerTvConsoleLayout(
             }
         }
 
-        // 5. PER-TAB GAMEPAD HINT BAR (100% non-focusable)
+        Text(
+            "Controle remoto: setas navegam · OK confirma · Menu abre atalhos · Voltar retorna às salas",
+            color = Color(0xFFB4C2D6), fontSize = 10.sp, modifier = Modifier.fillMaxWidth(),
+        )
+        // Optional gamepad shortcuts supplement native D-pad traversal.
         Row(
-            modifier = Modifier.fillMaxWidth().nonFocusable(),
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.Center,
         ) {
-            val hints =
-                when (activeTab) {
-                    MultiplayerTab.ROOMS ->
-                        listOf(
-                            GamepadGlyph.L1_R1 to "Abas",
-                            GamepadGlyph.DPAD_UD to "Lista",
-                            GamepadGlyph.A to "Entrar/Baixar",
-                            GamepadGlyph.X to "Filtro",
-                            GamepadGlyph.L2 to "Console",
-                            GamepadGlyph.R2 to "Ordem",
-                            GamepadGlyph.Y to "Atualizar",
-                            GamepadGlyph.START to "Apelido",
-                            GamepadGlyph.B to "Voltar",
-                        )
-                    MultiplayerTab.CREATE ->
-                        listOf(
-                            GamepadGlyph.L1_R1 to "Abas",
-                            GamepadGlyph.DPAD_UD to "Lista",
-                            GamepadGlyph.A to "Criar Sala",
-                            GamepadGlyph.X to "Opções",
-                            GamepadGlyph.Y to "Console",
-                            GamepadGlyph.START to "Apelido",
-                            GamepadGlyph.B to "Voltar",
-                        )
-                    MultiplayerTab.SERVER_SETTINGS ->
-                        listOf(
-                            GamepadGlyph.L1_R1 to "Abas",
-                            GamepadGlyph.DPAD_UD to "Lista",
-                            GamepadGlyph.A to "Ativar",
-                            GamepadGlyph.X to "IP : Porta",
-                            GamepadGlyph.L2 to "Medir Pings",
-                            GamepadGlyph.Y to "Padrão",
-                            GamepadGlyph.START to "Apelido",
-                            GamepadGlyph.B to "Voltar",
-                        )
-                }
+            val hints = listOf(
+                GamepadGlyph.L1_R1 to "Destinos",
+                GamepadGlyph.DPAD_UD to "Navegar",
+                GamepadGlyph.A to "Confirmar",
+                GamepadGlyph.B to "Voltar",
+            )
             GamepadHintBar(
                 hints = hints,
                 containerColor = visuals.cardSurface,
@@ -1899,7 +1944,7 @@ private fun ConsoleShortcutChip(
         color = if (highlighted) visuals.accent.copy(alpha = 0.22f) else Color(0xCC111827),
         shape = RoundedCornerShape(50),
         border = BorderStroke(1.dp, if (highlighted) visuals.accent else Color.White.copy(alpha = 0.2f)),
-        modifier = Modifier.nonFocusable().clickable(onClick = onClick),
+        modifier = Modifier.multiplayerFocusOutline(visuals.accent).multiplayerGamepadActivation(onClick).clickable(onClick = onClick),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -1994,10 +2039,12 @@ private fun MultiplayerMobileTouchLayout(
     onConfirmRoom: (MultiplayerRoom) -> Unit,
     onConfirmCreate: (Game) -> Unit,
     onActivateServer: (MultiplayerServerPreset) -> Unit,
-    onDirectIpSaved: (String, Int) -> Unit,
+    onOpenDirectIpModal: () -> Unit,
     onRestoreDefaults: () -> Unit,
     onRefreshRooms: () -> Unit,
 ) {
+    var expandedRoomId by remember(activeServer) { mutableStateOf<String?>(null) }
+    var showFilters by remember { mutableStateOf(false) }
     Column(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 6.dp),
@@ -2034,6 +2081,11 @@ private fun MultiplayerMobileTouchLayout(
             }
         }
 
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ModalActionButton("Trocar servidor", false, accent = visuals.accent, onClick = { onChangeTab(MultiplayerTab.SERVER_SETTINGS) })
+            ModalActionButton("Conectar por IP", false, accent = visuals.accent, onClick = onOpenDirectIpModal)
+        }
+
         Column(
             modifier =
                 Modifier
@@ -2042,6 +2094,13 @@ private fun MultiplayerMobileTouchLayout(
                     .padding(horizontal = 14.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            Text(
+                when (activeTab) {
+                    MultiplayerTab.ROOMS -> "1. Escolha uma sala · 2. Confira os detalhes · 3. Entre"
+                    MultiplayerTab.CREATE -> if (activeServer == MultiplayerServerPreset.DIRECT_IP) "Escolha a ROM local para a conexão por IP" else "Escolha um jogo local para hospedar uma sala"
+                    MultiplayerTab.SERVER_SETTINGS -> "Escolha o diretório de salas ou conecte por IP"
+                }, color = Color(0xFFCBD5E1), fontSize = 11.sp,
+            )
             when (activeTab) {
                 MultiplayerTab.ROOMS -> {
                     Row(
@@ -2060,7 +2119,7 @@ private fun MultiplayerMobileTouchLayout(
                             color = Color(0xCC111827),
                             shape = RoundedCornerShape(12.dp),
                             border = BorderStroke(1.dp, visuals.secondaryAccent.copy(alpha = 0.7f)),
-                            modifier = Modifier.clickable(enabled = !isLoadingRooms, onClick = onRefreshRooms),
+                            modifier = Modifier.multiplayerGamepadActivation { if (!isLoadingRooms) onRefreshRooms() }.clickable(enabled = !isLoadingRooms, onClick = onRefreshRooms),
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 11.dp, vertical = 10.dp),
@@ -2084,6 +2143,12 @@ private fun MultiplayerMobileTouchLayout(
                     }
 
                     if (totalRoomsCount > 0) {
+                        FilterChipPill(
+                            label = if (showFilters) "Ocultar filtros" else "Filtros · ${roomQuickFilter.label} · ${roomConsoleFilter?.uppercase(Locale.ROOT) ?: "Todos os consoles"}",
+                            selected = showFilters || roomQuickFilter != RoomQuickFilter.ALL || roomConsoleFilter != null,
+                            visuals = visuals, onClick = { showFilters = !showFilters },
+                        )
+                        if (showFilters) {
                         RoomFilterChipsRow(
                             quickFilter = roomQuickFilter,
                             sortByLowestPing = sortByLowestPing,
@@ -2094,6 +2159,7 @@ private fun MultiplayerMobileTouchLayout(
                             onToggleSortByLowestPing = onToggleSortByLowestPing,
                             onSelectConsoleFilter = onChangeRoomConsoleFilter,
                         )
+                        }
                     }
 
                     if (isLoadingRooms && rooms.isEmpty()) {
@@ -2130,11 +2196,20 @@ private fun MultiplayerMobileTouchLayout(
                                     badges = roomBadgesFor(room, hasExact, visuals),
                                     pingText = pingText,
                                     pingColor = pingColor,
-                                    actionLabel = if (hasExact) "Entrar" else "Baixar",
+                                    actionLabel = if (expandedRoomId == room.id) "Ocultar" else "Detalhes",
                                     accent = if (hasExact) visuals.accent else visuals.secondaryAccent,
                                     surface = visuals.cardSurface,
-                                    onClick = { onConfirmRoom(room) },
+                                    onClick = { expandedRoomId = if (expandedRoomId == room.id) null else room.id },
                                 )
+                                if (expandedRoomId == room.id) {
+                                    Surface(color = Color(0xDD101827), shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, visuals.accent)) {
+                                        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Text(room.gameName, color = Color.White, fontWeight = FontWeight.Bold)
+                                            Text("Anfitrião: ${room.hostName}\nNúcleo: ${room.coreName} ${room.coreVersion}\n${if (hasExact) "ROM candidata na biblioteca; compatibilidade conferida ao conectar." else "A ROM da sala precisa estar na biblioteca."}", color = Color(0xFFCBD5E1), fontSize = 12.sp)
+                                            ModalActionButton(if (hasExact) "Entrar nesta sala" else "Ver ROM para baixar", true, accent = visuals.accent, onClick = { onConfirmRoom(room) })
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -2157,7 +2232,7 @@ private fun MultiplayerMobileTouchLayout(
                             color = Color(0xCC111827),
                             shape = RoundedCornerShape(12.dp),
                             border = BorderStroke(1.dp, visuals.accent.copy(alpha = 0.7f)),
-                            modifier = Modifier.clickable(onClick = onOpenCreateOptions),
+                            modifier = Modifier.multiplayerGamepadActivation(onOpenCreateOptions).clickable(onClick = onOpenCreateOptions),
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
@@ -2221,7 +2296,7 @@ private fun MultiplayerMobileTouchLayout(
                                     title = game.title,
                                     subtitle = "${game.systemId.uppercase(Locale.ROOT)} • ${game.fileName}",
                                     badges = listOf(createCompatibilityBadge(game.systemId)),
-                                    actionLabel = "Criar sala",
+                                    actionLabel = if (activeServer == MultiplayerServerPreset.DIRECT_IP) "Selecionar ROM" else "Criar sala",
                                     accent = visuals.accent,
                                     surface = visuals.cardSurface,
                                     onClick = { onConfirmCreate(game) },
@@ -2239,11 +2314,6 @@ private fun MultiplayerMobileTouchLayout(
                                 .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        val localCtx = LocalContext.current
-                        var hostText by remember { mutableStateOf(HubConfigManager.getCustomDirectHost(localCtx)) }
-                        var portText by remember { mutableStateOf(HubConfigManager.getCustomDirectPort(localCtx).toString()) }
-                        var savedFeedback by remember { mutableStateOf(false) }
-
                         MultiplayerServerPreset.entries.forEachIndexed { idx, preset ->
                             val isSelected = preset == activeServer
                             val groupTitle = serverGroupTitle(preset)
@@ -2290,74 +2360,6 @@ private fun MultiplayerMobileTouchLayout(
                                     },
                                 onClick = { onActivateServer(preset) },
                             )
-                            if (preset == MultiplayerServerPreset.DIRECT_IP && isSelected) {
-                                Surface(
-                                    color = Color(0xCC0F172A),
-                                    shape = RoundedCornerShape(14.dp),
-                                    border = BorderStroke(1.2.dp, visuals.accent.copy(alpha = 0.7f)),
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(14.dp),
-                                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                                    ) {
-                                        Text(
-                                            text = "Endereço do amigo ou servidor privado (deixe vazio para hospedar):",
-                                            color = Color(0xFFCBD5E1),
-                                            fontSize = 12.sp,
-                                        )
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            OutlinedTextField(
-                                                value = hostText,
-                                                onValueChange = {
-                                                    hostText = it
-                                                    savedFeedback = false
-                                                },
-                                                label = { Text("IP ou Host", fontSize = 11.sp) },
-                                                placeholder = { Text("ex: 192.168.15.78", fontSize = 11.sp) },
-                                                singleLine = true,
-                                                colors = multiplayerTextFieldColors(visuals),
-                                                modifier = Modifier.weight(1.7f),
-                                            )
-                                            OutlinedTextField(
-                                                value = portText,
-                                                onValueChange = {
-                                                    portText = it.filter { ch -> ch.isDigit() }.take(5)
-                                                    savedFeedback = false
-                                                },
-                                                label = { Text("Porta", fontSize = 11.sp) },
-                                                singleLine = true,
-                                                colors = multiplayerTextFieldColors(visuals),
-                                                modifier = Modifier.weight(0.9f),
-                                            )
-                                        }
-                                        Surface(
-                                            color = visuals.accent,
-                                            shape = RoundedCornerShape(10.dp),
-                                            modifier =
-                                                Modifier.fillMaxWidth().clickable {
-                                                    val parsedPort = portText.toIntOrNull() ?: 55435
-                                                    HubConfigManager.setCustomDirectHost(localCtx, hostText)
-                                                    HubConfigManager.setCustomDirectPort(localCtx, parsedPort)
-                                                    onDirectIpSaved(
-                                                        HubConfigManager.getCustomDirectHost(localCtx),
-                                                        HubConfigManager.getCustomDirectPort(localCtx),
-                                                    )
-                                                    savedFeedback = true
-                                                    onActivateServer(MultiplayerServerPreset.DIRECT_IP)
-                                                },
-                                        ) {
-                                            Text(
-                                                text = if (savedFeedback) "✓ IP salvo! Vá em Salas ou Criar" else "Salvar endereço direto",
-                                                color = Color(0xFF0A0D12),
-                                                fontWeight = FontWeight.Black,
-                                                fontSize = 12.sp,
-                                                modifier = Modifier.padding(vertical = 10.dp, horizontal = 14.dp),
-                                            )
-                                        }
-                                    }
-                                }
-                            }
                         }
 
                         Surface(
@@ -2367,7 +2369,7 @@ private fun MultiplayerMobileTouchLayout(
                             modifier =
                                 Modifier.fillMaxWidth().padding(
                                     bottom = 6.dp,
-                                ).clickable(onClick = onRestoreDefaults),
+                                ).multiplayerGamepadActivation(onRestoreDefaults).clickable(onClick = onRestoreDefaults),
                         ) {
                             Row(
                                 modifier = Modifier.padding(vertical = 13.dp),
@@ -2412,7 +2414,7 @@ private fun MultiplayerMobileTouchLayout(
                             .weight(1f)
                             .clip(RoundedCornerShape(12.dp))
                             .background(if (selected) visuals.accent.copy(alpha = 0.18f) else Color.Transparent)
-                            .clickable { onChangeTab(tab) }
+                            .multiplayerGamepadActivation { onChangeTab(tab) }.clickable { onChangeTab(tab) }
                             .padding(vertical = 6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(3.dp),
@@ -2475,7 +2477,7 @@ private fun NicknamePill(
         color = Color(0xCC111827),
         shape = RoundedCornerShape(50),
         border = BorderStroke(1.dp, visuals.accent.copy(alpha = 0.65f)),
-        modifier = Modifier.clickable(onClick = onClick),
+        modifier = Modifier.multiplayerGamepadActivation(onClick).clickable(onClick = onClick),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -2595,7 +2597,7 @@ private fun FilterChipPill(
         color = if (selected) visuals.accent else Color(0xBB111827),
         shape = RoundedCornerShape(50),
         border = BorderStroke(1.dp, if (selected) Color.White else Color.White.copy(alpha = 0.2f)),
-        modifier = Modifier.clickable(onClick = onClick),
+        modifier = Modifier.multiplayerGamepadActivation(onClick).clickable(onClick = onClick),
     ) {
         Text(
             text = label,
@@ -2653,14 +2655,17 @@ private fun ConsoleListRow(
     pingColor: Color = Color(0xFF94A3B8),
     isSelected: Boolean,
     visuals: HubThemeVisuals,
+    modifier: Modifier = Modifier,
+    onFocused: () -> Unit = {},
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(10.dp)
     Row(
         modifier =
-            Modifier
+            modifier
                 .fillMaxWidth()
-                .nonFocusable()
+                .onFocusChanged { if (it.isFocused) onFocused() }
+                .multiplayerFocusOutline(Color.White)
                 .clip(shape)
                 .background(if (isSelected) visuals.accent.copy(alpha = 0.24f) else visuals.cardSurface)
                 .border(
@@ -2668,7 +2673,7 @@ private fun ConsoleListRow(
                     color = if (isSelected) visuals.accent else Color.White.copy(alpha = 0.12f),
                     shape = shape,
                 )
-                .clickable(onClick = onClick)
+                .multiplayerGamepadActivation(onClick).clickable(onClick = onClick)
                 .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -2759,7 +2764,7 @@ private fun MobileTouchCard(
                 .clip(shape)
                 .background(surface)
                 .border(1.dp, Color.White.copy(alpha = 0.14f), shape)
-                .clickable(onClick = onClick)
+                .multiplayerGamepadActivation(onClick).clickable(onClick = onClick)
                 .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -2848,10 +2853,10 @@ private fun ConsolePrimaryActionButton(
             Modifier
                 .fillMaxWidth()
                 .height(42.dp)
-                .nonFocusable()
+                .multiplayerFocusOutline(Color.White)
                 .clip(RoundedCornerShape(10.dp))
                 .background(accent)
-                .clickable(onClick = onClick)
+                .multiplayerGamepadActivation(onClick).clickable(onClick = onClick)
                 .padding(horizontal = 14.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
@@ -2906,7 +2911,7 @@ private fun EmptyRoomsNotice(
             border = BorderStroke(1.dp, visuals.accent),
             modifier =
                 if (focusableButton) {
-                    Modifier.clickable(onClick = onRefresh)
+                    Modifier.multiplayerFocusOutline(visuals.accent).multiplayerGamepadActivation(onRefresh).clickable(onClick = onRefresh)
                 } else {
                     Modifier.nonFocusable().clickable(onClick = onRefresh)
                 },
@@ -3028,6 +3033,46 @@ private fun serverGroupTitle(preset: MultiplayerServerPreset): String =
 // =================================================================================================
 // D-PAD / TV & MOBILE MODALS
 // =================================================================================================
+
+private fun Modifier.multiplayerGamepadActivation(onClick: () -> Unit): Modifier = onPreviewKeyEvent { event ->
+    if (event.nativeKeyEvent.keyCode != KeyEvent.KEYCODE_BUTTON_A) return@onPreviewKeyEvent false
+    if (event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) onClick()
+    true
+}
+
+@Composable
+private fun Modifier.multiplayerFocusOutline(color: Color): Modifier {
+    var focused by remember { mutableStateOf(false) }
+    return onFocusChanged { focused = it.isFocused }
+        .border(if (focused) 2.dp else 0.dp, if (focused) color else Color.Transparent, RoundedCornerShape(10.dp))
+}
+
+@Composable
+private fun MultiplayerNavigationMenu(
+    visuals: HubThemeVisuals,
+    onRooms: () -> Unit,
+    onCreate: () -> Unit,
+    onServers: () -> Unit,
+    onDirect: () -> Unit,
+    onNickname: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) { first.requestFocus() }
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(color = Color(0xFF101827), shape = RoundedCornerShape(18.dp)) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp).modalDismissKeyHandler(onDismiss), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Multiplayer · Navegar", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                ModalActionButton("Ver salas", true, accent = visuals.accent, focusRequester = first, onClick = onRooms)
+                ModalActionButton("Criar uma sala", false, accent = visuals.accent, onClick = onCreate)
+                ModalActionButton("Trocar servidor", false, accent = visuals.accent, onClick = onServers)
+                ModalActionButton("Conectar por IP", false, accent = visuals.accent, onClick = onDirect)
+                ModalActionButton("Alterar apelido", false, accent = visuals.accent, onClick = onNickname)
+                ModalActionButton("Fechar", false, accent = visuals.accent, onClick = onDismiss)
+            }
+        }
+    }
+}
 
 @Composable
 private fun ModalActionButton(

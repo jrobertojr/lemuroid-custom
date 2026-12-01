@@ -562,6 +562,8 @@ private fun TVThemedFrontendContent(
     val isDialogOpen = activeMultiDiscGroup != null || actionDialogGame != null
 
     val rootFocusRequester = remember { FocusRequester() }
+    val settingsFocusRequester = remember { FocusRequester() }
+    var settingsFocused by remember { mutableStateOf(false) }
     val firstItemFocusRequester = remember { FocusRequester() }
 
     // Always keep keyboard/gamepad focus anchored on the root Surface whenever no dialog is open.
@@ -574,9 +576,9 @@ private fun TVThemedFrontendContent(
         locadoraSelectedConsoleKey,
         consoleRoomSelectedKey,
     ) {
-        if (!isDialogOpen) {
+        if (!isDialogOpen && !settingsFocused) {
             delay(40)
-            runCatching { rootFocusRequester.requestFocus() }
+            if (!settingsFocused) runCatching { rootFocusRequester.requestFocus() }
         }
     }
 
@@ -669,6 +671,11 @@ private fun TVThemedFrontendContent(
                 .focusable()
                 .onPreviewKeyEvent { keyEvent ->
                     if (isDialogOpen) return@onPreviewKeyEvent false
+                    // The real settings target handles A/Enter; do not launch the selected game.
+                    // B retains its existing library navigation; X stays a game action on the library.
+                    if (settingsFocused && keyEvent.nativeKeyEvent.keyCode !in setOf(
+                            KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE,
+                        )) return@onPreviewKeyEvent false
 
                     when (keyEvent.nativeKeyEvent.keyCode) {
                         KeyEvent.KEYCODE_DPAD_LEFT -> {
@@ -705,6 +712,17 @@ private fun TVThemedFrontendContent(
 
                         KeyEvent.KEYCODE_DPAD_UP -> {
                             if (keyEvent.type == KeyEventType.KeyDown) {
+                                val firstRow = when (theme) {
+                                    FrontendTheme.NETFLIX -> netflixRowIndex == 0
+                                    FrontendTheme.RETRO_80_90 -> selectedGameIndex < RETRO_8090_GRID_COLUMNS
+                                    FrontendTheme.THRASH_METAL -> selectedGameIndex < THRASH_METAL_GRID_COLUMNS
+                                    FrontendTheme.LOCADORA -> selectedGameIndex < 6
+                                    else -> selectedGameIndex == 0
+                                }
+                                if (firstRow || filteredEntries.isEmpty()) {
+                                    settingsFocusRequester.requestFocus()
+                                    return@onPreviewKeyEvent true
+                                }
                                 when (theme) {
                                     FrontendTheme.NETFLIX -> {
                                         val rowCount = netflixRows.size
@@ -860,6 +878,10 @@ private fun TVThemedFrontendContent(
                     selectedFilter = selectedFilter,
                     onSelectFilter = selectFilterDirectly,
                     onBackToHub = onRequestExit,
+                    onOpenSettings = onOpenSettings,
+                    settingsFocusRequester = settingsFocusRequester,
+                    onSettingsFocusedChange = { settingsFocused = it },
+                    onReturnToLibrary = { rootFocusRequester.requestFocus() },
                 )
 
                 // Main Content Area (100% state-driven selection — selector never disappears!)
@@ -1026,6 +1048,7 @@ private fun TVThemedFrontendContent(
                     theme = theme,
                     isFavorite = activeGame?.isFavorite == true,
                     showBackToConsoles = canReturnToConsoleSelector,
+                    onOpenSettings = onOpenSettings,
                 )
             }
         }
@@ -1106,6 +1129,10 @@ private fun TVTopBar(
     selectedFilter: TVFilter,
     onSelectFilter: (TVFilter) -> Unit,
     onBackToHub: () -> Unit,
+    onOpenSettings: () -> Unit,
+    settingsFocusRequester: FocusRequester,
+    onSettingsFocusedChange: (Boolean) -> Unit,
+    onReturnToLibrary: () -> Unit,
 ) {
     val motion = LocalFrontendMotion.current
     val accent = themeAccentColor(theme)
@@ -1122,8 +1149,7 @@ private fun TVTopBar(
     Column(
         modifier =
             Modifier
-                .fillMaxWidth()
-                .focusProperties { canFocus = false },
+                .fillMaxWidth(),
     ) {
         Row(
             modifier =
@@ -1141,7 +1167,7 @@ private fun TVTopBar(
                 activeModule = com.swordfish.lemuroid.app.shared.hub.HubModule.PLAY,
                 onBack = onBackToHub,
                 compact = true,
-                modifier = Modifier.width(108.dp),
+                modifier = Modifier.width(108.dp).focusProperties { canFocus = false },
             )
             TVBumperBadge(label = "L1", accentColor = accent)
 
@@ -1191,6 +1217,13 @@ private fun TVTopBar(
             }
 
             TVBumperBadge(label = "R1", accentColor = accent)
+            TVLibraryOptionsButton(
+                accentColor = accent,
+                focusRequester = settingsFocusRequester,
+                onFocusedChange = onSettingsFocusedChange,
+                onReturnToLibrary = onReturnToLibrary,
+                onOpenSettings = onOpenSettings,
+            )
         }
         Box(
             modifier =
@@ -1285,6 +1318,7 @@ private fun TVConsoleFooterBar(
     theme: FrontendTheme,
     isFavorite: Boolean,
     showBackToConsoles: Boolean = false,
+    onOpenSettings: () -> Unit,
 ) {
     val accent = themeAccentColor(theme)
 
@@ -1347,11 +1381,13 @@ private fun TVConsoleFooterBar(
                 label = "Reescanear",
                 textColor = Color.White.copy(alpha = 0.82f),
             )
-            com.swordfish.lemuroid.app.mobile.shared.compose.ui.GamepadHintPill(
-                glyph = com.swordfish.lemuroid.app.mobile.shared.compose.ui.GamepadGlyph.START,
-                label = "Opções",
-                textColor = Color.White.copy(alpha = 0.82f),
-            )
+            Box(Modifier.clickable(onClick = onOpenSettings)) {
+                com.swordfish.lemuroid.app.mobile.shared.compose.ui.GamepadHintPill(
+                    glyph = com.swordfish.lemuroid.app.mobile.shared.compose.ui.GamepadGlyph.START,
+                    label = "Opções",
+                    textColor = Color.White.copy(alpha = 0.82f),
+                )
+            }
         }
         Text(
             text = "Analógico direito ↑↓ · Rolar descrição",

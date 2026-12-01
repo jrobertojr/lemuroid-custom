@@ -118,6 +118,10 @@ export function renderTvPrompts() {
   if (!promptsList) return;
   promptsList.innerHTML = `
     <div class="tv-prompt-item">
+      ${(labels.filter || { svg: "SELECT" }).svg}
+      <span>${visibilityMode() === "available" ? "Mostrar todos" : "Ocultar baixados"}</span>
+    </div>
+    <div class="tv-prompt-item">
       ${labels.confirm.svg}
       <span>Selecionar</span>
     </div>
@@ -400,9 +404,12 @@ function ensureVisibilityButton(gameGrid) {
       updateSetting("catalogVisibility", modes[(modes.indexOf(visibilityMode()) + 1) % modes.length]);
       renderTvGameGrid();
     });
-    gameGrid.before(button);
+    const slot = document.getElementById("tv-catalog-filter-slot");
+    if (slot) slot.appendChild(button);
+    else gameGrid.before(button);
   }
   button.textContent = `Exibir: ${VISIBILITY_LABELS[visibilityMode()]}`;
+  button.title = "SELECT / View / Share / − ou H: ocultar baixados ou mostrar todos";
   button.setAttribute("aria-label", `Exibir: ${VISIBILITY_LABELS[visibilityMode()]}. Alterar filtro de jogos baixados`);
 }
 

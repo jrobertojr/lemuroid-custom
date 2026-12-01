@@ -28,6 +28,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -79,6 +81,8 @@ fun LocadoraConsoleRingScreen(
 ) {
     val context = LocalContext.current
     val focusRequester = remember { FocusRequester() }
+    val settingsFocusRequester = remember { FocusRequester() }
+    var settingsFocused by remember { mutableStateOf(false) }
     val safeSelectedIndex =
         if (consoles.isEmpty()) 0 else selectedIndex.coerceIn(0, consoles.lastIndex)
     val selectedConsole = consoles.getOrNull(safeSelectedIndex)
@@ -95,7 +99,7 @@ fun LocadoraConsoleRingScreen(
     }
 
     LaunchedEffect(consoles.size) {
-        runCatching { focusRequester.requestFocus() }
+        if (!settingsFocused) runCatching { focusRequester.requestFocus() }
     }
 
     Box(
@@ -106,6 +110,11 @@ fun LocadoraConsoleRingScreen(
                 .focusRequester(focusRequester)
                 .focusable()
                 .onPreviewKeyEvent { keyEvent ->
+                    if (settingsFocused) return@onPreviewKeyEvent false
+                    if (keyEvent.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+                        if (keyEvent.type == KeyEventType.KeyDown) settingsFocusRequester.requestFocus()
+                        return@onPreviewKeyEvent true
+                    }
                     val nativeEvent = keyEvent.nativeKeyEvent
                     val keyCode = nativeEvent.keyCode
 
@@ -273,7 +282,20 @@ fun LocadoraConsoleRingScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            LocadoraMarqueeHeader()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                LocadoraMarqueeHeader(Modifier.weight(1f))
+                TVLibraryOptionsButton(
+                    accentColor = activeAccent,
+                    focusRequester = settingsFocusRequester,
+                    onFocusedChange = { settingsFocused = it },
+                    onReturnToLibrary = { focusRequester.requestFocus() },
+                    onOpenSettings = onOpenSettings,
+                )
+            }
 
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -299,8 +321,9 @@ fun LocadoraConsoleRingScreen(
 }
 
 @Composable
-private fun LocadoraMarqueeHeader() {
+private fun LocadoraMarqueeHeader(modifier: Modifier = Modifier) {
     Surface(
+        modifier = modifier,
         color = Color(0xBD21140D),
         shape = RoundedCornerShape(14.dp),
         border =

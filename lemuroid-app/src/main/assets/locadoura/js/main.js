@@ -6,6 +6,7 @@
 
 import {
   getSettings,
+  updateSetting,
   subscribeSettings,
   applyThemeAndMode,
   resolveEffectiveMode,
@@ -1012,11 +1013,19 @@ function handleInputAction(action) {
   const sidebarOpen = isSidebarOpen();
 
   // In Mobile mode, only handle back/menu shortcuts when modals or sidebar are open
-  if (currentEffectiveMode === "mobile" && !modalOpen && !sidebarOpen) {
+  if (currentEffectiveMode === "mobile" && !modalOpen && !sidebarOpen && action !== "toggleDownloaded") {
     return;
   }
 
   switch (action) {
+    case "toggleDownloaded": {
+      if (modalOpen || sidebarOpen) break;
+      const hideDownloaded = getSettings().catalogVisibility !== "available";
+      updateSetting("catalogVisibility", hideDownloaded ? "available" : "all");
+      playSwitch();
+      showToast(hideDownloaded ? "Jogos baixados ocultos" : "Exibindo todos os jogos");
+      break;
+    }
     case "up":
     case "down":
     case "left":

@@ -13,6 +13,7 @@ import com.swordfish.lemuroid.app.mobile.shared.compose.ui.displayName
 import com.swordfish.lemuroid.app.mobile.shared.compose.ui.rememberFrontendMotion
 import com.swordfish.lemuroid.app.mobile.shared.compose.ui.rememberFrontendLoop
 import android.content.res.Configuration
+import android.view.KeyEvent
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
@@ -29,6 +30,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -82,6 +84,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -141,6 +149,24 @@ private val GroupedGameEntry.mobileGame: Game
             is GroupedGameEntry.MultiDisc -> representative
         }
 
+/** Bubble shortcuts after focused children; dialogs keep their own input scope. */
+private fun Modifier.mobileLibrarySettingsShortcut(enabled: Boolean = true, onOpenSettings: () -> Unit): Modifier =
+    onKeyEvent { event ->
+        if (enabled && event.nativeKeyEvent.keyCode in setOf(KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_MENU)) {
+            if (event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) onOpenSettings()
+            true
+        } else false
+    }
+
+/** Confirm only the focused Options target with A; never interpret A as a global game launch. */
+private fun Modifier.mobileOptionsConfirm(onOpenSettings: () -> Unit): Modifier =
+    onPreviewKeyEvent { event ->
+        if (event.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BUTTON_A) {
+            if (event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) onOpenSettings()
+            true
+        } else false
+    }
+
 /**
  * Full-featured Mobile adaptation of all custom themes:
  * - In LANDSCAPE: mounts the complete 16:9 console/TV experience ([TVThemedFrontend]) with
@@ -177,26 +203,23 @@ private fun MobileThemedFrontendContent(
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     if (isLandscape) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            TVThemedFrontend(
-                retrogradeDb = retrogradeDb,
-                gameInteractor = gameInteractor,
-                onOpenSettings = onOpenSettings,
-                onRescan = onRescan,
-                onRequestExit = { backDispatcher?.onBackPressed() },
-            )
-            // Compact touch quick-actions in top-right for touch-only landscape users
+        Column(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+            // Reserve touch actions above the TV frontend instead of covering its controls.
             Row(
-                modifier =
-                    Modifier
-                        .align(Alignment.TopEnd)
-                        .statusBarsPadding()
-                        .padding(top = 6.dp, end = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
             ) {
                 MobileFloatingIconButton(Icons.Filled.Search, onClick = onOpenSearch)
                 MobileFloatingIconButton(Icons.Filled.Refresh, onClick = onRescan)
-                MobileFloatingIconButton(Icons.Filled.Settings, onClick = onOpenSettings)
+            }
+            Box(Modifier.weight(1f)) {
+                TVThemedFrontend(
+                    retrogradeDb = retrogradeDb,
+                    gameInteractor = gameInteractor,
+                    onOpenSettings = onOpenSettings,
+                    onRescan = onRescan,
+                    onRequestExit = { backDispatcher?.onBackPressed() },
+                )
             }
         }
         return
@@ -220,12 +243,19 @@ private fun MobileFloatingIconButton(
         shape = CircleShape,
         color = Color.Black.copy(alpha = 0.65f),
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
-        modifier = Modifier.size(34.dp).clickable(onClick = onClick),
+        modifier = Modifier.size(48.dp)
+            .then(if (icon == Icons.Filled.Settings) Modifier.mobileOptionsConfirm(onClick) else Modifier)
+            .clickable(onClick = onClick),
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
                 imageVector = icon,
-                contentDescription = null,
+                contentDescription = when (icon) {
+                    Icons.Filled.Settings -> "Opções e configurações"
+                    Icons.Filled.Search -> "Buscar jogos"
+                    Icons.Filled.Refresh -> "Atualizar biblioteca"
+                    else -> null
+                },
                 tint = Color.White,
                 modifier = Modifier.size(18.dp),
             )
@@ -461,7 +491,13 @@ private fun MobilePortraitThemedFrontend(
     val canGoBackTo3D = (theme == FrontendTheme.LOCADORA && locadoraConsoleEntered) ||
         (theme == FrontendTheme.CONSOLE && consoleRoomEntered)
 
-    Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0A0A0E))) {
+    val libraryFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { libraryFocus.requestFocus() }
+    Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0A0A0E))
+        .focusRequester(libraryFocus)
+        .mobileLibrarySettingsShortcut(enabled = multiDiscDialog == null, onOpenSettings = onOpenSettings)
+        .focusable(),
+    ) {
         MobileThemeBackdrop(theme = theme)
 
         Column(
@@ -505,8 +541,8 @@ private fun MobilePortraitThemedFrontend(
                 IconButton(onClick = onRescan) {
                     Icon(Icons.Filled.Refresh, contentDescription = null, tint = Color.White)
                 }
-                IconButton(onClick = onOpenSettings) {
-                    Icon(Icons.Filled.Settings, contentDescription = null, tint = accentColor)
+                IconButton(onClick = onOpenSettings, modifier = Modifier.mobileOptionsConfirm(onOpenSettings)) {
+                    Icon(Icons.Filled.Settings, contentDescription = "Opções e configurações", tint = accentColor)
                 }
             }
 
@@ -703,7 +739,13 @@ private fun MobilePortrait3DConsolePicker(
     onRescan: () -> Unit,
     scene3D: @Composable () -> Unit,
 ) {
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+    val libraryFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { libraryFocus.requestFocus() }
+    Box(modifier = Modifier.fillMaxSize().background(Color.Black)
+        .focusRequester(libraryFocus)
+        .mobileLibrarySettingsShortcut(onOpenSettings = onOpenSettings)
+        .focusable(),
+    ) {
         scene3D()
 
         // Top HUD

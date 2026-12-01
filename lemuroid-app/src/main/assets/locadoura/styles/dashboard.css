@@ -77,15 +77,15 @@ html[data-mode="tv"] button:disabled { opacity: .45; cursor: default; }
 @media (min-width: 800px) {
   #tv-view .tv-stage {
     display: grid;
-    grid-template-columns: minmax(280px, .85fr) minmax(0, 1.4fr);
+    grid-template-columns: minmax(190px, .30fr) minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
     overflow: hidden;
   }
   #tv-view .tv-hero { grid-column: 1; grid-row: 1 / span 2; min-height: 0; align-items: stretch; }
-  #tv-view .tv-hero-inner { min-height: 0; height: 100%; flex-direction: column; align-items: stretch; gap: 12px; padding: 20px; }
+  #tv-view .tv-hero-inner { min-height: 0; height: 100%; flex-direction: column; align-items: stretch; gap: 10px; padding: 16px; }
   #tv-view .tv-hero-info { display: flex; flex-direction: column; min-height: 0; }
   #tv-view .dashboard-game-copy { overflow-y: auto; min-height: 0; flex: 1; padding: 3px; }
-  #tv-view .tv-hero-title { font-size: 24px; }
+  #tv-view .tv-hero-title { font-size: 21px; }
   #tv-view .tv-hero-media { order: -1; align-self: center; flex-shrink: 0; }
   #tv-view .tv-hero-cover { height: 108px; width: 120px; }
   #tv-view .tv-hero-print { display: none !important; }
@@ -94,13 +94,21 @@ html[data-mode="tv"] button:disabled { opacity: .45; cursor: default; }
   #tv-view #tv-hero-secondary-btn { display: none; }
   #tv-view .tv-rail-section { grid-column: 2; grid-row: 1; min-width: 0; }
   #tv-view .tv-rail-section .tv-section-hint { display: none; }
+  #tv-view .tv-rail-section > .tv-section-header { display: none; }
   #tv-view .tv-shelf-section { grid-column: 2; grid-row: 2; min-height: 0; display: flex; flex-direction: column; }
-  #tv-view .tv-game-grid { min-height: 0; overflow-y: auto; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); align-content: start; grid-auto-rows: max-content; flex: 1; }
-  #tv-view .tv-game-card { min-height: 210px; }
+  #tv-view .tv-game-grid { min-height: 0; overflow-y: auto; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 10px; align-content: start; grid-auto-rows: max-content; flex: 1; }
+  #tv-view .tv-game-card { min-height: 168px; padding: 0; }
+  #tv-view .tv-game-thumb-wrap { height: 92px; aspect-ratio: auto; }
+  #tv-view .tv-game-body { padding: 8px; gap: 6px; }
+  #tv-view .tv-game-title { font-size: 14px; min-height: 35px; }
+  #tv-view .tv-status-bar { min-height: 58px; padding-block: 8px; }
+  #tv-view .tv-prompt-bar { min-height: 44px; padding-block: 8px; }
+  #tv-view .tv-prompts-list { gap: 12px; flex-wrap: wrap; }
 }
 
 /* Incremental TV catalogue: controls remain outside the card focus targets. */
-#tv-view .tv-catalog-visibility { align-self: flex-start; flex-shrink: 0; margin-bottom: 8px; }
+#tv-view .tv-shelf-tools { display: flex; align-items: center; gap: 12px; }
+#tv-view .tv-catalog-visibility { align-self: flex-start; flex-shrink: 0; margin: 0; min-height: 34px; padding: 6px 10px; font-size: 12px; }
 #tv-view .tv-catalog-paging { grid-column: 1 / -1; display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; padding: 14px 3px; }
 #tv-view .tv-catalog-empty { grid-column: 1 / -1; padding: 20px; }
 #tv-view .tv-section-count { font-variant-numeric: tabular-nums; }

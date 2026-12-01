@@ -97,6 +97,10 @@ function handleKeyDown(e) {
     case "M":
       action = "menu";
       break;
+    case "h":
+    case "H":
+      action = "toggleDownloaded";
+      break;
     default:
       break;
   }
@@ -131,6 +135,7 @@ function readStandardGamepadActions(gp, settings) {
     if (pressed(5)) active.add("nextTab");
     if (pressed(6)) active.add("library");
     if (pressed(7)) active.add("downloads");
+    if (pressed(8)) active.add("toggleDownloaded");
   }
 
   if (settings.analogAsDpad && Array.isArray(gp.axes) && gp.axes.length >= 2) {
@@ -371,6 +376,7 @@ export function getButtonLabels(style = "xbox") {
   if (effectiveStyle === "playstation") {
     return {
       style: "playstation",
+      filter: { glyph: "Share", label: "Ocultar baixados", svg: shoulderSvg("Share") },
       confirm: { glyph: "✕", label: "Confirmar", svg: pillSvg("✕", "#2979FF", "#A6D4FF") },
       back: { glyph: "○", label: "Voltar", svg: pillSvg("○", "#E03131", "#FFB4B4") },
       menu: { glyph: "□", label: "Menu", svg: pillSvg("□", "#D63384", "#F7A8D0") },
@@ -384,6 +390,7 @@ export function getButtonLabels(style = "xbox") {
   if (effectiveStyle === "nintendo") {
     return {
       style: "nintendo",
+      filter: { glyph: "−", label: "Ocultar baixados", svg: shoulderSvg("−") },
       confirm: { glyph: "B", label: "Confirmar", svg: pillSvg("B", "#E6B400", "#FFE99A", "#1A1400") },
       back: { glyph: "A", label: "Voltar", svg: pillSvg("A", "#E03131", "#FFB4B4") },
       menu: { glyph: "Y", label: "Menu", svg: pillSvg("Y", "#28A745", "#9BF5B0") },
@@ -396,6 +403,7 @@ export function getButtonLabels(style = "xbox") {
   }
   return {
     style: "xbox",
+    filter: { glyph: "View", label: "Ocultar baixados", svg: shoulderSvg("View") },
     confirm: { glyph: "A", label: "Confirmar", svg: pillSvg("A", "#28A745", "#9BF5B0") },
     back: { glyph: "B", label: "Voltar", svg: pillSvg("B", "#E03131", "#FFB4B4") },
     menu: { glyph: "X", label: "Menu", svg: pillSvg("X", "#2979FF", "#A6D4FF") },

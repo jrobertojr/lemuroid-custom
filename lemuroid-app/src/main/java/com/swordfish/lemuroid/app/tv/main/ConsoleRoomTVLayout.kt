@@ -31,6 +31,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -80,6 +82,8 @@ fun ConsoleRoomScreen(
 ) {
     val context = LocalContext.current
     val focusRequester = remember { FocusRequester() }
+    val settingsFocusRequester = remember { FocusRequester() }
+    var settingsFocused by remember { mutableStateOf(false) }
     val safeSelectedIndex =
         if (consoles.isEmpty()) 0 else selectedIndex.coerceIn(0, consoles.lastIndex)
     val selectedConsole = consoles.getOrNull(safeSelectedIndex)
@@ -103,6 +107,11 @@ fun ConsoleRoomScreen(
                 .focusRequester(focusRequester)
                 .focusable()
                 .onPreviewKeyEvent { keyEvent ->
+                    if (settingsFocused) return@onPreviewKeyEvent false
+                    if (keyEvent.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+                        if (keyEvent.type == KeyEventType.KeyDown) settingsFocusRequester.requestFocus()
+                        return@onPreviewKeyEvent true
+                    }
                     val nativeEvent = keyEvent.nativeKeyEvent
                     val keyCode = nativeEvent.keyCode
 
@@ -257,7 +266,7 @@ fun ConsoleRoomScreen(
             modifier =
                 Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = 20.dp, start = 36.dp, end = 36.dp),
+                    .padding(top = 20.dp, start = 36.dp, end = 148.dp),
         )
 
         // Empty shelf notice if no games/consoles found
@@ -282,6 +291,14 @@ fun ConsoleRoomScreen(
                 Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 22.dp, start = 36.dp, end = 36.dp),
+        )
+        TVLibraryOptionsButton(
+            accentColor = activeAccent,
+            focusRequester = settingsFocusRequester,
+            onFocusedChange = { settingsFocused = it },
+            onReturnToLibrary = { focusRequester.requestFocus() },
+            onOpenSettings = onOpenSettings,
+            modifier = Modifier.align(Alignment.TopEnd).padding(top = 20.dp, end = 28.dp),
         )
     }
 }
@@ -318,6 +335,9 @@ private fun ConsoleRoomTopBanner(
                 )
                 Text(
                     text = "QUARTO GAMER 80/90",
+                    modifier = Modifier.weight(1f, fill = false),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     color = RoomHudCream,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.ExtraBold,

@@ -1053,7 +1053,8 @@ class LocadoraWebActivity : AppCompatActivity() {
                 KeyEvent.KEYCODE_BUTTON_R1 -> "nextTab"
                 KeyEvent.KEYCODE_BUTTON_L2 -> "library"
                 KeyEvent.KEYCODE_BUTTON_R2 -> "downloads"
-                KeyEvent.KEYCODE_BUTTON_START -> "menu"
+                KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_MENU -> "menu"
+                KeyEvent.KEYCODE_BUTTON_SELECT -> "toggleDownloaded"
                 KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> "confirm"
                 else -> null
             }
