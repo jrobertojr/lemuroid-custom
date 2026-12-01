@@ -293,7 +293,7 @@ object HubConfigManager {
             indexedObserver = indexedScope.launch {
                 try {
                     retrogradeDb.gameDao().selectBySystemsList(SystemID.entries.map { it.dbname }).collect { games ->
-                        if (boundDatabase === retrogradeDb) indexedCache.replace(games)
+                        if (boundDatabase === retrogradeDb) publishIndexedGames(retrogradeDb, games)
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
@@ -332,7 +332,17 @@ object HubConfigManager {
         val db = checkNotNull(boundDatabase) { "A biblioteca ainda não foi conectada ao banco de dados." }
         bindDatabase(db)
         val games = db.gameDao().selectBySystemsList(SystemID.entries.map { it.dbname }).first()
-        indexedCache.replace(games)
+        publishIndexedGames(db, games)
+    }
+
+    private suspend fun publishIndexedGames(db: RetrogradeDatabase, games: List<com.swordfish.lemuroid.lib.library.db.entity.Game>): List<com.swordfish.lemuroid.lib.library.db.entity.Game> {
+        // Jogar observes Room directly. Remove a row inserted by an older in-flight scan,
+        // not just its cached representation in the Locadora. The SQL timestamp condition
+        // protects a re-download indexed after deletion, even if this emission is stale.
+        indexedCache.staleDeletionCutoffs(games).forEach { (uri, cutoff) ->
+            db.gameDao().deleteStaleByFileUri(uri, cutoff)
+        }
+        return indexedCache.replace(games)
     }
 
     /** Call only after the provider confirmed physical deletion of this exact document URI. */

@@ -44,13 +44,14 @@ export async function refreshStorageStatus() {
     const same = device?.volumeKey && device.volumeKey === destination?.volumeKey;
     element.replaceChildren();
     const first = document.createElement("span");
-    first.textContent = describe(same ? `Dispositivo · destino ${consoleId.toUpperCase()}` : "Dispositivo", device);
+    first.textContent = describe(same ? `Dispositivo / ${consoleId.toUpperCase()}` : "Dispositivo", device);
     element.appendChild(first);
     if (!same) {
       const second = document.createElement("span");
+      second.title = destination?.label || "Pasta de destino";
       second.textContent = result?.configured === false
         ? "Destino: configure a pasta de jogos na Tela Inicial"
-        : describe(`Destino ${consoleId.toUpperCase()}${destination?.label ? ` · ${destination.label}` : ""}`, destination);
+        : describe(`Destino ${consoleId.toUpperCase()}`, destination);
       element.appendChild(second);
     }
     element.dataset.known = String(Boolean(destination?.known));

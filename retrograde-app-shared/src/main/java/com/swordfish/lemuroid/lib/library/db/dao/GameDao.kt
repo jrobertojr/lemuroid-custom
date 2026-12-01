@@ -85,6 +85,9 @@ interface GameDao {
     @Query("DELETE FROM games WHERE fileUri = :fileUri")
     suspend fun deleteByFileUri(fileUri: String): Int
 
+    @Query("DELETE FROM games WHERE fileUri = :fileUri AND lastIndexedAt <= :deletedAtMs")
+    suspend fun deleteStaleByFileUri(fileUri: String, deletedAtMs: Long): Int
+
     @Update
     suspend fun update(game: Game)
 

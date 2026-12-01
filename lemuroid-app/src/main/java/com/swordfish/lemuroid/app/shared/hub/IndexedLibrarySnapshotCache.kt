@@ -24,6 +24,11 @@ internal class IndexedLibrarySnapshotCache {
         return games
     }
 
+    /** Cutoffs are carried into SQL so a later re-download cannot be removed by an old emission. */
+    @Synchronized fun staleDeletionCutoffs(incoming: List<Game>): Map<String, Long> = incoming.mapNotNull { game ->
+        deletedUris[game.fileUri]?.takeIf { game.lastIndexedAt <= it }?.let { game.fileUri to it }
+    }.toMap()
+
     @Synchronized fun markDeleted(fileUri: String, deletedAtMs: Long) {
         if (fileUri.isBlank()) return
         deletedUris[fileUri] = maxOf(deletedUris[fileUri] ?: Long.MIN_VALUE, deletedAtMs)

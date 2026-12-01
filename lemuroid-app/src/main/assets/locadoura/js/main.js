@@ -387,6 +387,7 @@ function findMameClones(game) {
 }
 
 export function openGameModal(consoleId, game) {
+  setStorageConsole(consoleId);
   const modal = document.getElementById("game-modal");
   const titleEl = document.getElementById("game-modal-title");
   const bodyEl = document.getElementById("game-modal-body");
@@ -586,6 +587,7 @@ export function openGameModal(consoleId, game) {
 }
 
 function closeGameModal() {
+  setStorageConsole(currentConsoleId);
   const modal = document.getElementById("game-modal");
   if (!modal || modal.classList.contains("hidden")) return;
   modal.classList.add("hidden");

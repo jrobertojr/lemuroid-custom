@@ -60,7 +60,7 @@ object SafDownloadStorage {
             }
             destinationUri.authority == "com.android.externalstorage.documents" -> {
                 val documentId = runCatching {
-                    if (DocumentsContract.isTreeUri(destinationUri)) DocumentsContract.getTreeDocumentId(destinationUri)
+                    if (destinationUri.pathSegments.firstOrNull() == "tree") DocumentsContract.getTreeDocumentId(destinationUri)
                     else DocumentsContract.getDocumentId(destinationUri)
                 }.getOrNull()
                 val volume = externalVolumeId(destinationUri.authority, documentId)

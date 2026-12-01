@@ -27,6 +27,19 @@ class IndexedLibrarySnapshotCacheTest {
         assertEquals(listOf(downloadedAgain), cache.replace(listOf(downloadedAgain)))
     }
 
+    @Test fun staleDatabaseCleanupUsesExactDeletionCutoffsAndPreservesRedownloads() {
+        val cache = IndexedLibrarySnapshotCache()
+        val deleted = game("content://tree/a", 10)
+        cache.markDeleted(deleted.fileUri, 20)
+        val other = game("content://tree/b", 10)
+        assertEquals(mapOf(deleted.fileUri to 20L), cache.staleDeletionCutoffs(listOf(deleted, other)))
+        assertEquals(mapOf(deleted.fileUri to 20L), cache.staleDeletionCutoffs(listOf(deleted.copy(lastIndexedAt = 20))))
+        val newer = deleted.copy(lastIndexedAt = 21)
+        assertTrue(cache.staleDeletionCutoffs(listOf(newer, other)).isEmpty())
+        cache.replace(listOf(newer))
+        assertTrue(cache.staleDeletionCutoffs(listOf(deleted)).isEmpty())
+    }
+
     @Test fun aFailureWithoutAnAuthoritativeEmissionPreservesReadinessAndPreviousSnapshot() {
         val cache = IndexedLibrarySnapshotCache()
         assertFalse(cache.loaded)
