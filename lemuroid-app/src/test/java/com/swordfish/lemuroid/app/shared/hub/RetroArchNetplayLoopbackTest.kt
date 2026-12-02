@@ -774,4 +774,322 @@ class RetroArchNetplayLoopbackTest {
             serverThread.join(1_000L)
         }
     }
+
+    @Test
+    fun externalWin64HostTransfersPortableSnesSavestateWithoutPlatformDisconnectAndPreservesSequentialInputFrames() {
+        val expectedState = ByteArray(2048) { idx -> ((idx * 13 + 5) and 0xFF).toByte() }
+        val receivedState = AtomicReference<ByteArray?>(null)
+        val stateAppliedLatch = CountDownLatch(1)
+        val receivedFrames = CopyOnWriteArrayList<Int>()
+        val serverFailure = AtomicReference<Throwable?>(null)
+        val stopServer = AtomicBoolean(false)
+
+        fun buildNetplayContainer(raw: ByteArray): ByteArray {
+            val aligned = (raw.size + 7) and 7.inv()
+            val bos = ByteArrayOutputStream(24 + aligned)
+            bos.write(byteArrayOf('N'.code.toByte(), 'E'.code.toByte(), 'T'.code.toByte(), 'P'.code.toByte(), 'L'.code.toByte(), 'A'.code.toByte(), 'Y'.code.toByte(), 1))
+            bos.write(byteArrayOf('M'.code.toByte(), 'E'.code.toByte(), 'M'.code.toByte(), ' '.code.toByte()))
+            bos.write(raw.size and 0xFF)
+            bos.write((raw.size ushr 8) and 0xFF)
+            bos.write((raw.size ushr 16) and 0xFF)
+            bos.write((raw.size ushr 24) and 0xFF)
+            bos.write(raw)
+            repeat(aligned - raw.size) { bos.write(0) }
+            bos.write(byteArrayOf('E'.code.toByte(), 'N'.code.toByte(), 'D'.code.toByte(), ' '.code.toByte(), 0, 0, 0, 0))
+            return bos.toByteArray()
+        }
+
+        fun deflateZlib(data: ByteArray): ByteArray {
+            val deflater = java.util.zip.Deflater()
+            deflater.setInput(data)
+            deflater.finish()
+            val bos = ByteArrayOutputStream()
+            val buf = ByteArray(4096)
+            while (!deflater.finished()) {
+                val n = deflater.deflate(buf)
+                if (n > 0) bos.write(buf, 0, n) else break
+            }
+            deflater.end()
+            return bos.toByteArray()
+        }
+
+        fun encodeFixedCString(text: String, len: Int): ByteArray {
+            val out = ByteArray(len)
+            val bytes = text.toByteArray(Charsets.UTF_8)
+            System.arraycopy(bytes, 0, out, 0, bytes.size.coerceAtMost(len - 1))
+            return out
+        }
+
+        val server = ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"))
+        val serverThread =
+            Thread {
+                val sock = try { server.accept() } catch (_: Exception) { return@Thread }
+                try {
+                    sock.tcpNoDelay = true
+                    sock.soTimeout = 4_000
+                    val input = DataInputStream(BufferedInputStream(sock.getInputStream()))
+                    val output = DataOutputStream(BufferedOutputStream(sock.getOutputStream()))
+
+                    val cHeader = IntArray(6) { input.readInt() }
+                    assertEquals(0x52414E50, cHeader[0])
+                    // Host is Windows 64-bit (LLP64: sizeof(size_t)=8, sizeof(long)=4) — differs from Android LP64 & ARM32.
+                    val win64PlatformMagic = (8 shl 15) or 4
+                    output.writeInt(0x52414E50)
+                    output.writeInt(win64PlatformMagic)
+                    output.writeInt(1) // ZLIB
+                    output.writeInt(0) // no password
+                    output.writeInt(8) // protocol v8
+                    output.writeInt(0x00000001) // Official RetroArch impl magic
+                    output.flush()
+
+                    // NICK
+                    assertEquals(0x0020, input.readInt())
+                    input.readFully(ByteArray(input.readInt()))
+                    output.writeInt(0x0020)
+                    output.writeInt(32)
+                    output.write(encodeFixedCString("Win64Host", 32))
+                    output.flush()
+
+                    // INFO
+                    output.writeInt(0x0022)
+                    output.writeInt(4 + 32 + 32)
+                    output.writeInt(0xDEADBEEF.toInt())
+                    output.write(encodeFixedCString("Snes9x", 32))
+                    output.write(encodeFixedCString("1.63", 32))
+                    output.flush()
+                    assertEquals(0x0022, input.readInt())
+                    input.readFully(ByteArray(input.readInt()))
+
+                    // SYNC + protocol v6+ settings
+                    val syncPayloadSize = 8 + (16 * 4) + 16 + (16 * 4) + 32
+                    output.writeInt(0x0023)
+                    output.writeInt(syncPayloadSize)
+                    output.writeInt(100)
+                    output.writeInt(1)
+                    for (i in 0 until 16) output.writeInt(if (i < 2) 1 else 0)
+                    output.write(ByteArray(16))
+                    for (i in 0 until 16) output.writeInt(if (i == 0) 1 else 0)
+                    output.write(encodeFixedCString("ClientP2", 32))
+                    output.writeInt(0x2000) // CMD_SETTING_ALLOW_PAUSING
+                    output.writeInt(4)
+                    output.writeInt(1)
+                    output.writeInt(0x2001) // CMD_SETTING_INPUT_LATENCY_FRAMES
+                    output.writeInt(8)
+                    output.writeInt(1)
+                    output.writeInt(3)
+                    output.flush()
+
+                    var sentSavestate = false
+                    while (!stopServer.get()) {
+                        val cmd = try { input.readInt() } catch (_: Exception) { break }
+                        val size = input.readInt()
+                        val payload = ByteArray(size).also { if (size > 0) input.readFully(it) }
+                        when (cmd) {
+                            0x0025 -> { // CMD_PLAY -> grant port 1 at frame 100
+                                val modeBits = (1 shl 31) or (1 shl 30) or 1
+                                output.writeInt(0x0026)
+                                output.writeInt(12 + 16 + 32)
+                                output.writeInt(100)
+                                output.writeInt(modeBits)
+                                output.writeInt(1 shl 1)
+                                output.write(ByteArray(16))
+                                output.write(encodeFixedCString("ClientP2", 32))
+                                output.flush()
+                            }
+                            0x0003 -> { // CMD_INPUT: strictly consecutive starting at 100
+                                val frame = DataInputStream(payload.inputStream()).readInt()
+                                assertEquals("Savestate frame must NOT cause a gap in client CMD_INPUT", 100 + receivedFrames.size, frame)
+                                receivedFrames += frame
+                                if (!sentSavestate && receivedFrames.size == 2) {
+                                    sentSavestate = true
+                                    val container = buildNetplayContainer(expectedState)
+                                    val compressed = deflateZlib(container)
+                                    output.writeInt(0x0042) // CMD_LOAD_SAVESTATE at frame 120 (ahead of client!)
+                                    output.writeInt(8 + compressed.size)
+                                    output.writeInt(120)
+                                    output.writeInt(container.size)
+                                    output.write(compressed)
+                                    output.flush()
+                                }
+                            }
+                            0x0002 -> break
+                        }
+                    }
+                } catch (t: Throwable) {
+                    if (!stopServer.get()) serverFailure.set(t)
+                } finally {
+                    runCatching { sock.close() }
+                }
+            }.apply {
+                isDaemon = true
+                start()
+            }
+
+        val client =
+            MultiplayerNetplaySession(
+                config = clientConfig(port = server.localPort, consoleId = "snes", coreName = "Snes9x"),
+                onStatusNotice = {},
+                onRemoteKeyEvent = { _, _, _ -> },
+                onRemoteMotionEvent = { _, _, _, _ -> },
+                onRequestSerializeState = { null },
+                onApplyRemoteState = { bytes ->
+                    receivedState.set(bytes)
+                    stateAppliedLatch.countDown()
+                },
+            )
+
+        try {
+            client.start()
+            assertTrue("Client should connect to Win64 RetroArch host", awaitUntil { client.isPeerConnected && client.isPlayingLocally })
+            repeat(12) {
+                client.onEmulatorFrameRendered()
+                Thread.sleep(20L)
+            }
+            assertTrue("Portable SNES savestate from Win64 host must be applied", stateAppliedLatch.await(4, TimeUnit.SECONDS))
+            assertArrayEquals(expectedState, receivedState.get())
+            assertTrue("Client must stay connected after Win64 savestate", client.isPeerConnected && client.isPlayingLocally)
+            assertTrue("Client must continue sending sequential INPUT frames after savestate", awaitUntil { receivedFrames.size >= 8 })
+            serverFailure.get()?.let { throw AssertionError("Strict Win64 RetroArch host rejected client", it) }
+        } finally {
+            stopServer.set(true)
+            client.close()
+            runCatching { server.close() }
+            serverThread.join(1_000L)
+        }
+    }
+
+    @Test
+    fun externalHostRejectsSavestateWhenEndiannessMismatches() {
+        val applied = AtomicBoolean(false)
+        val notices = CopyOnWriteArrayList<String>()
+        val stopServer = AtomicBoolean(false)
+
+        fun encodeFixedCString(text: String, len: Int): ByteArray {
+            val out = ByteArray(len)
+            val bytes = text.toByteArray(Charsets.UTF_8)
+            System.arraycopy(bytes, 0, out, 0, bytes.size.coerceAtMost(len - 1))
+            return out
+        }
+
+        val server = ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"))
+        val serverThread =
+            Thread {
+                val sock = try { server.accept() } catch (_: Exception) { return@Thread }
+                try {
+                    sock.tcpNoDelay = true
+                    sock.soTimeout = 4_000
+                    val input = DataInputStream(BufferedInputStream(sock.getInputStream()))
+                    val output = DataOutputStream(BufferedOutputStream(sock.getOutputStream()))
+
+                    IntArray(6) { input.readInt() }
+                    val bigEndianMagic = (1 shl 30) or (8 shl 15) or 8
+                    output.writeInt(0x52414E50)
+                    output.writeInt(bigEndianMagic)
+                    output.writeInt(0) // uncompressed
+                    output.writeInt(0)
+                    output.writeInt(8)
+                    output.writeInt(0x00000001)
+                    output.flush()
+
+                    input.readInt(); input.readFully(ByteArray(input.readInt()))
+                    output.writeInt(0x0020); output.writeInt(32); output.write(encodeFixedCString("BigEndianHost", 32)); output.flush()
+
+                    output.writeInt(0x0022); output.writeInt(68); output.writeInt(0xDEADBEEF.toInt())
+                    output.write(encodeFixedCString("Snes9x", 32)); output.write(encodeFixedCString("1.63", 32)); output.flush()
+                    input.readInt(); input.readFully(ByteArray(input.readInt()))
+
+                    val syncPayloadSize = 8 + (16 * 4) + 16 + (16 * 4) + 32
+                    output.writeInt(0x0023); output.writeInt(syncPayloadSize)
+                    output.writeInt(1); output.writeInt(1)
+                    for (i in 0 until 16) output.writeInt(if (i < 2) 1 else 0)
+                    output.write(ByteArray(16))
+                    for (i in 0 until 16) output.writeInt(if (i == 0) 1 else 0)
+                    output.write(encodeFixedCString("ClientP2", 32))
+                    // Immediately send uncompressed savestate from big-endian host
+                    output.writeInt(0x0042)
+                    output.writeInt(8 + 16)
+                    output.writeInt(1)
+                    output.writeInt(16)
+                    output.write(ByteArray(16) { 0x55 })
+                    output.flush()
+                    Thread.sleep(500L)
+                } catch (_: Throwable) {
+                } finally {
+                    runCatching { sock.close() }
+                }
+            }.apply {
+                isDaemon = true
+                start()
+            }
+
+        val client =
+            MultiplayerNetplaySession(
+                config = clientConfig(port = server.localPort, consoleId = "snes", coreName = "Snes9x"),
+                onStatusNotice = { notices += it },
+                onRemoteKeyEvent = { _, _, _ -> },
+                onRemoteMotionEvent = { _, _, _, _ -> },
+                onRequestSerializeState = { null },
+                onApplyRemoteState = { applied.set(true) },
+            )
+
+        try {
+            client.start()
+            assertTrue("Big-endian savestate must trigger disconnect", awaitUntil { notices.any { it.contains("incompatível") } })
+            assertTrue("Client must disconnect after endianness mismatch", awaitUntil { !client.isPeerConnected })
+            assertFalse("Big-endian savestate must never be applied", applied.get())
+        } finally {
+            stopServer.set(true)
+            client.close()
+            runCatching { server.close() }
+            serverThread.join(1_000L)
+        }
+    }
+
+    @Test
+    fun retroArchPlayerChat0x1000RelaysMessagesBetweenHostAndClient() {
+        val hostNotices = CopyOnWriteArrayList<String>()
+        val clientNotices = CopyOnWriteArrayList<String>()
+        val host =
+            MultiplayerNetplaySession(
+                config = hostConfig(supportsSavestateSync = false),
+                onStatusNotice = { hostNotices += it },
+                onRemoteKeyEvent = { _, _, _ -> },
+                onRemoteMotionEvent = { _, _, _, _ -> },
+                onRequestSerializeState = { null },
+                onApplyRemoteState = {},
+            )
+        var client: MultiplayerNetplaySession? = null
+        try {
+            host.start()
+            assertTrue("Host failed to bind port", awaitUntil { host.boundPort > 0 })
+            client =
+                MultiplayerNetplaySession(
+                    config = clientConfig(port = host.boundPort, displayName = "ClientP2"),
+                    onStatusNotice = { clientNotices += it },
+                    onRemoteKeyEvent = { _, _, _ -> },
+                    onRemoteMotionEvent = { _, _, _, _ -> },
+                    onRequestSerializeState = { null },
+                    onApplyRemoteState = {},
+                )
+            client.start()
+            assertTrue("Client did not connect", awaitUntil { client.isPeerConnected && client.isPlayingLocally })
+
+            host.sendChatMessage("Bem-vindo!")
+            assertTrue(
+                "Client must receive host CMD_PLAYER_CHAT",
+                awaitUntil { client.chatMessages.value.any { it.sender == "HostP1" && it.text == "Bem-vindo!" } },
+            )
+            assertTrue("Client notice must surface incoming chat", clientNotices.any { "Bem-vindo!" in it })
+
+            client.sendChatMessage("Bora jogar!")
+            assertTrue(
+                "Host must receive client CMD_PLAYER_CHAT",
+                awaitUntil { host.chatMessages.value.any { it.sender == "ClientP2" && it.text == "Bora jogar!" } },
+            )
+            assertTrue("Host notice must surface incoming chat", hostNotices.any { "Bora jogar!" in it })
+        } finally {
+            client?.close()
+            host.close()
+        }
+    }
 }

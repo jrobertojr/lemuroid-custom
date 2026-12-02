@@ -244,6 +244,7 @@ fun MultiplayerHubScreen(
     var showNicknameModal by remember { mutableStateOf(false) }
     var showCreateOptionsModal by remember { mutableStateOf(false) }
     var showNavigationMenu by remember { mutableStateOf(false) }
+    var activePreGameChatTarget by remember { mutableStateOf<PreGameChatTarget?>(null) }
 
     val availableRoomConsoles =
         remember(rooms) {
@@ -376,7 +377,9 @@ fun MultiplayerHubScreen(
             pendingDownloadRoom != null ||
             showDirectIpModal ||
             showNicknameModal ||
-            showCreateOptionsModal || showNavigationMenu
+            showCreateOptionsModal ||
+            showNavigationMenu ||
+            activePreGameChatTarget != null
 
     val currentAnyModalOpen by rememberUpdatedState(anyModalOpen)
     val focusRequester = remember { FocusRequester() }
@@ -904,6 +907,47 @@ fun MultiplayerHubScreen(
         FrontendSoundEngine.playNavigate(context, activeTheme)
     }
 
+    fun openPreGameServerChat() {
+        val selectedRoom = filteredRooms.getOrNull(selectedRowIndex)
+        val kailleraRoom =
+            selectedRoom?.takeIf { it.protocol == MultiplayerProtocol.KAILLERA }
+                ?: filteredRooms.firstOrNull { it.protocol == MultiplayerProtocol.KAILLERA }
+                ?: rooms.firstOrNull { it.protocol == MultiplayerProtocol.KAILLERA }
+        if (kailleraRoom != null) {
+            val srvLabel = kailleraRoom.hostName.substringAfter("•", "").trim().ifBlank { kailleraRoom.ip }
+            activePreGameChatTarget =
+                PreGameChatTarget(
+                    host = kailleraRoom.ip,
+                    port = kailleraRoom.port,
+                    serverLabel = srvLabel,
+                    roomToJoin = selectedRoom?.takeIf { it.protocol == MultiplayerProtocol.KAILLERA },
+                )
+            FrontendSoundEngine.playConfirm(context, activeTheme)
+            return
+        }
+        if (activeServer.isKailleraPreset()) {
+            statusBanner = "Conectando ao chat do servidor Kaillera..."
+            scope.launch {
+                val servers = KailleraDirectoryClient.fetchPublicServers()
+                val best = KailleraDirectoryClient.pickBestHostServer(servers)
+                if (best != null) {
+                    statusBanner = null
+                    activePreGameChatTarget =
+                        PreGameChatTarget(
+                            host = best.host,
+                            port = best.port,
+                            serverLabel = best.name,
+                            roomToJoin = null,
+                        )
+                } else {
+                    statusBanner = "Nenhum servidor Kaillera disponível para chat no momento."
+                }
+            }
+            return
+        }
+        statusBanner = "Chat pré-jogo disponível nos servidores Kaillera. No RetroArch o chat funciona dentro da partida."
+    }
+
     Box(
         modifier =
             modifier
@@ -957,6 +1001,7 @@ fun MultiplayerHubScreen(
                             KeyEvent.KEYCODE_BUTTON_L2,
                             KeyEvent.KEYCODE_BUTTON_R2,
                             KeyEvent.KEYCODE_BUTTON_START,
+                            KeyEvent.KEYCODE_BUTTON_SELECT,
                             KeyEvent.KEYCODE_MENU,
                             -> true
                             else -> false
@@ -1037,6 +1082,10 @@ fun MultiplayerHubScreen(
                         }
                         KeyEvent.KEYCODE_BUTTON_START -> {
                             showNicknameModal = true
+                            true
+                        }
+                        KeyEvent.KEYCODE_BUTTON_SELECT -> {
+                            openPreGameServerChat()
                             true
                         }
                         KeyEvent.KEYCODE_MENU -> {
@@ -1123,6 +1172,7 @@ fun MultiplayerHubScreen(
                     },
                     onRestoreDefaults = { restoreDefaultServer() },
                     onRefreshRooms = { refreshRooms() },
+                    onOpenServerChat = { openPreGameServerChat() },
                 )
             } else {
                 MultiplayerMobileTouchLayout(
@@ -1170,6 +1220,7 @@ fun MultiplayerHubScreen(
                     onActivateServer = { chooseServer(it) },
                     onRestoreDefaults = { restoreDefaultServer() },
                     onRefreshRooms = { refreshRooms() },
+                    onOpenServerChat = { openPreGameServerChat() },
                 )
             }
         }
@@ -1199,6 +1250,22 @@ fun MultiplayerHubScreen(
                     handleSelectRoom(room, providedPassword = password)
                 },
                 onDismiss = { pendingPasswordRoom = null },
+            )
+        }
+
+        // FULL-SCREEN PRE-GAME CONSOLE CHAT (Kaillera / EmuLinker-K 0x07 Lobby Chat)
+        activePreGameChatTarget?.let { target ->
+            MultiplayerChatScreen(
+                target = target,
+                playerDisplayName = playerDisplayName,
+                activeTheme = activeTheme,
+                visuals = visuals,
+                isTvMode = isTvMode,
+                onBack = { activePreGameChatTarget = null },
+                onProceedToGame = { room ->
+                    activePreGameChatTarget = null
+                    handleSelectRoom(room)
+                },
             )
         }
 
@@ -1387,6 +1454,7 @@ private fun MultiplayerTvConsoleLayout(
     onMeasurePresetPings: () -> Unit,
     onRestoreDefaults: () -> Unit,
     onRefreshRooms: () -> Unit,
+    onOpenServerChat: () -> Unit,
 ) {
     val inspectorScroll = rememberScrollState()
     LaunchedEffect(activeTab, selectedRowIndex) { inspectorScroll.scrollTo(0) }
@@ -1562,6 +1630,15 @@ private fun MultiplayerTvConsoleLayout(
                             visuals = visuals,
                             onClick = onRefreshRooms,
                         )
+                        if (activeServer.isKailleraPreset()) {
+                            ConsoleShortcutChip(
+                                glyph = GamepadGlyph.SELECT,
+                                label = "Chat do Servidor",
+                                highlighted = true,
+                                visuals = visuals,
+                                onClick = onOpenServerChat,
+                            )
+                        }
                     }
 
                     MultiplayerTab.CREATE -> {
@@ -2205,6 +2282,7 @@ private fun MultiplayerMobileTouchLayout(
     onOpenDirectIpModal: () -> Unit,
     onRestoreDefaults: () -> Unit,
     onRefreshRooms: () -> Unit,
+    onOpenServerChat: () -> Unit,
 ) {
     var expandedRoomId by remember(activeServer) { mutableStateOf<String?>(null) }
     var showFilters by remember { mutableStateOf(false) }
@@ -2247,6 +2325,9 @@ private fun MultiplayerMobileTouchLayout(
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ModalActionButton("Trocar servidor", false, accent = visuals.accent, onClick = { onChangeTab(MultiplayerTab.SERVER_SETTINGS) })
             ModalActionButton("Conectar por IP", false, accent = visuals.accent, onClick = onOpenDirectIpModal)
+            if (activeServer.isKailleraPreset()) {
+                ModalActionButton("Chat", true, accent = visuals.accent, onClick = onOpenServerChat)
+            }
         }
 
         Column(

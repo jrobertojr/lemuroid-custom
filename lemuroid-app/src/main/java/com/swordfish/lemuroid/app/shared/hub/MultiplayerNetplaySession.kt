@@ -292,6 +292,34 @@ class MultiplayerNetplaySession(
         )
     override val hudState: StateFlow<NetplayHudState> = _hudState.asStateFlow()
 
+    private val chatIdCounter = AtomicLong(1L)
+    private val _chatMessages = MutableStateFlow<List<MultiplayerChatMessage>>(emptyList())
+    override val chatMessages: StateFlow<List<MultiplayerChatMessage>> = _chatMessages.asStateFlow()
+
+    private fun appendChatMessage(
+        sender: String,
+        text: String,
+        isSystem: Boolean = false,
+        notifyUi: Boolean = true,
+    ) {
+        val cleanText = text.trim()
+        if (cleanText.isEmpty()) return
+        val cleanSender = sender.trim().ifBlank { "Jogador" }
+        val isSelf = !isSystem && cleanSender.equals(config.hostDisplayName, ignoreCase = true)
+        val entry =
+            MultiplayerChatMessage(
+                id = chatIdCounter.getAndIncrement(),
+                sender = cleanSender,
+                text = cleanText,
+                isSystem = isSystem,
+                isSelf = isSelf,
+            )
+        _chatMessages.value = (_chatMessages.value + entry).takeLast(120)
+        if (notifyUi && !isSystem && !isSelf) {
+            onStatusNotice("💬 $cleanSender: $cleanText")
+        }
+    }
+
     override fun start() {
         if (config.isHost) {
             startPublicAndLanHost()
@@ -306,8 +334,25 @@ class MultiplayerNetplaySession(
         onStatusNotice(message)
     }
 
-    private fun canTransferBinaryState(peerPlatformMagic: Int): Boolean =
-        config.supportsSavestateSync && peerPlatformMagic == localPlatformMagic
+    private fun canTransferBinaryState(peerPlatformMagic: Int): Boolean {
+        if (!config.supportsSavestateSync) return false
+        val sameEndian = (peerPlatformMagic and PLATFORM_MAGIC_ENDIAN_BIT) == (localPlatformMagic and PLATFORM_MAGIC_ENDIAN_BIT)
+        if (!sameEndian) return false
+        // Official RetroArch (netplay_frontend.c:1325-1349) only requires exact platform magic
+        // when a core has platform-dependent serialization; portable 8/16-bit & arcade cores
+        // exchange little-endian savestates freely between Win64 (LLP64), Android/Linux (LP64) and ARM32.
+        // Core-level incompatibility is still caught honestly by unserializeSafely() returning false.
+        if (isPlatformDependentStateSystem(config.consoleId)) {
+            return peerPlatformMagic == localPlatformMagic
+        }
+        return true
+    }
+
+    private fun isPlatformDependentStateSystem(consoleId: String): Boolean =
+        when (consoleId.lowercase(Locale.ROOT)) {
+            "n64", "psp", "dc", "n3ds", "dos", "saturn" -> true
+            else -> false
+        }
 
     private fun isVideoGamePeerConnected(): Boolean =
         if (config.isHost) {
@@ -1142,6 +1187,26 @@ class MultiplayerNetplaySession(
                 CMD_RESET -> {
                     Timber.d("MultiplayerNetplay: Ignoring CMD_RESET from non-host peer %d", peer.clientNum)
                 }
+                CMD_PLAYER_CHAT -> {
+                    if (payload.isNotEmpty() && payload.size <= CHAT_MAX_BYTES) {
+                        val msg = String(payload, Charsets.UTF_8).trimEnd('\u0000').trim()
+                        if (msg.isNotEmpty()) {
+                            appendChatMessage(sender = peer.nick, text = msg, isSystem = false)
+                            val nickBytes = encodeCString(peer.nick, NICK_LEN)
+                            val msgBytes = msg.toByteArray(Charsets.UTF_8).let {
+                                if (it.size > CHAT_MAX_BYTES) it.copyOf(CHAT_MAX_BYTES) else it
+                            }
+                            for (target in peers.values) {
+                                writePeerPacket(target) {
+                                    writeInt(CMD_PLAYER_CHAT)
+                                    writeInt(NICK_LEN + msgBytes.size)
+                                    write(nickBytes)
+                                    write(msgBytes)
+                                }
+                            }
+                        }
+                    }
+                }
                 else -> Unit
             }
         }
@@ -1376,6 +1441,7 @@ class MultiplayerNetplaySession(
         var udpRecvJob: Job? = null
         var udpKeepaliveJob: Job? = null
         var hostPlatformMagic = 0
+        var serverRequiredPassword = false
         var handshakeStage = "connect"
         val socket = Socket()
         try {
@@ -1473,6 +1539,7 @@ class MultiplayerNetplaySession(
                     emitStatusNotice("Esta sala exige senha. Volte e informe a senha.")
                     return false
                 }
+                serverRequiredPassword = true
                 handshakeStage = "password"
                 val hashHex = computePasswordHashHex(serverSalt, config.roomPassword)
                 writeClientPacket(output) {
@@ -1487,6 +1554,10 @@ class MultiplayerNetplaySession(
             val hInfoSize = input.readInt()
             if (hInfoCmd == CMD_NAK || hInfoCmd == BANNED_MAGIC) {
                 emitStatusNotice("Senha incorreta ou acesso recusado pela sala.")
+                return false
+            }
+            if (hInfoCmd == CMD_INFO && hInfoSize == 0) {
+                emitStatusNotice("O host ainda não carregou o jogo na sala. Jogando localmente.")
                 return false
             }
             if (hInfoCmd != CMD_INFO || hInfoSize != 4 + NICK_LEN + NICK_LEN) {
@@ -1691,10 +1762,15 @@ class MultiplayerNetplaySession(
             Timber.w(e, "RetroArch client EOF at stage=%s (hostPlatform=0x%08X)", handshakeStage, hostPlatformMagic)
             if (!closed.get()) {
                 emitStatusNotice(
-                    if (isPeerConnected) {
-                        "Conexão com a sala encerrada. Continuando localmente."
-                    } else {
-                        "Sala encerrou a conexão ($handshakeStage). Jogando localmente."
+                    when {
+                        isPeerConnected ->
+                            "Conexão com a sala encerrada. Continuando localmente."
+                        handshakeStage == "info" && serverRequiredPassword ->
+                            "Senha incorreta ou recusada pela sala. Jogando localmente."
+                        handshakeStage == "sync" ->
+                            "Sala encerrou antes da sincronização (núcleo/versão ou ping acima do limite). Jogando localmente."
+                        else ->
+                            "Sala encerrou a conexão ($handshakeStage). Jogando localmente."
                     },
                 )
             }
@@ -1964,7 +2040,12 @@ class MultiplayerNetplaySession(
                             val frame = readBeInt(payload, 0)
                             val expectedRawSize = readBeInt(payload, 4)
                             hostFrame.updateWithCas { maxOf(it, frame) }
-                            clientSendFrame.updateWithCas { maxOf(it, frame) }
+                            // Official RetroArch hosts enforce strict sequential client INPUT frames
+                            // (read_frame_count[client_num]) and immediately NAK any gap. Never jump
+                            // clientSendFrame forward once we are already playing.
+                            if (!clientIsPlaying) {
+                                clientSendFrame.updateWithCas { maxOf(it, frame) }
+                            }
                             val stateData = payload.copyOfRange(8, payload.size)
                             val inflated: ByteArray? =
                                 if (peerUsesZlib && expectedRawSize > 0) {
@@ -1996,6 +2077,29 @@ class MultiplayerNetplaySession(
                             }
                             updateHudState()
                         }
+                    }
+                }
+                CMD_PLAYER_CHAT -> {
+                    if (payload.size > NICK_LEN) {
+                        val sender = decodeCString(payload.copyOfRange(0, NICK_LEN)).ifBlank { remoteNick }
+                        val msg = String(payload, NICK_LEN, payload.size - NICK_LEN, Charsets.UTF_8).trimEnd('\u0000').trim()
+                        if (msg.isNotEmpty()) {
+                            appendChatMessage(sender = sender, text = msg, isSystem = false)
+                        }
+                    }
+                }
+                CMD_SETTING_ALLOW_PAUSING -> {
+                    if (payload.size >= 4) {
+                        Timber.d("MultiplayerNetplay: Host allow_pausing=%d", readBeInt(payload, 0))
+                    }
+                }
+                CMD_SETTING_INPUT_LATENCY_FRAMES -> {
+                    if (payload.size >= 8) {
+                        Timber.d(
+                            "MultiplayerNetplay: Host input_latency_frames=%d..%d",
+                            readBeInt(payload, 0),
+                            readBeInt(payload, 4),
+                        )
                     }
                 }
                 else -> Unit
@@ -2237,10 +2341,13 @@ class MultiplayerNetplaySession(
         if (closed.get() || !isPeerConnected || !clientIsPlaying || isRemotePaused || isVideoGameLockstepActive) return
         val out = clientOutputStream ?: return
         val currentHost = hostFrame.get()
+        // RetroArch NAKs gaps in INPUT frame numbers (netplay_frontend.c:6263).
+        // Pace 1 frame per rendered frame (bursting up to 4 consecutive frames when catching up)
+        // with up to +12 frames of rollback headroom, well below RetroArch's 60-frame stall limit.
         val targetMax = currentHost + 12
-        // RetroArch NAKs gaps in INPUT frame numbers. Catch up in bounded consecutive
-        // bursts instead of jumping our counter when a host packet arrives ahead.
-        repeat(4) {
+        val behind = (currentHost - clientSendFrame.get()).coerceAtLeast(0)
+        val burst = if (behind > 0) (behind + 1).coerceAtMost(4) else 1
+        repeat(burst) {
             if (clientSendFrame.get() > targetMax) return
             sendSequentialClientInput(out)
         }
@@ -2298,11 +2405,13 @@ class MultiplayerNetplaySession(
             scope.launch { activateHostLockstepSession(forceReset = true) }
         }
         submitTx {
+            val resetFrame = hostFrame.get()
             for (peer in peers.values) {
                 if (!hasPlayingVgPeer || peer.peerImplMagic != IMPL_MAGIC) {
                     writePeerPacket(peer) {
                         writeInt(CMD_RESET)
-                        writeInt(0)
+                        writeInt(4)
+                        writeInt(resetFrame)
                     }
                 }
             }
@@ -2348,6 +2457,39 @@ class MultiplayerNetplaySession(
                     writeInt(CMD_PLAY)
                     writeInt(4)
                     writeInt(0)
+                }
+            }
+        }
+    }
+
+    override fun sendChatMessage(text: String) {
+        if (closed.get() || !isPeerConnected) return
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        val msgBytes =
+            clean.toByteArray(Charsets.UTF_8).let { raw ->
+                if (raw.size > CHAT_MAX_BYTES) raw.copyOf(CHAT_MAX_BYTES) else raw
+            }
+        if (config.isHost) {
+            appendChatMessage(sender = config.hostDisplayName, text = clean, isSystem = false, notifyUi = false)
+            val nickBytes = encodeCString(config.hostDisplayName, NICK_LEN)
+            submitTx {
+                for (peer in peers.values) {
+                    writePeerPacket(peer) {
+                        writeInt(CMD_PLAYER_CHAT)
+                        writeInt(NICK_LEN + msgBytes.size)
+                        write(nickBytes)
+                        write(msgBytes)
+                    }
+                }
+            }
+        } else {
+            val out = clientOutputStream ?: return
+            submitTx {
+                writeClientPacket(out) {
+                    writeInt(CMD_PLAYER_CHAT)
+                    writeInt(msgBytes.size)
+                    write(msgBytes)
                 }
             }
         }
@@ -2792,10 +2934,12 @@ class MultiplayerNetplaySession(
         val base = deviceType and 0xFF
         val hasAnalogFlag = (deviceType and NETPLAY_DEVICE_ANALOG_JOYPAD_FLAG) != 0
         return when {
+            base == 0 -> 0
             base == RETRO_DEVICE_ANALOG || hasAnalogFlag -> 3
             base == RETRO_DEVICE_MOUSE || base == RETRO_DEVICE_LIGHTGUN -> 2
             base == RETRO_DEVICE_KEYBOARD -> 5
-            else -> 1
+            base == RETRO_DEVICE_JOYPAD -> 1
+            else -> 0
         }
     }
 
@@ -2897,6 +3041,9 @@ class MultiplayerNetplaySession(
         val byCore =
             when {
                 lower.isEmpty() || lower == consoleId.lowercase(Locale.ROOT) -> null
+                "snes9x 2002" in lower || "snes9x2002" in lower -> "Snes9x 2002"
+                "snes9x 2005" in lower || "snes9x2005" in lower -> "Snes9x 2005"
+                "snes9x 2010" in lower || "snes9x2010" in lower -> "Snes9x 2010"
                 "snes9x" in lower -> "Snes9x"
                 "bsnes" in lower -> "bsnes"
                 "mesen-s" in lower || "mesen_s" in lower -> "Mesen-S"
@@ -3007,6 +3154,7 @@ class MultiplayerNetplaySession(
         private const val PLATFORM_MAGIC_32 = (4 shl 15) or 4
         private const val PLATFORM_MAGIC_WIN64 = (8 shl 15) or 4
         private const val PLATFORM_MAGIC_LP64 = (8 shl 15) or 8
+        private const val PLATFORM_MAGIC_ENDIAN_BIT = 1 shl 30
         private const val IMPL_MAGIC = 0x00001918
 
         private const val NICK_LEN = 32
@@ -3039,9 +3187,13 @@ class MultiplayerNetplaySession(
         private const val CMD_RESUME = 0x0044
         private const val CMD_STALL = 0x0045
         private const val CMD_RESET = 0x0046
+        private const val CMD_PLAYER_CHAT = 0x1000
+        private const val CHAT_MAX_BYTES = 95
         private const val CMD_PING_REQUEST = 0x1100
         private const val CMD_PING_RESPONSE = 0x1101
         private const val CMD_VG_LOCKSTEP_SYNC = 0x1102
+        private const val CMD_SETTING_ALLOW_PAUSING = 0x2000
+        private const val CMD_SETTING_INPUT_LATENCY_FRAMES = 0x2001
 
         private const val SYNC_BIT_PAUSED = 1 shl 31
         private const val MODE_BIT_YOU = 1 shl 31

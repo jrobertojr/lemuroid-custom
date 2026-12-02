@@ -496,4 +496,450 @@ class KailleraProtocolTest {
             gameThread.join(1_000L)
         }
     }
+
+    @Test
+    fun queryServerRoomsAggregatesMultiChunkServerStatusAndSendsValidQuitRequest() {
+        val serverSock = DatagramSocket(0, InetAddress.getByName("127.0.0.1"))
+        serverSock.soTimeout = 300
+        val stopServer = AtomicBoolean(false)
+        val receivedQuitBody = AtomicReference<ByteArray?>(null)
+        val serverSeq = AtomicInteger(0)
+
+        fun sendFromServer(addr: InetAddress, port: Int, msgId: Int, body: ByteArray) {
+            val bundle = KailleraWire.encodeBundle(listOf(KailleraMsg(serverSeq.getAndIncrement(), msgId, body)))
+            serverSock.send(DatagramPacket(bundle, bundle.size, addr, port))
+        }
+
+        val worker =
+            Thread {
+                val buf = ByteArray(4096)
+                val seen = HashSet<Int>()
+                while (!stopServer.get()) {
+                    try {
+                        val pkt = DatagramPacket(buf, buf.size)
+                        serverSock.receive(pkt)
+                        val text = String(pkt.data, 0, pkt.length, Charsets.ISO_8859_1)
+                        if (text.startsWith("HELLO0.83")) {
+                            val reply = "HELLOD00D${serverSock.localPort}\u0000".toByteArray(Charsets.ISO_8859_1)
+                            serverSock.send(DatagramPacket(reply, reply.size, pkt.address, pkt.port))
+                            continue
+                        }
+                        for (m in KailleraWire.decodeBundle(pkt.data, pkt.length)) {
+                            if (!seen.add(m.seq)) continue
+                            when (m.id) {
+                                0x03 -> {
+                                    val ack = ByteBuffer.allocate(17).order(ByteOrder.LITTLE_ENDIAN)
+                                        .put(0.toByte()).putInt(0).putInt(1).putInt(2).putInt(3).array()
+                                    sendFromServer(pkt.address, pkt.port, 0x05, ack)
+                                }
+                                0x06 -> {
+                                    // Chunk 1: 1 user, 0 games (exactly how EmuLinker-K ACKAction splits ServerStatus)
+                                    val chunk1 = ByteArrayOutputStream().apply {
+                                        write(0)
+                                        write(ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putInt(1).putInt(0).array())
+                                        write("LobbyUser\u0000".toByteArray(Charsets.ISO_8859_1))
+                                        write(ByteArray(8))
+                                    }.toByteArray()
+                                    sendFromServer(pkt.address, pkt.port, 0x04, chunk1)
+
+                                    // Chunk 2: 0 users, 2 games
+                                    val chunk2 = ByteArrayOutputStream().apply {
+                                        write(0)
+                                        write(ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putInt(0).putInt(2).array())
+                                        write("Street Fighter III\u0000".toByteArray(Charsets.ISO_8859_1))
+                                        write(ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(101).array())
+                                        write("VideoGame 1.17\u0000".toByteArray(Charsets.ISO_8859_1))
+                                        write("HostA\u0000".toByteArray(Charsets.ISO_8859_1))
+                                        write("1/2\u0000".toByteArray(Charsets.ISO_8859_1))
+                                        write(0)
+                                        write("Metal Slug X\u0000".toByteArray(Charsets.ISO_8859_1))
+                                        write(ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(102).array())
+                                        write("MAME32k\u0000".toByteArray(Charsets.ISO_8859_1))
+                                        write("HostB\u0000".toByteArray(Charsets.ISO_8859_1))
+                                        write("1/2\u0000".toByteArray(Charsets.ISO_8859_1))
+                                        write(0)
+                                    }.toByteArray()
+                                    sendFromServer(pkt.address, pkt.port, 0x04, chunk2)
+
+                                    // Post-status info message
+                                    val info = "server\u0000Welcome!\u0000".toByteArray(Charsets.ISO_8859_1)
+                                    sendFromServer(pkt.address, pkt.port, 0x17, info)
+                                }
+                                0x01 -> {
+                                    receivedQuitBody.set(m.body)
+                                }
+                            }
+                        }
+                    } catch (_: SocketTimeoutException) {
+                        continue
+                    } catch (_: Exception) {
+                        break
+                    }
+                }
+            }.apply {
+                isDaemon = true
+                start()
+            }
+
+        try {
+            val srv = KailleraServerInfo("EmuLinker-K BR", "127.0.0.1", serverSock.localPort, "5/50", 2, "0.86", "Brazil")
+            val rooms = KailleraDirectoryClient.queryServerRooms(srv)
+            assertEquals("Must aggregate games across all split 0x04 chunks", 2, rooms.size)
+            assertEquals(setOf(101, 102), rooms.map { it.kailleraGameId }.toSet())
+
+            assertTrue("Must send valid 0x01 QuitRequest after draining ServerStatus", awaitUntil { receivedQuitBody.get() != null })
+            val quit = receivedQuitBody.get()!!
+            assertTrue("QuitRequest body must be >= 3 bytes", quit.size >= 3)
+            assertEquals(0, quit[0].toInt() and 0xFF)
+            assertEquals("EmuLinker-K requires userId=0xFFFF in QuitRequest", 0xFF, quit[1].toInt() and 0xFF)
+            assertEquals("EmuLinker-K requires userId=0xFFFF in QuitRequest", 0xFF, quit[2].toInt() and 0xFF)
+        } finally {
+            stopServer.set(true)
+            runCatching { serverSock.close() }
+            worker.join(1_000L)
+        }
+    }
+
+    @Test
+    fun sessionWaitsForAllReady0x15BeforeSendingGameDataAndAdoptsServerFrameDelay() {
+        val serverSock = DatagramSocket(0, InetAddress.getByName("127.0.0.1"))
+        serverSock.soTimeout = 200
+        val stopServer = AtomicBoolean(false)
+        val readyReceived = AtomicBoolean(false)
+        val allowAllReady = AtomicBoolean(false)
+        val gameDataCountBeforeAllReady = AtomicInteger(0)
+        val gameDataCountAfterAllReady = AtomicInteger(0)
+        val serverSeq = AtomicInteger(0)
+        val clientAddrRef = AtomicReference<InetAddress?>(null)
+        val clientPortRef = AtomicInteger(0)
+
+        fun sendFromServer(addr: InetAddress, port: Int, msgId: Int, body: ByteArray) {
+            val bundle = KailleraWire.encodeBundle(listOf(KailleraMsg(serverSeq.getAndIncrement(), msgId, body)))
+            serverSock.send(DatagramPacket(bundle, bundle.size, addr, port))
+        }
+
+        val worker =
+            Thread {
+                val buf = ByteArray(4096)
+                val seen = HashSet<Int>()
+                var allReadySent = false
+                while (!stopServer.get()) {
+                    if (readyReceived.get() && allowAllReady.get() && !allReadySent) {
+                        val addr = clientAddrRef.get()
+                        val port = clientPortRef.get()
+                        if (addr != null && port > 0) {
+                            allReadySent = true
+                            sendFromServer(addr, port, 0x15, byteArrayOf(0)) // Server ALL_READY
+                        }
+                    }
+                    try {
+                        val pkt = DatagramPacket(buf, buf.size)
+                        serverSock.receive(pkt)
+                        val text = String(pkt.data, 0, pkt.length, Charsets.ISO_8859_1)
+                        if (text.startsWith("HELLO0.83")) {
+                            val reply = "HELLOD00D${serverSock.localPort}\u0000".toByteArray(Charsets.ISO_8859_1)
+                            serverSock.send(DatagramPacket(reply, reply.size, pkt.address, pkt.port))
+                            continue
+                        }
+                        clientAddrRef.set(pkt.address)
+                        clientPortRef.set(pkt.port)
+                        for (m in KailleraWire.decodeBundle(pkt.data, pkt.length)) {
+                            if (!seen.add(m.seq)) continue
+                            when (m.id) {
+                                0x03 -> {
+                                    val ack = ByteBuffer.allocate(17).order(ByteOrder.LITTLE_ENDIAN)
+                                        .put(0.toByte()).putInt(0).putInt(1).putInt(2).putInt(3).array()
+                                    sendFromServer(pkt.address, pkt.port, 0x05, ack)
+                                }
+                                0x06 -> {
+                                    val status = ByteBuffer.allocate(9).order(ByteOrder.LITTLE_ENDIAN)
+                                        .put(0.toByte()).putInt(0).putInt(0).array()
+                                    sendFromServer(pkt.address, pkt.port, 0x04, status)
+                                }
+                                0x0C -> {
+                                    // Immediately start game with server frameDelay=4, playerNum=2, totalPlayers=2
+                                    val startBody = byteArrayOf(0, 4, 0, 2, 2)
+                                    sendFromServer(pkt.address, pkt.port, 0x11, startBody)
+                                }
+                                0x15 -> {
+                                    readyReceived.set(true)
+                                }
+                                0x12, 0x13 -> {
+                                    if (!allReadySent) {
+                                        gameDataCountBeforeAllReady.incrementAndGet()
+                                    } else {
+                                        gameDataCountAfterAllReady.incrementAndGet()
+                                    }
+                                }
+                            }
+                        }
+                    } catch (_: SocketTimeoutException) {
+                        continue
+                    } catch (_: Exception) {
+                        break
+                    }
+                }
+            }.apply {
+                isDaemon = true
+                start()
+            }
+
+        val session =
+            KailleraNetplaySession(
+                config =
+                    MultiplayerSessionConfig(
+                        isHost = false,
+                        protocol = MultiplayerProtocol.KAILLERA,
+                        hostIp = "127.0.0.1",
+                        port = serverSock.localPort,
+                        kailleraGameId = 7,
+                        hostDisplayName = "ClientP2",
+                        gameTitle = "KOF 98",
+                    ),
+                onStatusNotice = {},
+                onRemoteKeyEvent = { _, _, _ -> },
+            )
+
+        try {
+            session.start()
+            assertTrue("Client should send 0x15 READY_TO_PLAY after START_GAME", awaitUntil { readyReceived.get() })
+            assertEquals("Client must adopt server frameDelay from START_GAME", 4, session.hudState.value.delayFrames)
+            assertEquals(1, session.localPortIndex)
+
+            // Drive frames while server has NOT sent 0x15 ALL_READY yet
+            repeat(8) {
+                session.onEmulatorFrameRendered()
+                Thread.sleep(20L)
+            }
+            assertEquals("Must NOT send GAME_DATA before server 0x15 ALL_READY", 0, gameDataCountBeforeAllReady.get())
+
+            // Release server 0x15 ALL_READY -> gameplay begins
+            allowAllReady.set(true)
+            assertTrue(
+                "Client must begin sending GAME_DATA after server 0x15 ALL_READY",
+                awaitUntil {
+                    session.onEmulatorFrameRendered()
+                    gameDataCountAfterAllReady.get() > 0
+                },
+            )
+        } finally {
+            session.close()
+            stopServer.set(true)
+            runCatching { serverSock.close() }
+            worker.join(1_000L)
+        }
+    }
+
+    @Test
+    fun joinGameDenialViaInfoAndQuitGameNotificationTerminatesCleanly() {
+        val serverSock = DatagramSocket(0, InetAddress.getByName("127.0.0.1"))
+        serverSock.soTimeout = 200
+        val stopServer = AtomicBoolean(false)
+        val serverSeq = AtomicInteger(0)
+        val statuses = CopyOnWriteArrayList<String>()
+
+        fun sendFromServer(addr: InetAddress, port: Int, msgId: Int, body: ByteArray) {
+            val bundle = KailleraWire.encodeBundle(listOf(KailleraMsg(serverSeq.getAndIncrement(), msgId, body)))
+            serverSock.send(DatagramPacket(bundle, bundle.size, addr, port))
+        }
+
+        val worker =
+            Thread {
+                val buf = ByteArray(4096)
+                val seen = HashSet<Int>()
+                while (!stopServer.get()) {
+                    try {
+                        val pkt = DatagramPacket(buf, buf.size)
+                        serverSock.receive(pkt)
+                        val text = String(pkt.data, 0, pkt.length, Charsets.ISO_8859_1)
+                        if (text.startsWith("HELLO0.83")) {
+                            val reply = "HELLOD00D${serverSock.localPort}\u0000".toByteArray(Charsets.ISO_8859_1)
+                            serverSock.send(DatagramPacket(reply, reply.size, pkt.address, pkt.port))
+                            continue
+                        }
+                        for (m in KailleraWire.decodeBundle(pkt.data, pkt.length)) {
+                            if (!seen.add(m.seq)) continue
+                            when (m.id) {
+                                0x03 -> {
+                                    val ack = ByteBuffer.allocate(17).order(ByteOrder.LITTLE_ENDIAN)
+                                        .put(0.toByte()).putInt(0).putInt(1).putInt(2).putInt(3).array()
+                                    sendFromServer(pkt.address, pkt.port, 0x05, ack)
+                                }
+                                0x06 -> {
+                                    val status = ByteBuffer.allocate(9).order(ByteOrder.LITTLE_ENDIAN)
+                                        .put(0.toByte()).putInt(0).putInt(0).array()
+                                    sendFromServer(pkt.address, pkt.port, 0x04, status)
+                                }
+                                0x0C -> {
+                                    // EmuLinker-K JoinGameAction denial: 0x17 InfoMessage + 0x0B QuitGameNotification
+                                    val info = "server\u0000Join Game Denied: Game is full\u0000".toByteArray(Charsets.ISO_8859_1)
+                                    sendFromServer(pkt.address, pkt.port, 0x17, info)
+                                    val quitGame = "ClientDenied\u0000".toByteArray(Charsets.ISO_8859_1) + byteArrayOf(1, 0)
+                                    sendFromServer(pkt.address, pkt.port, 0x0B, quitGame)
+                                }
+                            }
+                        }
+                    } catch (_: SocketTimeoutException) {
+                        continue
+                    } catch (_: Exception) {
+                        break
+                    }
+                }
+            }.apply {
+                isDaemon = true
+                start()
+            }
+
+        val session =
+            KailleraNetplaySession(
+                config =
+                    MultiplayerSessionConfig(
+                        isHost = false,
+                        protocol = MultiplayerProtocol.KAILLERA,
+                        hostIp = "127.0.0.1",
+                        port = serverSock.localPort,
+                        kailleraGameId = 99,
+                        hostDisplayName = "ClientDenied",
+                        gameTitle = "KOF 98",
+                    ),
+                onStatusNotice = { statuses += it },
+                onRemoteKeyEvent = { _, _, _ -> },
+            )
+
+        try {
+            session.start()
+            assertTrue(
+                "JoinGame denial must surface translated server reason and terminate",
+                awaitUntil { statuses.any { "cheia" in it } && !session.isConnecting && !session.isPeerConnected },
+            )
+            assertTrue(
+                "In-progress denial must translate cleanly to Portuguese",
+                KailleraNetplaySession.translateServerReason("Join Game Denied: You may not join a game in-progress!")
+                    .contains("em andamento", ignoreCase = true),
+            )
+        } finally {
+            session.close()
+            stopServer.set(true)
+            runCatching { serverSock.close() }
+            worker.join(1_000L)
+        }
+    }
+
+    @Test
+    fun parseServerStatusMarksOnlyWaitingStatusZeroAsConnectable() {
+        val body =
+            ByteArrayOutputStream().apply {
+                write(0)
+                write(ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putInt(0).putInt(3).array())
+                fun writeGame(name: String, id: Int, status: Int) {
+                    write("$name\u0000".toByteArray(Charsets.ISO_8859_1))
+                    write(ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(id).array())
+                    write("MAME32k\u0000".toByteArray(Charsets.ISO_8859_1))
+                    write("Host\u0000".toByteArray(Charsets.ISO_8859_1))
+                    write("1/2\u0000".toByteArray(Charsets.ISO_8859_1))
+                    write(status)
+                }
+                writeGame("Waiting Room", 1, 0)
+                writeGame("Playing Room", 2, 1)
+                writeGame("Netsync Room", 3, 2)
+            }.toByteArray()
+
+        val srv = KailleraServerInfo("Test", "1.2.3.4", 27888, "3/20", 3, "0.86", "Brazil")
+        val rooms = KailleraDirectoryClient.parseServerStatusGames(body, srv, pingMs = 25)
+        assertEquals(3, rooms.size)
+        assertTrue("Waiting (status=0) must be connectable", rooms.first { it.kailleraGameId == 1 }.connectable)
+        assertFalse("Playing (status=1) must NOT be connectable", rooms.first { it.kailleraGameId == 2 }.connectable)
+        assertFalse("Netsync (status=2) must NOT be connectable", rooms.first { it.kailleraGameId == 3 }.connectable)
+    }
+
+    @Test
+    fun kailleraLobbyChatClientExchangesGlobalChat0x07AndSendsValidQuitOnClose() {
+        val serverSock = DatagramSocket(0, InetAddress.getByName("127.0.0.1"))
+        serverSock.soTimeout = 200
+        val stopServer = AtomicBoolean(false)
+        val receivedChatText = AtomicReference<String?>(null)
+        val receivedQuitBody = AtomicReference<ByteArray?>(null)
+        val serverSeq = AtomicInteger(0)
+
+        fun sendFromServer(addr: InetAddress, port: Int, msgId: Int, body: ByteArray) {
+            val bundle = KailleraWire.encodeBundle(listOf(KailleraMsg(serverSeq.getAndIncrement(), msgId, body)))
+            serverSock.send(DatagramPacket(bundle, bundle.size, addr, port))
+        }
+
+        val worker =
+            Thread {
+                val buf = ByteArray(4096)
+                val seen = HashSet<Int>()
+                while (!stopServer.get()) {
+                    try {
+                        val pkt = DatagramPacket(buf, buf.size)
+                        serverSock.receive(pkt)
+                        val text = String(pkt.data, 0, pkt.length, Charsets.ISO_8859_1)
+                        if (text.startsWith("HELLO0.83")) {
+                            val reply = "HELLOD00D${serverSock.localPort}\u0000".toByteArray(Charsets.ISO_8859_1)
+                            serverSock.send(DatagramPacket(reply, reply.size, pkt.address, pkt.port))
+                            continue
+                        }
+                        for (m in KailleraWire.decodeBundle(pkt.data, pkt.length)) {
+                            if (!seen.add(m.seq)) continue
+                            when (m.id) {
+                                0x03 -> {
+                                    val ack = ByteBuffer.allocate(17).order(ByteOrder.LITTLE_ENDIAN)
+                                        .put(0.toByte()).putInt(0).putInt(1).putInt(2).putInt(3).array()
+                                    sendFromServer(pkt.address, pkt.port, 0x05, ack)
+                                }
+                                0x06 -> {
+                                    val status = ByteBuffer.allocate(9).order(ByteOrder.LITTLE_ENDIAN)
+                                        .put(0.toByte()).putInt(0).putInt(0).array()
+                                    sendFromServer(pkt.address, pkt.port, 0x04, status)
+                                    val incoming = "RivalBR\u0000Bora KOF 98?\u0000".toByteArray(Charsets.ISO_8859_1)
+                                    sendFromServer(pkt.address, pkt.port, 0x07, incoming)
+                                }
+                                0x07 -> {
+                                    val (_, afterEmpty) = KailleraWire.readZStr(m.body, 0)
+                                    val msg = KailleraWire.readZStr(m.body, afterEmpty).first
+                                    receivedChatText.set(msg)
+                                    val echo = "ChatTester\u0000$msg\u0000".toByteArray(Charsets.ISO_8859_1)
+                                    sendFromServer(pkt.address, pkt.port, 0x07, echo)
+                                }
+                                0x01 -> receivedQuitBody.set(m.body)
+                            }
+                        }
+                    } catch (_: SocketTimeoutException) {
+                        continue
+                    } catch (_: Exception) {
+                        break
+                    }
+                }
+            }.apply {
+                isDaemon = true
+                start()
+            }
+
+        val chat = KailleraLobbyChatClient("127.0.0.1", serverSock.localPort, "ChatTester", "Servidor BR")
+        try {
+            chat.start()
+            assertTrue("Lobby chat must connect", awaitUntil { chat.isConnected.value })
+            assertTrue(
+                "Lobby chat must receive incoming 0x07 messages",
+                awaitUntil { chat.messages.value.any { it.sender == "RivalBR" && it.text == "Bora KOF 98?" } },
+            )
+            chat.sendGlobalChat("Bora jogar!")
+            assertTrue("Server must receive sent 0x07 chat", awaitUntil { receivedChatText.get() == "Bora jogar!" })
+            assertTrue(
+                "Client must display echoed own chat message",
+                awaitUntil { chat.messages.value.any { it.isSelf && it.text == "Bora jogar!" } },
+            )
+            chat.close()
+            assertTrue("close() must send valid 0xFFFF QuitRequest", awaitUntil { receivedQuitBody.get() != null })
+            val quit = receivedQuitBody.get()!!
+            assertEquals(0xFF, quit[1].toInt() and 0xFF)
+            assertEquals(0xFF, quit[2].toInt() and 0xFF)
+        } finally {
+            chat.close()
+            stopServer.set(true)
+            runCatching { serverSock.close() }
+            worker.join(1_000L)
+        }
+    }
 }

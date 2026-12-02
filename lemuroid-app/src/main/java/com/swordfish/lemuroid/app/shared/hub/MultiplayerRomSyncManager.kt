@@ -479,14 +479,18 @@ object MultiplayerRomSyncManager {
 
     /** A relay address without its session is not a direct game server. */
     fun connectionTargetForRoom(room: MultiplayerRoom): MultiplayerRoomConnectionTarget? {
+        fun isRoutableHost(host: String): Boolean {
+            val h = host.trim()
+            return h.isNotBlank() && h != "0.0.0.0" && h != "::"
+        }
         if (room.protocol == MultiplayerProtocol.RETROARCH && (room.hostMethod == 3 || room.mitmSession.isNotBlank())) {
-            return if (room.mitmSession.isNotBlank() && room.mitmIp.isNotBlank() && room.mitmPort in 1..65535) {
+            return if (room.mitmSession.isNotBlank() && isRoutableHost(room.mitmIp) && room.mitmPort in 1..65535) {
                 MultiplayerRoomConnectionTarget(room.mitmIp.trim(), room.mitmPort, usesRelay = true)
             } else {
                 null
             }
         }
-        return if (room.connectable && room.ip.isNotBlank() && room.port in 1..65535) {
+        return if (room.connectable && isRoutableHost(room.ip) && room.port in 1..65535) {
             MultiplayerRoomConnectionTarget(room.ip.trim(), room.port, usesRelay = false)
         } else {
             null

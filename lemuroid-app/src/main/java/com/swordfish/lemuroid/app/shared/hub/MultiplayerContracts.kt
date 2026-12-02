@@ -31,6 +31,15 @@ enum class NetplayRole {
     SPECTATOR,
 }
 
+data class MultiplayerChatMessage(
+    val id: Long,
+    val sender: String,
+    val text: String,
+    val timestampMs: Long = System.currentTimeMillis(),
+    val isSystem: Boolean = false,
+    val isSelf: Boolean = false,
+)
+
 data class NetplayHudState(
     val protocol: MultiplayerProtocol = MultiplayerProtocol.RETROARCH,
     val role: NetplayRole = NetplayRole.HOST,
@@ -86,6 +95,11 @@ interface NetplaySessionHandle {
     fun requestResync()
 
     fun requestToggleSpectatorOrPlay()
+
+    fun sendChatMessage(text: String) = Unit
+
+    val chatMessages: StateFlow<List<MultiplayerChatMessage>>
+        get() = kotlinx.coroutines.flow.MutableStateFlow(emptyList())
 }
 
 data class MultiplayerSessionConfig(
