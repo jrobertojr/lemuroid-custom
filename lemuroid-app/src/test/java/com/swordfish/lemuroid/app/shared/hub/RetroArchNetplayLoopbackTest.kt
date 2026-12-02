@@ -776,7 +776,7 @@ class RetroArchNetplayLoopbackTest {
     }
 
     @Test
-    fun externalWin64HostTransfersPortableSnesSavestateWithoutPlatformDisconnectAndPreservesSequentialInputFrames() {
+    fun externalCompatibleHostSavestatePreservesSequentialInputFrames() {
         val expectedState = ByteArray(2048) { idx -> ((idx * 13 + 5) and 0xFF).toByte() }
         val receivedState = AtomicReference<ByteArray?>(null)
         val stateAppliedLatch = CountDownLatch(1)
@@ -832,10 +832,10 @@ class RetroArchNetplayLoopbackTest {
 
                     val cHeader = IntArray(6) { input.readInt() }
                     assertEquals(0x52414E50, cHeader[0])
-                    // Host is Windows 64-bit (LLP64: sizeof(size_t)=8, sizeof(long)=4) — differs from Android LP64 & ARM32.
-                    val win64PlatformMagic = (8 shl 15) or 4
+                    // The fake host advertises the actual client platform; this is a protocol test, not a core portability claim.
+                    val hostPlatformMagic = cHeader[1]
                     output.writeInt(0x52414E50)
-                    output.writeInt(win64PlatformMagic)
+                    output.writeInt(hostPlatformMagic)
                     output.writeInt(1) // ZLIB
                     output.writeInt(0) // no password
                     output.writeInt(8) // protocol v8
@@ -847,7 +847,7 @@ class RetroArchNetplayLoopbackTest {
                     input.readFully(ByteArray(input.readInt()))
                     output.writeInt(0x0020)
                     output.writeInt(32)
-                    output.write(encodeFixedCString("Win64Host", 32))
+                    output.write(encodeFixedCString("CompatibleHost", 32))
                     output.flush()
 
                     // INFO
@@ -940,16 +940,16 @@ class RetroArchNetplayLoopbackTest {
 
         try {
             client.start()
-            assertTrue("Client should connect to Win64 RetroArch host", awaitUntil { client.isPeerConnected && client.isPlayingLocally })
+            assertTrue("Client should connect to compatible RetroArch host", awaitUntil { client.isPeerConnected && client.isPlayingLocally })
             repeat(12) {
                 client.onEmulatorFrameRendered()
                 Thread.sleep(20L)
             }
-            assertTrue("Portable SNES savestate from Win64 host must be applied", stateAppliedLatch.await(4, TimeUnit.SECONDS))
+            assertTrue("Compatible-platform savestate must be applied", stateAppliedLatch.await(4, TimeUnit.SECONDS))
             assertArrayEquals(expectedState, receivedState.get())
-            assertTrue("Client must stay connected after Win64 savestate", client.isPeerConnected && client.isPlayingLocally)
+            assertTrue("Client must stay connected after compatible savestate", client.isPeerConnected && client.isPlayingLocally)
             assertTrue("Client must continue sending sequential INPUT frames after savestate", awaitUntil { receivedFrames.size >= 8 })
-            serverFailure.get()?.let { throw AssertionError("Strict Win64 RetroArch host rejected client", it) }
+            serverFailure.get()?.let { throw AssertionError("Strict compatible RetroArch host rejected client", it) }
         } finally {
             stopServer.set(true)
             client.close()
@@ -959,7 +959,7 @@ class RetroArchNetplayLoopbackTest {
     }
 
     @Test
-    fun externalHostRejectsSavestateWhenEndiannessMismatches() {
+    fun externalHostRejectsSavestateWhenPlatformSizesMismatch() {
         val applied = AtomicBoolean(false)
         val notices = CopyOnWriteArrayList<String>()
         val stopServer = AtomicBoolean(false)
@@ -981,10 +981,13 @@ class RetroArchNetplayLoopbackTest {
                     val input = DataInputStream(BufferedInputStream(sock.getInputStream()))
                     val output = DataOutputStream(BufferedOutputStream(sock.getOutputStream()))
 
-                    IntArray(6) { input.readInt() }
-                    val bigEndianMagic = (1 shl 30) or (8 shl 15) or 8
+                    val clientHeader = IntArray(6) { input.readInt() }
+                    // Preserve byte order but change sizeof(long): same endian is not enough.
+                    val localLongSize = clientHeader[1] and 0x7FFF
+                    val otherLongSize = if (localLongSize == 8) 4 else 8
+                    val incompatiblePlatformMagic = (clientHeader[1] and 0x7FFF.inv()) or otherLongSize
                     output.writeInt(0x52414E50)
-                    output.writeInt(bigEndianMagic)
+                    output.writeInt(incompatiblePlatformMagic)
                     output.writeInt(0) // uncompressed
                     output.writeInt(0)
                     output.writeInt(8)
@@ -992,7 +995,7 @@ class RetroArchNetplayLoopbackTest {
                     output.flush()
 
                     input.readInt(); input.readFully(ByteArray(input.readInt()))
-                    output.writeInt(0x0020); output.writeInt(32); output.write(encodeFixedCString("BigEndianHost", 32)); output.flush()
+                    output.writeInt(0x0020); output.writeInt(32); output.write(encodeFixedCString("IncompatibleHost", 32)); output.flush()
 
                     output.writeInt(0x0022); output.writeInt(68); output.writeInt(0xDEADBEEF.toInt())
                     output.write(encodeFixedCString("Snes9x", 32)); output.write(encodeFixedCString("1.63", 32)); output.flush()
@@ -1005,7 +1008,7 @@ class RetroArchNetplayLoopbackTest {
                     output.write(ByteArray(16))
                     for (i in 0 until 16) output.writeInt(if (i == 0) 1 else 0)
                     output.write(encodeFixedCString("ClientP2", 32))
-                    // Immediately send uncompressed savestate from big-endian host
+                    // Immediately send uncompressed savestate from incompatible-platform host
                     output.writeInt(0x0042)
                     output.writeInt(8 + 16)
                     output.writeInt(1)
@@ -1034,9 +1037,9 @@ class RetroArchNetplayLoopbackTest {
 
         try {
             client.start()
-            assertTrue("Big-endian savestate must trigger disconnect", awaitUntil { notices.any { it.contains("incompatível") } })
-            assertTrue("Client must disconnect after endianness mismatch", awaitUntil { !client.isPeerConnected })
-            assertFalse("Big-endian savestate must never be applied", applied.get())
+            assertTrue("Incompatible-platform savestate must trigger disconnect", awaitUntil { notices.any { it.contains("incompatível") } })
+            assertTrue("Client must disconnect after platform size mismatch", awaitUntil { !client.isPeerConnected })
+            assertFalse("Incompatible-platform savestate must never be applied", applied.get())
         } finally {
             stopServer.set(true)
             client.close()

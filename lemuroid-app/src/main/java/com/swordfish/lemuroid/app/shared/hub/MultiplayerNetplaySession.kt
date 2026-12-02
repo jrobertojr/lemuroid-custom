@@ -334,25 +334,10 @@ class MultiplayerNetplaySession(
         onStatusNotice(message)
     }
 
-    private fun canTransferBinaryState(peerPlatformMagic: Int): Boolean {
-        if (!config.supportsSavestateSync) return false
-        val sameEndian = (peerPlatformMagic and PLATFORM_MAGIC_ENDIAN_BIT) == (localPlatformMagic and PLATFORM_MAGIC_ENDIAN_BIT)
-        if (!sameEndian) return false
-        // Official RetroArch (netplay_frontend.c:1325-1349) only requires exact platform magic
-        // when a core has platform-dependent serialization; portable 8/16-bit & arcade cores
-        // exchange little-endian savestates freely between Win64 (LLP64), Android/Linux (LP64) and ARM32.
-        // Core-level incompatibility is still caught honestly by unserializeSafely() returning false.
-        if (isPlatformDependentStateSystem(config.consoleId)) {
-            return peerPlatformMagic == localPlatformMagic
-        }
-        return true
-    }
-
-    private fun isPlatformDependentStateSystem(consoleId: String): Boolean =
-        when (consoleId.lowercase(Locale.ROOT)) {
-            "n64", "psp", "dc", "n3ds", "dos", "saturn" -> true
-            else -> false
-        }
+    private fun canTransferBinaryState(peerPlatformMagic: Int): Boolean =
+        // LibretroDroid does not expose per-core serialization quirks. A console name
+        // cannot establish portability; keep the real platform identity requirement.
+        config.supportsSavestateSync && peerPlatformMagic == localPlatformMagic
 
     private fun isVideoGamePeerConnected(): Boolean =
         if (config.isHost) {
@@ -3154,7 +3139,6 @@ class MultiplayerNetplaySession(
         private const val PLATFORM_MAGIC_32 = (4 shl 15) or 4
         private const val PLATFORM_MAGIC_WIN64 = (8 shl 15) or 4
         private const val PLATFORM_MAGIC_LP64 = (8 shl 15) or 8
-        private const val PLATFORM_MAGIC_ENDIAN_BIT = 1 shl 30
         private const val IMPL_MAGIC = 0x00001918
 
         private const val NICK_LEN = 32

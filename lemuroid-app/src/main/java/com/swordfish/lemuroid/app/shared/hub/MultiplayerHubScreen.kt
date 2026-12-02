@@ -1,6 +1,7 @@
 package com.swordfish.lemuroid.app.shared.hub
 
 import android.view.KeyEvent
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -101,6 +102,8 @@ import com.swordfish.lemuroid.app.mobile.shared.compose.ui.GamepadHintBar
 import com.swordfish.lemuroid.app.mobile.shared.compose.ui.GeneratedThemeBackdrop
 import com.swordfish.lemuroid.app.shared.ui.FrontendSoundEngine
 import com.swordfish.lemuroid.lib.library.db.entity.Game
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -395,6 +398,22 @@ fun MultiplayerHubScreen(
     var presetPingJob by remember { mutableStateOf<Job?>(null) }
     var catalogJob by remember { mutableStateOf<Job?>(null) }
     var downloadJob by remember { mutableStateOf<Job?>(null) }
+    var chatLookupJob by remember { mutableStateOf<Job?>(null) }
+    var pendingChatLookup by remember { mutableStateOf<Any?>(null) }
+    var listFocusRequest by remember { mutableIntStateOf(0) }
+    val actionPress = remember { BackKeyPressTracker() }
+
+    fun cancelChatLookup() {
+        if (pendingChatLookup != null && statusBanner == "Consultando chat do servidor Kaillera...") statusBanner = null
+        pendingChatLookup = null
+        chatLookupJob?.cancel()
+        chatLookupJob = null
+    }
+
+    LaunchedEffect(anyModalOpen, activeTab, activeServer, selectedRowIndex) {
+        cancelChatLookup()
+        actionPress.reset()
+    }
 
     LaunchedEffect(anyModalOpen, activeTab, activeServer) {
         if (pendingJoinIntent != null && (anyModalOpen || activeTab != MultiplayerTab.ROOMS || activeServer != pendingJoinServer)) {
@@ -403,7 +422,7 @@ fun MultiplayerHubScreen(
         }
     }
 
-    LaunchedEffect(anyModalOpen, activeTab) {
+    LaunchedEffect(anyModalOpen, activeTab, activeServer, listFocusRequest) {
         if (!anyModalOpen && isTvMode) {
             withFrameNanos { }
             if (currentAnyModalOpen) return@LaunchedEffect
@@ -425,6 +444,8 @@ fun MultiplayerHubScreen(
                     presetPingJob?.cancel()
                     catalogJob?.cancel()
                     downloadJob?.cancel()
+                    cancelChatLookup()
+                    actionPress.reset()
                     isLoadingRooms = false
                     isMeasuringRoomPings = false
                     isMeasuringPresetPings = false
@@ -445,6 +466,7 @@ fun MultiplayerHubScreen(
             presetPingJob?.cancel()
             catalogJob?.cancel()
             downloadJob?.cancel()
+            cancelChatLookup()
         }
     }
 
@@ -481,14 +503,9 @@ fun MultiplayerHubScreen(
                     val distinctRooms = list.distinctBy { it.id }
                     rooms = distinctRooms
                     selectedRowIndex = 0
-                    if (isTvMode && restoreListFocusAfterRefresh && distinctRooms.isNotEmpty() && !currentAnyModalOpen) {
-                        scope.launch {
-                            withFrameNanos { }
-                            if (!currentAnyModalOpen && activeServer == requestedServer && (rootHasFocus || listHasFocus)) {
-                                runCatching { selectedListFocusRequester.requestFocus() }
-                            }
-                        }
-                    }
+                    if (isTvMode && restoreListFocusAfterRefresh && !currentAnyModalOpen &&
+                        activeTab == MultiplayerTab.ROOMS && (rootHasFocus || listHasFocus)
+                    ) listFocusRequest++
                     val preSeeded =
                         distinctRooms.mapNotNull { r -> r.pingMs?.let { r.id to it } }.toMap()
                     roomPings = preSeeded
@@ -533,7 +550,6 @@ fun MultiplayerHubScreen(
         }
         selectedRowIndex = 0
         listState.scrollToItem(0)
-        runCatching { focusRequester.requestFocus() }
     }
 
     val currentItemCount =
@@ -719,7 +735,7 @@ fun MultiplayerHubScreen(
                         )
                     // Reading a large ROM must not commit an abandoned selection or launch beneath a modal.
                     val modalNow = pendingPasswordRoom != null || pendingDownloadRoom != null || showDirectIpModal ||
-                        showNicknameModal || showCreateOptionsModal || showNavigationMenu
+                        showNicknameModal || showCreateOptionsModal || showNavigationMenu || activePreGameChatTarget != null
                     if (pendingJoinIntent !== intent || activeServer != requestedServer || activeTab != requestedTab ||
                         activeTab != MultiplayerTab.ROOMS || selectedRowIndex != requestedSelection ||
                         roomSearchQuery != requestedSearch || roomQuickFilter != requestedQuickFilter ||
@@ -907,40 +923,75 @@ fun MultiplayerHubScreen(
         FrontendSoundEngine.playNavigate(context, activeTheme)
     }
 
+    fun navigateBack() {
+        if (pendingChatLookup != null) {
+            cancelChatLookup()
+        } else if (pendingJoinIntent != null) {
+            pendingJoinIntent = null
+            catalogJob?.cancel()
+        } else if (activeTab == MultiplayerTab.ROOMS) onBackToHub()
+        else activeTab = MultiplayerTab.ROOMS
+    }
+
+    BackHandler(enabled = !anyModalOpen) { navigateBack() }
+
     fun openPreGameServerChat() {
-        val selectedRoom = filteredRooms.getOrNull(selectedRowIndex)
-        val kailleraRoom =
-            selectedRoom?.takeIf { it.protocol == MultiplayerProtocol.KAILLERA }
-                ?: filteredRooms.firstOrNull { it.protocol == MultiplayerProtocol.KAILLERA }
+        if (chatLookupJob?.isActive == true || anyModalOpen) return
+        val selectedRoom = if (activeTab == MultiplayerTab.ROOMS && roomsServer == activeServer) {
+            filteredRooms.getOrNull(selectedRowIndex)?.takeIf { it.protocol == MultiplayerProtocol.KAILLERA }
+        } else null
+        val kailleraRoom = selectedRoom ?: if (roomsServer == activeServer) {
+            filteredRooms.firstOrNull { it.protocol == MultiplayerProtocol.KAILLERA }
                 ?: rooms.firstOrNull { it.protocol == MultiplayerProtocol.KAILLERA }
+        } else null
         if (kailleraRoom != null) {
             val srvLabel = kailleraRoom.hostName.substringAfter("•", "").trim().ifBlank { kailleraRoom.ip }
-            activePreGameChatTarget =
-                PreGameChatTarget(
-                    host = kailleraRoom.ip,
-                    port = kailleraRoom.port,
-                    serverLabel = srvLabel,
-                    roomToJoin = selectedRoom?.takeIf { it.protocol == MultiplayerProtocol.KAILLERA },
-                )
+            activePreGameChatTarget = PreGameChatTarget(
+                host = kailleraRoom.ip, port = kailleraRoom.port, serverLabel = srvLabel,
+                // CREATE/SERVERS indexes belong to different lists and must never select a background room.
+                roomToJoin = selectedRoom,
+            )
             FrontendSoundEngine.playConfirm(context, activeTheme)
             return
         }
         if (activeServer.isKailleraPreset()) {
-            statusBanner = "Conectando ao chat do servidor Kaillera..."
-            scope.launch {
-                val servers = KailleraDirectoryClient.fetchPublicServers()
-                val best = KailleraDirectoryClient.pickBestHostServer(servers)
-                if (best != null) {
-                    statusBanner = null
-                    activePreGameChatTarget =
-                        PreGameChatTarget(
-                            host = best.host,
-                            port = best.port,
-                            serverLabel = best.name,
-                            roomToJoin = null,
-                        )
-                } else {
-                    statusBanner = "Nenhum servidor Kaillera disponível para chat no momento."
+            val intent = Any()
+            val requestedServer = activeServer
+            val requestedTab = activeTab
+            val requestedIndex = selectedRowIndex
+            pendingChatLookup = intent
+            statusBanner = "Consultando chat do servidor Kaillera..."
+            chatLookupJob = scope.launch {
+                fun canPublish(): Boolean = pendingChatLookup === intent && activeServer == requestedServer &&
+                    activeTab == requestedTab && selectedRowIndex == requestedIndex && !currentAnyModalOpen &&
+                    lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+                try {
+                    val servers = KailleraDirectoryClient.fetchPublicServers()
+                    coroutineContext.ensureActive()
+                    val regionalServers = servers.filter { server ->
+                        when (requestedServer) {
+                            MultiplayerServerPreset.KAILLERA_SOUTH_AMERICA -> KailleraDirectoryClient.isSouthAmericaServer(server)
+                            MultiplayerServerPreset.KAILLERA_EUROPE -> KailleraDirectoryClient.isEuropeServer(server)
+                            MultiplayerServerPreset.KAILLERA_ASIA -> KailleraDirectoryClient.isAsiaServer(server)
+                            MultiplayerServerPreset.KAILLERA_PUBLIC -> !KailleraDirectoryClient.isAsiaServer(server)
+                            else -> true
+                        }
+                    }
+                    val best = KailleraDirectoryClient.pickBestHostServer(regionalServers)
+                    if (!canPublish()) return@launch
+                    statusBanner = if (best == null) "Nenhum servidor Kaillera disponível para chat nesta região." else null
+                    if (best != null) activePreGameChatTarget = PreGameChatTarget(
+                        host = best.host, port = best.port, serverLabel = best.name, roomToJoin = null,
+                    )
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    if (canPublish()) statusBanner = "Não foi possível consultar o chat. Tente novamente."
+                } finally {
+                    if (pendingChatLookup === intent) {
+                        pendingChatLookup = null
+                        chatLookupJob = null
+                    }
                 }
             }
             return
@@ -959,9 +1010,14 @@ fun MultiplayerHubScreen(
                     if (anyModalOpen) return@onPreviewKeyEvent false
 
                     val code = ev.nativeKeyEvent.keyCode
+                    if (pendingChatLookup != null && ev.type == KeyEventType.KeyDown && code in setOf(
+                            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_UP,
+                            KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_BUTTON_R1,
+                            KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_BUTTON_START,
+                        )) cancelChatLookup()
                     if (pendingJoinIntent != null && ev.type == KeyEventType.KeyDown && code in setOf(
                             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_UP,
-                            KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_BUTTON_B,
+                            KeyEvent.KEYCODE_DPAD_DOWN,
                             KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_MENU,
                             KeyEvent.KEYCODE_BUTTON_START,
                         )) {
@@ -987,12 +1043,13 @@ fun MultiplayerHubScreen(
                     if (!rootHasFocus && code in setOf(
                             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
                             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
-                            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_BUTTON_A,
+                            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_BUTTON_A,
                         )) return@onPreviewKeyEvent false
                     val releaseAction =
                         when (code) {
                             KeyEvent.KEYCODE_DPAD_CENTER,
                             KeyEvent.KEYCODE_ENTER,
+                            KeyEvent.KEYCODE_NUMPAD_ENTER,
                             KeyEvent.KEYCODE_BUTTON_A,
                             KeyEvent.KEYCODE_BUTTON_B,
                             KeyEvent.KEYCODE_BACK,
@@ -1002,14 +1059,20 @@ fun MultiplayerHubScreen(
                             KeyEvent.KEYCODE_BUTTON_R2,
                             KeyEvent.KEYCODE_BUTTON_START,
                             KeyEvent.KEYCODE_BUTTON_SELECT,
+                            KeyEvent.KEYCODE_BUTTON_L1,
+                            KeyEvent.KEYCODE_BUTTON_R1,
+                            KeyEvent.KEYCODE_ESCAPE,
                             KeyEvent.KEYCODE_MENU,
                             -> true
                             else -> false
                         }
                     if (releaseAction) {
                         // Keep both halves of the key here; changing screen on DOWN leaks UP to its parent.
-                        if (ev.type == KeyEventType.KeyDown) return@onPreviewKeyEvent true
-                        if (ev.type != KeyEventType.KeyUp || ev.nativeKeyEvent.isCanceled) return@onPreviewKeyEvent true
+                        if (ev.type == KeyEventType.KeyDown) {
+                            actionPress.down(code, ev.nativeKeyEvent.repeatCount)
+                            return@onPreviewKeyEvent true
+                        }
+                        if (ev.type != KeyEventType.KeyUp || !actionPress.up(code, ev.nativeKeyEvent.isCanceled)) return@onPreviewKeyEvent true
                     } else if (ev.type != KeyEventType.KeyDown) {
                         return@onPreviewKeyEvent false
                     }
@@ -1029,6 +1092,7 @@ fun MultiplayerHubScreen(
                         }
                         KeyEvent.KEYCODE_DPAD_CENTER,
                         KeyEvent.KEYCODE_ENTER,
+                        KeyEvent.KEYCODE_NUMPAD_ENTER,
                         KeyEvent.KEYCODE_BUTTON_A,
                         -> {
                             when (activeTab) {
@@ -1094,8 +1158,9 @@ fun MultiplayerHubScreen(
                         }
                         KeyEvent.KEYCODE_BACK,
                         KeyEvent.KEYCODE_BUTTON_B,
+                        KeyEvent.KEYCODE_ESCAPE,
                         -> {
-                            if (activeTab == MultiplayerTab.ROOMS) onBackToHub() else activeTab = MultiplayerTab.ROOMS
+                            navigateBack()
                             true
                         }
                         else -> false
@@ -1203,7 +1268,7 @@ fun MultiplayerHubScreen(
                     isLoadingRooms = isLoadingRooms,
                     roomError = roomError,
                     listState = listState,
-                    onBack = { if (activeTab == MultiplayerTab.ROOMS) onBackToHub() else activeTab = MultiplayerTab.ROOMS },
+                    onBack = { navigateBack() },
                     onOpenDirectIpModal = { showDirectIpModal = true },
                     onChangeTab = { activeTab = it },
                     onToggleSortByLowestPing = { sortByLowestPing = !sortByLowestPing },
@@ -3278,10 +3343,17 @@ private fun serverGroupTitle(preset: MultiplayerServerPreset): String =
 // D-PAD / TV & MOBILE MODALS
 // =================================================================================================
 
-private fun Modifier.multiplayerGamepadActivation(onClick: () -> Unit): Modifier = onPreviewKeyEvent { event ->
-    if (event.nativeKeyEvent.keyCode != KeyEvent.KEYCODE_BUTTON_A) return@onPreviewKeyEvent false
-    if (event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) onClick()
-    true
+@Composable
+private fun Modifier.multiplayerGamepadActivation(onClick: () -> Unit): Modifier {
+    val press = remember { BackKeyPressTracker() }
+    return onFocusChanged { if (!it.isFocused) press.reset() }.onPreviewKeyEvent { event ->
+        val code = event.nativeKeyEvent.keyCode
+        if (code !in setOf(KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER,
+                KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER)) return@onPreviewKeyEvent false
+        if (event.type == KeyEventType.KeyDown) press.down(code, event.nativeKeyEvent.repeatCount)
+        if (event.type == KeyEventType.KeyUp && press.up(code, event.nativeKeyEvent.isCanceled)) onClick()
+        true
+    }
 }
 
 @Composable
@@ -3328,6 +3400,7 @@ private fun ModalActionButton(
     onClick: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
+    val press = remember { BackKeyPressTracker() }
     val bgColor =
         when {
             !enabled -> Color(0xFF334155)
@@ -3357,7 +3430,7 @@ private fun ModalActionButton(
         border = BorderStroke(if (focused) 2.dp else 1.dp, borderColor),
         modifier =
             mod
-                .onFocusChanged { focused = it.isFocused }
+                .onFocusChanged { focused = it.isFocused; if (!it.isFocused) press.reset() }
                 .focusable(enabled = enabled)
                 .onPreviewKeyEvent { ev ->
                     if (!enabled) return@onPreviewKeyEvent false
@@ -3367,9 +3440,9 @@ private fun ModalActionButton(
                         Key.Enter,
                         Key.NumPadEnter,
                         -> {
-                            if (ev.type == KeyEventType.KeyUp && !ev.nativeKeyEvent.isCanceled) {
-                                onClick()
-                            }
+                            val code = ev.nativeKeyEvent.keyCode
+                            if (ev.type == KeyEventType.KeyDown) press.down(code, ev.nativeKeyEvent.repeatCount)
+                            if (ev.type == KeyEventType.KeyUp && press.up(code, ev.nativeKeyEvent.isCanceled)) onClick()
                             true
                         }
                         else -> false
@@ -3387,21 +3460,17 @@ private fun ModalActionButton(
     }
 }
 
-private fun Modifier.modalDismissKeyHandler(onDismiss: () -> Unit): Modifier =
-    onPreviewKeyEvent { event ->
-        when (event.key) {
-            Key.Back,
-            Key.Escape,
-            Key.ButtonB,
-            -> {
-                if (event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) {
-                    onDismiss()
-                }
-                true
-            }
-            else -> false
-        }
+@Composable
+private fun Modifier.modalDismissKeyHandler(onDismiss: () -> Unit): Modifier {
+    val press = remember { BackKeyPressTracker() }
+    return onPreviewKeyEvent { event ->
+        if (event.key !in setOf(Key.Back, Key.Escape, Key.ButtonB)) return@onPreviewKeyEvent false
+        val code = event.nativeKeyEvent.keyCode
+        if (event.type == KeyEventType.KeyDown) press.down(code, event.nativeKeyEvent.repeatCount)
+        if (event.type == KeyEventType.KeyUp && press.up(code, event.nativeKeyEvent.isCanceled)) onDismiss()
+        true
     }
+}
 
 @Composable
 private fun MultiplayerPasswordModal(

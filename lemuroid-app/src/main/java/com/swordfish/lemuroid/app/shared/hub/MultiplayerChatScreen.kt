@@ -1,8 +1,12 @@
 package com.swordfish.lemuroid.app.shared.hub
 
 import android.view.KeyEvent
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
@@ -22,6 +26,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -50,18 +55,26 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -69,10 +82,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.swordfish.lemuroid.app.mobile.shared.compose.ui.FrontendTheme
 import com.swordfish.lemuroid.app.mobile.shared.compose.ui.GamepadButtonIcon
 import com.swordfish.lemuroid.app.mobile.shared.compose.ui.GamepadGlyph
 import com.swordfish.lemuroid.app.shared.ui.FrontendSoundEngine
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -100,8 +118,8 @@ private val CONSOLE_QUICK_PHRASES =
  * Full-screen console-style pre-game Lobby Chat (Kaillera / EmuLinker-K `0x07`).
  *
  * TV / Gamepad ergonomics:
- * - D-Pad Up/Down strictly navigates Quick Phrases (zero awkward focus wandering).
- * - A: Send selected quick phrase immediately.
+ * - D-Pad navigates real focus targets, including quick phrases and footer actions.
+ * - A / OK: Activate the focused action.
  * - X: Open focused free-text keyboard dialog.
  * - Y: Reconnect / refresh lobby chat.
  * - START: Disconnect chat cleanly and launch the selected room to play.
@@ -118,7 +136,12 @@ fun MultiplayerChatScreen(
     onProceedToGame: ((MultiplayerRoom) -> Unit)? = null,
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val focusManager = LocalFocusManager.current
     var reconnectNonce by remember { mutableIntStateOf(0) }
+    var chatSessionActive by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+    }
 
     val chatClient =
         remember(target.host, target.port, playerDisplayName, reconnectNonce) {
@@ -130,8 +153,27 @@ fun MultiplayerChatScreen(
             )
         }
 
-    DisposableEffect(chatClient) {
-        chatClient.start()
+    val currentChatClient by rememberUpdatedState(chatClient)
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> {
+                    chatSessionActive = false
+                    currentChatClient.close()
+                }
+                // close() is terminal. Every foreground session uses a fresh client.
+                Lifecycle.Event.ON_START -> if (!chatSessionActive) {
+                    reconnectNonce++
+                    chatSessionActive = true
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    DisposableEffect(chatClient, chatSessionActive) {
+        if (chatSessionActive) chatClient.start()
         onDispose { chatClient.close() }
     }
 
@@ -147,21 +189,38 @@ fun MultiplayerChatScreen(
     val chatListState = rememberLazyListState()
     val phraseListState = rememberLazyListState()
     val rootFocusRequester = remember { FocusRequester() }
+    val phraseFocusRequester = remember { FocusRequester() }
+    var rootFocused by remember { mutableStateOf(false) }
+    var followLatest by remember { mutableStateOf(true) }
+    val actionPress = remember { BackKeyPressTracker() }
+    val draggingHistory by chatListState.interactionSource.collectIsDraggedAsState()
+    LaunchedEffect(draggingHistory) { if (draggingHistory) followLatest = false }
+    LaunchedEffect(chatSessionActive) { actionPress.reset() }
     val timeFormatter = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
 
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) {
-            chatListState.animateScrollToItem(messages.lastIndex)
+    LaunchedEffect(chatListState) {
+        // Manual drag/D-pad explicitly pauses following. Resume only when reading reaches the end;
+        // cancelled automatic animations must not be mistaken for user input during message bursts.
+        snapshotFlow { !chatListState.isScrollInProgress && !chatListState.canScrollForward }.collect { atEnd ->
+            if (atEnd) followLatest = true
         }
+    }
+    LaunchedEffect(messages.lastOrNull()?.id) {
+        if (messages.isNotEmpty() && followLatest) chatListState.animateScrollToItem(messages.lastIndex)
     }
     LaunchedEffect(selectedPhraseIndex) {
         phraseListState.animateScrollToItem(selectedPhraseIndex.coerceIn(0, CONSOLE_QUICK_PHRASES.lastIndex))
     }
     LaunchedEffect(showComposeModal) {
+        actionPress.reset()
         if (!showComposeModal) {
-            runCatching { rootFocusRequester.requestFocus() }
+            androidx.compose.runtime.withFrameNanos { }
+            if (runCatching { phraseFocusRequester.requestFocus() }.isFailure) {
+                runCatching { rootFocusRequester.requestFocus() }
+            }
         }
     }
+    BackHandler(enabled = !showComposeModal) { chatClient.close(); onBack() }
 
     fun sendQuickPhrase(index: Int) {
         val phrase = CONSOLE_QUICK_PHRASES.getOrNull(index) ?: return
@@ -187,10 +246,26 @@ fun MultiplayerChatScreen(
                     ),
                 )
                 .focusRequester(rootFocusRequester)
+                .onFocusChanged { rootFocused = it.isFocused }
                 .focusable()
                 .onPreviewKeyEvent { ev ->
                     if (showComposeModal) return@onPreviewKeyEvent false
                     val code = ev.nativeKeyEvent.keyCode
+                    val direction = when (code) {
+                        KeyEvent.KEYCODE_DPAD_UP -> FocusDirection.Up
+                        KeyEvent.KEYCODE_DPAD_DOWN -> FocusDirection.Down
+                        KeyEvent.KEYCODE_DPAD_LEFT -> FocusDirection.Left
+                        KeyEvent.KEYCODE_DPAD_RIGHT -> FocusDirection.Right
+                        else -> null
+                    }
+                    if (direction != null) {
+                        return@onPreviewKeyEvent if (rootFocused && ev.type == KeyEventType.KeyDown) {
+                            focusManager.moveFocus(direction)
+                        } else false
+                    }
+                    // Fields and buttons own their activation; never send a background phrase.
+                    if (code in setOf(KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER,
+                            KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER)) return@onPreviewKeyEvent false
                     val isReleaseAction =
                         code in setOf(
                             KeyEvent.KEYCODE_BUTTON_A,
@@ -198,34 +273,22 @@ fun MultiplayerChatScreen(
                             KeyEvent.KEYCODE_ENTER,
                             KeyEvent.KEYCODE_BUTTON_B,
                             KeyEvent.KEYCODE_BACK,
+                            KeyEvent.KEYCODE_ESCAPE,
                             KeyEvent.KEYCODE_BUTTON_X,
                             KeyEvent.KEYCODE_BUTTON_Y,
                             KeyEvent.KEYCODE_BUTTON_START,
                         )
                     if (isReleaseAction) {
-                        if (ev.type == KeyEventType.KeyDown) return@onPreviewKeyEvent true
-                        if (ev.type != KeyEventType.KeyUp || ev.nativeKeyEvent.isCanceled) return@onPreviewKeyEvent true
+                        if (ev.type == KeyEventType.KeyDown) {
+                            actionPress.down(code, ev.nativeKeyEvent.repeatCount)
+                            return@onPreviewKeyEvent true
+                        }
+                        if (ev.type != KeyEventType.KeyUp || !actionPress.up(code, ev.nativeKeyEvent.isCanceled)) return@onPreviewKeyEvent true
                     } else if (ev.type != KeyEventType.KeyDown) {
                         return@onPreviewKeyEvent false
                     }
 
                     when (code) {
-                        KeyEvent.KEYCODE_DPAD_UP -> {
-                            selectedPhraseIndex =
-                                (selectedPhraseIndex - 1 + CONSOLE_QUICK_PHRASES.size) % CONSOLE_QUICK_PHRASES.size
-                            FrontendSoundEngine.playNavigate(context, activeTheme)
-                            true
-                        }
-                        KeyEvent.KEYCODE_DPAD_DOWN -> {
-                            selectedPhraseIndex = (selectedPhraseIndex + 1) % CONSOLE_QUICK_PHRASES.size
-                            FrontendSoundEngine.playNavigate(context, activeTheme)
-                            true
-                        }
-                        KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> true // Keep focus locked cleanly
-                        KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
-                            sendQuickPhrase(selectedPhraseIndex)
-                            true
-                        }
                         KeyEvent.KEYCODE_BUTTON_X -> {
                             showComposeModal = true
                             FrontendSoundEngine.playConfirm(context, activeTheme)
@@ -244,7 +307,7 @@ fun MultiplayerChatScreen(
                                 false
                             }
                         }
-                        KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BACK -> {
+                        KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE -> {
                             chatClient.close()
                             onBack()
                             true
@@ -291,7 +354,7 @@ fun MultiplayerChatScreen(
                             Surface(
                                 color = Color(0xCC1E293B),
                                 shape = CircleShape,
-                                modifier = Modifier.size(36.dp).clickable { chatClient.close(); onBack() },
+                                modifier = Modifier.size(36.dp).chatAction { chatClient.close(); onBack() },
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
@@ -349,7 +412,7 @@ fun MultiplayerChatScreen(
                         Surface(
                             color = visuals.accent,
                             shape = RoundedCornerShape(50),
-                            modifier = Modifier.clickable { launchRoomFromChat() },
+                            modifier = Modifier.chatAction { launchRoomFromChat() },
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
@@ -395,6 +458,8 @@ fun MultiplayerChatScreen(
                                 listState = chatListState,
                                 visuals = visuals,
                                 timeFormatter = timeFormatter,
+                                actionsFocusRequester = phraseFocusRequester,
+                                onFollowLatestChange = { followLatest = it },
                                 modifier = Modifier.fillMaxSize().padding(14.dp),
                             )
                         }
@@ -446,7 +511,9 @@ fun MultiplayerChatScreen(
                                             modifier =
                                                 Modifier
                                                     .fillMaxWidth()
-                                                    .clickable {
+                                                    .then(if (selected) Modifier.focusRequester(phraseFocusRequester) else Modifier)
+                                                    .onFocusChanged { if (it.isFocused) selectedPhraseIndex = idx }
+                                                    .chatAction {
                                                         selectedPhraseIndex = idx
                                                         sendQuickPhrase(idx)
                                                     },
@@ -489,7 +556,10 @@ fun MultiplayerChatScreen(
                             horizontalArrangement = Arrangement.spacedBy(18.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            ChatShortcutHint(GamepadGlyph.A, "Enviar Frase") { sendQuickPhrase(selectedPhraseIndex) }
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                GamepadButtonIcon(glyph = GamepadGlyph.A, size = 18.dp)
+                                Text("Selecionar", color = Color(0xFFE2E8F0), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
                             ChatShortcutHint(GamepadGlyph.X, "Digitar") { showComposeModal = true }
                             ChatShortcutHint(GamepadGlyph.Y, "Reconectar") { reconnectNonce++ }
                             if (target.roomToJoin != null && onProceedToGame != null) {
@@ -512,6 +582,8 @@ fun MultiplayerChatScreen(
                             listState = chatListState,
                             visuals = visuals,
                             timeFormatter = timeFormatter,
+                            actionsFocusRequester = phraseFocusRequester,
+                            onFollowLatestChange = { followLatest = it },
                             modifier = Modifier.fillMaxSize().padding(12.dp),
                         )
                     }
@@ -521,12 +593,15 @@ fun MultiplayerChatScreen(
                         contentPadding = PaddingValues(horizontal = 2.dp),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        items(CONSOLE_QUICK_PHRASES) { phrase ->
+                        itemsIndexed(CONSOLE_QUICK_PHRASES) { idx, phrase ->
                             Surface(
                                 color = Color(0xCC1E293B),
                                 shape = RoundedCornerShape(50),
                                 border = BorderStroke(1.dp, visuals.accent.copy(alpha = 0.4f)),
-                                modifier = Modifier.clickable { chatClient.sendGlobalChat(phrase) },
+                                modifier = Modifier
+                                    .then(if (idx == selectedPhraseIndex) Modifier.focusRequester(phraseFocusRequester) else Modifier)
+                                    .onFocusChanged { if (it.isFocused) selectedPhraseIndex = idx }
+                                    .chatAction { sendQuickPhrase(idx) },
                             ) {
                                 Text(
                                     text = phrase,
@@ -574,7 +649,7 @@ fun MultiplayerChatScreen(
                             modifier =
                                 Modifier
                                     .size(48.dp)
-                                    .clickable {
+                                    .chatAction(enabled = mobileDraft.isNotBlank()) {
                                         if (mobileDraft.isNotBlank()) {
                                             chatClient.sendGlobalChat(mobileDraft)
                                             mobileDraft = ""
@@ -593,7 +668,7 @@ fun MultiplayerChatScreen(
                         Surface(
                             color = Color(0xCC1E293B),
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.size(48.dp).clickable { reconnectNonce++ },
+                            modifier = Modifier.size(48.dp).chatAction { reconnectNonce++ },
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
@@ -628,6 +703,8 @@ private fun ChatMessageFeed(
     listState: androidx.compose.foundation.lazy.LazyListState,
     visuals: HubThemeVisuals,
     timeFormatter: SimpleDateFormat,
+    actionsFocusRequester: FocusRequester,
+    onFollowLatestChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (messages.isEmpty()) {
@@ -640,45 +717,75 @@ private fun ChatMessageFeed(
         }
         return
     }
-    LazyColumn(
-        state = listState,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = modifier,
+    val scope = rememberCoroutineScope()
+    var focused by remember { mutableStateOf(false) }
+    var scrollJob by remember { mutableStateOf<Job?>(null) }
+    val step = with(LocalDensity.current) { 96.dp.toPx() }
+    Column(
+        modifier = modifier
+            .onFocusChanged {
+                focused = it.isFocused
+                if (!it.isFocused) scrollJob?.cancel()
+            }
+            .border(if (focused) 2.dp else 0.dp, if (focused) Color.White else Color.Transparent, RoundedCornerShape(10.dp))
+            .padding(6.dp)
+            .focusProperties { left = actionsFocusRequester; right = actionsFocusRequester }
+            .onPreviewKeyEvent { event ->
+                val code = event.nativeKeyEvent.keyCode
+                if (!focused || code !in setOf(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN)) return@onPreviewKeyEvent false
+                if (event.type == KeyEventType.KeyDown) {
+                    onFollowLatestChange(false)
+                    scrollJob?.cancel()
+                    scrollJob = scope.launch {
+                        listState.scrollBy(if (code == KeyEvent.KEYCODE_DPAD_UP) -step else step)
+                        onFollowLatestChange(!listState.canScrollForward)
+                    }
+                }
+                true
+            }.focusable(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        items(messages, key = { it.id }) { msg ->
-            val timeStr = remember(msg.timestampMs) { timeFormatter.format(Date(msg.timestampMs)) }
-            if (msg.isSystem) {
-                Text(
-                    text = "[$timeStr] ${msg.text}",
-                    color = Color(0xFFFBBF24),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.Top,
-                ) {
+        Text("HISTÓRICO · ↑/↓ rolar · ←/→ ações", color = if (focused) Color.White else Color(0xFF94A3B8), fontSize = 11.sp)
+        LazyColumn(
+            state = listState,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth().weight(1f).clipToBounds(),
+        ) {
+            items(messages, key = { it.id }) { msg ->
+                val timeStr = remember(msg.timestampMs) { timeFormatter.format(Date(msg.timestampMs)) }
+                if (msg.isSystem) {
                     Text(
-                        text = timeStr,
-                        color = Color(0xFF64748B),
-                        fontSize = 11.sp,
-                        modifier = Modifier.padding(top = 2.dp),
+                        text = "[$timeStr] ${msg.text}",
+                        color = Color(0xFFFBBF24),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
                     )
-                    Text(
-                        text = "${msg.sender}:",
-                        color = if (msg.isSelf) visuals.accent else Color(0xFF38BDF8),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Black,
-                    )
-                    Text(
-                        text = msg.text,
-                        color = Color.White,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Normal,
-                        modifier = Modifier.weight(1f),
-                    )
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        Text(
+                            text = timeStr,
+                            color = Color(0xFF64748B),
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                        Text(
+                            text = "${msg.sender}:",
+                            color = if (msg.isSelf) visuals.accent else Color(0xFF38BDF8),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Black,
+                        )
+                        Text(
+                            text = msg.text,
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Normal,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
             }
         }
@@ -694,7 +801,7 @@ private fun ChatShortcutHint(
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
-        modifier = Modifier.clickable(onClick = onClick),
+        modifier = Modifier.chatAction(onClick = onClick),
     ) {
         GamepadButtonIcon(glyph = glyph, size = 18.dp)
         Text(
@@ -713,10 +820,12 @@ private fun ChatComposeDialog(
     onDismiss: () -> Unit,
 ) {
     var draft by remember { mutableStateOf("") }
+    val dismissPress = remember { BackKeyPressTracker() }
     val fieldFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         runCatching { fieldFocus.requestFocus() }
     }
+    BackHandler(onBack = onDismiss)
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -728,7 +837,15 @@ private fun ChatComposeDialog(
             modifier =
                 Modifier
                     .fillMaxWidth(0.75f)
-                    .padding(16.dp),
+                    .padding(16.dp)
+                    .onPreviewKeyEvent { event ->
+                        if (event.nativeKeyEvent.keyCode !in setOf(KeyEvent.KEYCODE_BUTTON_B,
+                                KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE)) return@onPreviewKeyEvent false
+                        val code = event.nativeKeyEvent.keyCode
+                        if (event.type == KeyEventType.KeyDown) dismissPress.down(code, event.nativeKeyEvent.repeatCount)
+                        if (event.type == KeyEventType.KeyUp && dismissPress.up(code, event.nativeKeyEvent.isCanceled)) onDismiss()
+                        true
+                    },
         ) {
             Column(
                 modifier = Modifier.padding(20.dp),
@@ -770,7 +887,7 @@ private fun ChatComposeDialog(
                     Surface(
                         color = Color(0xCC1E293B),
                         shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.clickable(onClick = onDismiss),
+                        modifier = Modifier.chatAction(onClick = onDismiss),
                     ) {
                         Text(
                             text = "CANCELAR",
@@ -785,7 +902,7 @@ private fun ChatComposeDialog(
                         color = visuals.accent,
                         shape = RoundedCornerShape(10.dp),
                         modifier =
-                            Modifier.clickable {
+                            Modifier.chatAction(enabled = draft.isNotBlank()) {
                                 if (draft.isNotBlank()) onSend(draft)
                             },
                     ) {
@@ -801,4 +918,24 @@ private fun ChatComposeDialog(
             }
         }
     }
+}
+
+
+/** Native focus, touch and gamepad all activate the same visible action. */
+@Composable
+private fun Modifier.chatAction(enabled: Boolean = true, onClick: () -> Unit): Modifier {
+    var focused by remember { mutableStateOf(false) }
+    val press = remember { BackKeyPressTracker() }
+    return onFocusChanged {
+        focused = it.isFocused
+        if (!it.isFocused) press.reset()
+    }.border(if (focused) 2.dp else 0.dp, if (focused) Color.White else Color.Transparent, RoundedCornerShape(10.dp))
+        .onPreviewKeyEvent { event ->
+            val code = event.nativeKeyEvent.keyCode
+            if (!enabled || code !in setOf(KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER,
+                    KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER)) return@onPreviewKeyEvent false
+            if (event.type == KeyEventType.KeyDown) press.down(code, event.nativeKeyEvent.repeatCount)
+            if (event.type == KeyEventType.KeyUp && press.up(code, event.nativeKeyEvent.isCanceled)) onClick()
+            true
+        }.clickable(enabled = enabled, onClick = onClick)
 }

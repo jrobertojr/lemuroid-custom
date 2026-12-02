@@ -7,6 +7,7 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -82,12 +83,16 @@ class MainTVActivity : BaseTVActivity(), BusyActivity, DescriptionScrollHost {
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
-        if (!hasFocus) descriptionScroll.stop()
+        if (!hasFocus) {
+            descriptionScroll.stop()
+            resetUnhandledControllerBack()
+        }
         super.onWindowFocusChanged(hasFocus)
     }
 
     override fun onPause() {
         descriptionScroll.stop()
+        resetUnhandledControllerBack()
         super.onPause()
     }
 
@@ -197,12 +202,35 @@ class MainTVActivity : BaseTVActivity(), BusyActivity, DescriptionScrollHost {
         }
     }
 
-    override fun onKeyUp(keyCode: Int, event: android.view.KeyEvent?): Boolean {
-        if (keyCode == android.view.KeyEvent.KEYCODE_BUTTON_B) {
-            onBackPressedDispatcher.onBackPressed()
-            return true
+    private val unhandledControllerBack = com.swordfish.lemuroid.app.shared.hub.BackKeyPressTracker()
+    private var unhandledControllerBackDownTime: Long? = null
+
+    // Activity key callbacks are reached only after focused Views/Compose decline the event.
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode != KeyEvent.KEYCODE_BUTTON_B) return super.onKeyDown(keyCode, event)
+        if (event.repeatCount == 0) {
+            resetUnhandledControllerBack()
+            if (!event.isCanceled) {
+                unhandledControllerBack.down(keyCode, event.repeatCount)
+                unhandledControllerBackDownTime = event.downTime
+            }
         }
-        return super.onKeyUp(keyCode, event)
+        return true
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode != KeyEvent.KEYCODE_BUTTON_B) return super.onKeyUp(keyCode, event)
+        // A prior release can have been consumed by a View. Match this physical press, too.
+        val samePress = unhandledControllerBackDownTime == event.downTime
+        val navigateBack = unhandledControllerBack.up(keyCode, event.isCanceled || !samePress)
+        unhandledControllerBackDownTime = null
+        if (navigateBack) onBackPressedDispatcher.onBackPressed()
+        return true
+    }
+
+    private fun resetUnhandledControllerBack() {
+        unhandledControllerBack.reset()
+        unhandledControllerBackDownTime = null
     }
 
     override fun onDestroy() {
