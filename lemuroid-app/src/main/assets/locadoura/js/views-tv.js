@@ -4,7 +4,7 @@
  * windowed Game Grid (only cards focusable), and live Controller Button Prompts.
  */
 
-import { getSettings, updateSetting, isFavorite } from "./state.js";
+import { getSettings, updateSetting } from "./state.js";
 import {
   getGameKey,
   getArtUrls,
@@ -31,7 +31,6 @@ let appendPending = false;
 let renderedVisibility = "all";
 let isLoading = false;
 let selectedHeroGame = null;
-let heroArtTimer = null;
 
 let callbacks = {
   onSelectConsole: null,
@@ -91,192 +90,44 @@ export function updateTvGamepadIndicator(connectedPads = []) {
 }
 
 export function renderTvPrompts() {
-  const { promptsList } = getEls();
   const labels = getButtonLabels(getSettings().gamepadStyle);
-
-  // Inject console button glyphs directly into TV action buttons so shortcuts are always visible on screen
-  const backBtn = document.getElementById("tv-dashboard-back");
-  if (backBtn) backBtn.innerHTML = `${labels.back.svg}<span>Central</span>`;
-  const searchBtn = document.getElementById("tv-search-btn");
-  if (searchBtn) searchBtn.innerHTML = `${labels.search.svg}<span>Buscar</span>`;
-  const libBtn = document.getElementById("tv-library-btn");
-  if (libBtn) libBtn.innerHTML = `${labels.library.svg}<span>Biblioteca</span>`;
-  const dlBtn = document.getElementById("tv-downloads-btn");
-  if (dlBtn) {
-    const existingBadge = document.getElementById("tv-dl-badge");
-    const badgeText = existingBadge ? existingBadge.textContent : "0";
-    const badgeHidden = existingBadge ? existingBadge.classList.contains("hidden") : true;
-    dlBtn.innerHTML = `${labels.downloads.svg}<span>Downloads</span><span id="tv-dl-badge" class="badge badge-accent${badgeHidden ? " hidden" : ""}">${escapeHtml(badgeText)}</span>`;
+  for (const [id, glyph, text] of [
+    ["tv-dashboard-back", labels.back, "Central"],
+    ["tv-search-btn", labels.search, "Buscar"],
+    ["tv-hero-primary-btn", labels.confirm, "Ver detalhes"],
+  ]) {
+    const button = document.getElementById(id);
+    if (button) button.innerHTML = `${glyph.svg}<span>${text}</span>`;
   }
-  const menuBtn = document.getElementById("tv-menu-btn");
-  if (menuBtn) menuBtn.innerHTML = `${labels.menu.svg}<span>Opções</span>`;
-  const heroPrimaryBtn = document.getElementById("tv-hero-primary-btn");
-  if (heroPrimaryBtn && !heroPrimaryBtn.querySelector(".gp-icon")) {
-    heroPrimaryBtn.innerHTML = `${labels.confirm.svg}<span>${heroPrimaryBtn.textContent.trim() || "Baixar / Detalhes"}</span>`;
+  const menu = document.getElementById("tv-menu-btn");
+  if (menu) {
+    const badge = document.getElementById("tv-dl-badge");
+    const count = badge?.textContent || "0";
+    const hidden = !badge || badge.classList.contains("hidden");
+    menu.innerHTML = `${labels.menu.svg}<span>Menu</span><span id="tv-dl-badge" class="badge badge-accent${hidden ? " hidden" : ""}">${escapeHtml(count)}</span>`;
   }
-
-  if (!promptsList) return;
-  promptsList.innerHTML = `
-    <div class="tv-prompt-item">
-      ${(labels.filter || { svg: "SELECT" }).svg}
-      <span>${visibilityMode() === "available" ? "Mostrar todos" : "Ocultar baixados"}</span>
-    </div>
-    <div class="tv-prompt-item">
-      ${labels.confirm.svg}
-      <span>Selecionar</span>
-    </div>
-    <div class="tv-prompt-item">
-      ${labels.back.svg}
-      <span>Voltar</span>
-    </div>
-    <div class="tv-prompt-item">
-      ${labels.search.svg}
-      <span>Buscar</span>
-    </div>
-    <div class="tv-prompt-item">
-      ${labels.library.svg}
-      <span>Biblioteca</span>
-    </div>
-    <div class="tv-prompt-item">
-      ${labels.downloads.svg}
-      <span>Downloads</span>
-    </div>
-    <div class="tv-prompt-item">
-      ${labels.menu.svg}
-      <span>Opções</span>
-    </div>
-    <div class="tv-prompt-item">
-      ${labels.prevTab.svg}
-      ${labels.nextTab.svg}
-      <span>Console</span>
-    </div>
-  `;
 }
 
 export function updateTvHero(game) {
-  const {
-    heroBackdrop,
-    heroBadges,
-    heroTitle,
-    heroSubtitle,
-    heroCover,
-    heroPrint,
-  } = getEls();
-
-  for (const id of ["tv-hero-primary-btn", "tv-hero-secondary-btn"]) {
-    const button = document.getElementById(id);
-    if (button) button.disabled = !game;
-  }
-  const sameGame = selectedHeroGame === game;
+  const { heroTitle, heroSubtitle, heroPrimaryBtn } = getEls();
   selectedHeroGame = game || null;
-
+  if (heroPrimaryBtn) heroPrimaryBtn.disabled = !game;
   if (!game) {
-    if (heroBackdrop) heroBackdrop.style.backgroundImage = "";
-    if (heroBadges) heroBadges.innerHTML = "";
-    if (heroTitle) heroTitle.textContent = "Selecione um Jogo";
-    if (heroSubtitle) heroSubtitle.textContent = "Use o D-Pad ou setas para navegar pela estante.";
-    if (heroCover) heroCover.classList.add("hidden");
-    if (heroPrint) heroPrint.classList.add("hidden");
+    if (heroTitle) heroTitle.textContent = "Selecione um jogo";
+    if (heroSubtitle) heroSubtitle.textContent = "Use o direcional para navegar pelo catálogo.";
     return;
   }
-
   const key = getGameKey(activeConsoleId, game);
-  const fav = isFavorite(activeConsoleId, key);
-  const art = getArtUrls(activeConsoleId, game);
+  if (heroTitle) heroTitle.textContent = game.title || key;
   const consoleMeta = consolesList.find((c) => c.id === activeConsoleId);
-
-  const bgUrl = art.snapUrl || art.boxUrl || "";
-  if (heroArtTimer) {
-    clearTimeout(heroArtTimer);
-    heroArtTimer = null;
-  }
-  if (!sameGame) {
-    // Debounce remote artwork updates so holding D-Pad across the TV grid stays silky smooth.
-    heroArtTimer = setTimeout(() => {
-      heroArtTimer = null;
-      if (selectedHeroGame !== game) return;
-      if (heroBackdrop) {
-        heroBackdrop.style.backgroundImage = bgUrl ? `url("${bgUrl}")` : "";
-      }
-      if (heroCover) {
-        if (art.boxUrl) {
-          if (art.boxFallbackUrl) {
-            heroCover.dataset.fallbackSrc = art.boxFallbackUrl;
-          } else {
-            heroCover.removeAttribute("data-fallback-src");
-          }
-          if (heroCover.getAttribute("src") !== art.boxUrl) heroCover.src = art.boxUrl;
-          heroCover.classList.remove("hidden");
-          heroCover.onerror = () => {
-            if (heroCover.dataset.fallbackSrc) {
-              const f = heroCover.dataset.fallbackSrc;
-              heroCover.removeAttribute("data-fallback-src");
-              heroCover.src = f;
-            } else {
-              heroCover.classList.add("hidden");
-            }
-          };
-        } else {
-          heroCover.classList.add("hidden");
-        }
-      }
-      if (heroPrint) {
-        if (art.snapUrl) {
-          if (art.snapFallbackUrl) {
-            heroPrint.dataset.fallbackSrc = art.snapFallbackUrl;
-          } else {
-            heroPrint.removeAttribute("data-fallback-src");
-          }
-          if (heroPrint.getAttribute("src") !== art.snapUrl) heroPrint.src = art.snapUrl;
-          heroPrint.classList.remove("hidden");
-          heroPrint.onerror = () => {
-            if (heroPrint.dataset.fallbackSrc) {
-              const f = heroPrint.dataset.fallbackSrc;
-              heroPrint.removeAttribute("data-fallback-src");
-              heroPrint.src = f;
-            } else {
-              heroPrint.classList.add("hidden");
-            }
-          };
-        } else {
-          heroPrint.classList.add("hidden");
-        }
-      }
-    }, 110);
-  }
-
-  if (heroBadges) {
-    const badges = [];
-    const localMatch = matchLocalRom(activeConsoleId, game);
-    if (localMatch) {
-      const isMod = localMatch.kind === "mod" || localMatch.kind === "variant";
-      badges.push(`<span class="badge ${isMod ? "badge-warn" : "badge-accent"}">${isMod ? "✓ Mod / PT-BR" : "✓ Baixado"}</span>`);
-    }
-    if (consoleMeta) badges.push(`<span class="badge badge-accent">${escapeHtml(consoleMeta.shortName || consoleMeta.name)}</span>`);
-    if (activeConsoleId === "3ds" || consoleMeta?.archNote) {
-      badges.push(`<span class="badge badge-arch-64">${escapeHtml(consoleMeta?.archNote || "64-bit")}</span>`);
-    }
-    if (game._sourceId && game._sourceId !== "bundled") {
-      badges.push(`<span class="badge badge-source">${escapeHtml(game._sourceLabel || game._sourceId)}</span>`);
-    }
-    if (game.region) badges.push(`<span class="badge">${escapeHtml(game.region)}</span>`);
-    if (game.year) badges.push(`<span class="badge">${escapeHtml(game.year)}</span>`);
-    if (game.size) badges.push(`<span class="badge">${formatBytes(game.size)}</span>`);
-    if (fav) badges.push(`<span class="badge badge-accent">★ Favorito</span>`);
-    heroBadges.innerHTML = badges.join("");
-  }
-
-  if (heroTitle) {
-    heroTitle.textContent = game.title || key;
-  }
-
+  const local = matchLocalRom(activeConsoleId, game);
   if (heroSubtitle) {
-    const parts = [];
-    if (game.maker) parts.push(game.maker);
-    if (game.rom) parts.push(`ROM: ${game.rom}`);
-    else if (game.file) parts.push(game.file);
-    if (game.cloneof) parts.push(`Clone de ${game.cloneof}`);
-    heroSubtitle.textContent = parts.join(" • ") || "Pronto para baixar ou ver detalhes.";
+    heroSubtitle.textContent = [
+      consoleMeta?.shortName || consoleMeta?.name || activeConsoleId,
+      game.region,
+      game.size ? formatBytes(game.size) : "Tamanho não informado",
+      local ? (local.kind === "mod" || local.kind === "variant" ? "Baixado · Mod / PT-BR" : "Já baixado") : "Disponível para baixar",
+    ].filter(Boolean).join(" · ");
   }
 }
 
@@ -322,6 +173,8 @@ export function renderTvConsoleRail({ resetScroll = true } = {}) {
         card.tabIndex = -1;
         card.className = "tv-console-card";
         card.dataset.tvConsoleId = console.id;
+        card.dataset.focusable = "true";
+        card.dataset.focusGroup = "tv-consoles";
         const name = document.createElement("span");
         const count = document.createElement("span");
         count.className = "badge";
@@ -353,6 +206,8 @@ export function renderTvConsoleRail({ resetScroll = true } = {}) {
             tabindex="-1"
             class="tv-console-card ${active ? "is-active" : ""}"
             data-tv-console-id="${escapeHtml(c.id)}"
+            data-focusable="true"
+            data-focus-group="tv-consoles"
           >
             <span>${escapeHtml(c.shortName || c.name)}</span>
             <span class="badge">${Number(c.count || 0) === 0 && c.isRemoteOnly && !c._loaded ? "Online" : Number(c.count || 0).toLocaleString("pt-BR")}</span>
@@ -408,7 +263,8 @@ function ensureVisibilityButton(gameGrid) {
     if (slot) slot.appendChild(button);
     else gameGrid.before(button);
   }
-  button.textContent = `Exibir: ${VISIBILITY_LABELS[visibilityMode()]}`;
+  const filterGlyph = getButtonLabels(getSettings().gamepadStyle).filter || { svg: "SELECT" };
+  button.innerHTML = `${filterGlyph.svg}<span>${VISIBILITY_LABELS[visibilityMode()]}</span>`;
   button.title = "SELECT / View / Share / − ou H: ocultar baixados ou mostrar todos";
   button.setAttribute("aria-label", `Exibir: ${VISIBILITY_LABELS[visibilityMode()]}. Alterar filtro de jogos baixados`);
 }
@@ -423,28 +279,22 @@ function cardMarkup(entries) {
       const art = getArtUrls(activeConsoleId, game);
       const thumbUrl = art.boxUrl || art.snapUrl;
       const thumbFallback = art.boxFallbackUrl || art.snapFallbackUrl;
-      const tag = game.region || game.year || formatBytes(game.size || 0);
       const localMatch = matchLocalRom(activeConsoleId, game);
-      const localPill = localMatch
-        ? `<span class="badge ${localMatch.kind === "mod" || localMatch.kind === "variant" ? "badge-warn" : "badge-accent"}">✓</span>`
-        : "";
-      const sourceBadge = (game._sourceId && game._sourceId !== "bundled")
-        ? `<span class="badge badge-source">${escapeHtml(game._sourceLabel || game._sourceId)}</span>`
-        : "";
-      const archBadge = (activeConsoleId === "3ds" || consoleMeta?.archNote)
-        ? `<span class="badge badge-arch-64">${escapeHtml(consoleMeta?.archNote || "64-bit")}</span>`
-        : "";
+      const localPill = localMatch ? `<span class="tv-downloaded-mark" aria-hidden="true">✓</span>` : "";
+      const accessibleMeta = [game.title || key, game.region, game.size ? formatBytes(game.size) : "", localMatch ? "Já baixado" : "Disponível para baixar", consoleMeta?.archNote].filter(Boolean).join(", ");
 
       return `
         <button
           type="button"
           class="tv-game-card"
+          aria-label="${escapeHtml(accessibleMeta)}"
           data-tv-game-idx="${globalIdx}"
           data-tv-game-key="${escapeHtml(key)}"
           data-focusable="true"
           data-focus-group="tv-games"
         >
           <div class="tv-game-thumb-wrap">
+            ${localPill}
             ${
               thumbUrl
                 ? `<img class="tv-game-thumb" style="object-fit:contain;" src="${escapeHtml(thumbUrl)}" ${thumbFallback ? `data-fallback-src="${escapeHtml(thumbFallback)}"` : ""} alt="" loading="lazy" decoding="async" onerror="if(this.dataset.fallbackSrc){var f=this.dataset.fallbackSrc;this.removeAttribute('data-fallback-src');this.src=f;}else{this.style.display='none';}" />`
@@ -453,13 +303,7 @@ function cardMarkup(entries) {
           </div>
           <div class="tv-game-body">
             <h3 class="tv-game-title">${escapeHtml(game.title || key)}</h3>
-            <div class="tv-game-meta">
-              ${localPill}
-              ${sourceBadge}
-              ${archBadge}
-              <span class="badge">${escapeHtml(tag)}</span>
-              ${game.size ? `<span class="badge">${formatBytes(game.size)}</span>` : ""}
-            </div>
+
           </div>
         </button>
       `;

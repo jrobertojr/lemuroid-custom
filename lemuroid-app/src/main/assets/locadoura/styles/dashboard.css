@@ -13,116 +13,100 @@ html[data-mode="tv"] .storage-status { font-size: 12px; padding-inline: 18px; }
 .library-entry > [data-util-lib-idx] { flex: 1; min-width: 0; }
 .library-entry strong, .library-entry .sb-desc { overflow-wrap: anywhere; }
 .library-pager { display: flex; gap: 12px; align-items: center; justify-content: space-between; margin-top: 14px; }
-html[data-mode="tv"] {
-  --radius-sm: 8px;
-  --radius-md: 12px;
-  --radius-lg: 12px;
-  --backdrop-blur: none;
+
+/* TV: the catalogue owns the width; storage shares the header instead of a separate band. */
+#app[data-mode="tv"] { --storage-height: calc(80px + env(safe-area-inset-top, 0px)); padding-top: 0; }
+#app[data-mode="tv"] .storage-status {
+  top: 0; left: 34%; right: 28px; width: auto; height: var(--storage-height);
+  padding: env(safe-area-inset-top, 0px) 0 0; gap: 4px;
+  align-items: flex-end; background: transparent; border: 0;
+  font: 14px/1.45 system-ui, sans-serif; pointer-events: none;
 }
+#app[data-mode="tv"] .storage-status span { max-width: 100%; }
+#app[data-mode="tv"] .storage-status span + span { color: var(--text-secondary); }
 #tv-view .tv-status-bar {
-  min-height: 68px;
-  padding: 12px 24px;
-  gap: 12px;
-  background: rgba(8, 12, 20, .94);
-  backdrop-filter: none;
+  flex: 0 0 var(--storage-height); min-height: var(--storage-height);
+  padding: env(safe-area-inset-top, 0px) 28px 0;
+  background: var(--bg-app); backdrop-filter: none; box-shadow: none;
 }
-#tv-view .tv-status-left, #tv-view .tv-status-right { gap: 8px; min-width: 0; }
-#tv-view .brand-logo-img { width: 32px; height: 32px; border-radius: 8px; }
-#tv-view .brand-name { font: 800 16px/1.15 system-ui, sans-serif; letter-spacing: 1px; white-space: nowrap; }
-#tv-view .brand-name small { display: block; color: var(--accent); font-size: 10px; letter-spacing: 2px; margin-top: 4px; }
-#tv-view .tv-active-console-pill { border-radius: 8px; font-size: 12px; padding: 7px 10px; }
-#tv-view .tv-gamepad-pill { display: none; }
-#tv-view .tv-top-btn { min-height: 40px; padding: 8px 12px; font-size: 14px; white-space: nowrap; }
-#tv-view .tv-stage { min-height: 0; padding: 16px 24px 20px; gap: 18px; scroll-behavior: auto; }
-#tv-view .tv-stage > section { flex-shrink: 0; }
-#tv-view .tv-hero { min-height: 210px; box-shadow: none; }
-#tv-view .tv-hero-inner { padding: 20px 24px; gap: 24px; }
-.dashboard-eyebrow { margin: 0 0 10px; color: var(--accent); font-size: 11px; font-weight: 800; letter-spacing: 1.5px; }
-#tv-view .tv-hero-title { font-size: clamp(24px, 2.7vw, 36px); line-height: 1.15; overflow-wrap: anywhere; }
-#tv-view .tv-hero-subtitle { font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; margin-bottom: 14px; }
-#tv-view .tv-hero-badges { gap: 6px; margin-bottom: 8px; }
-#tv-view .tv-hero-cover { height: 156px; width: 124px; box-shadow: none; }
-#tv-view .tv-hero-print { height: 140px; width: 200px; box-shadow: none; }
-#tv-view .tv-primary-btn, #tv-view .tv-secondary-btn { min-height: 42px; padding: 9px 16px; font-size: 14px; }
-#tv-view .tv-section-title { font-size: 18px; }
-#tv-view .tv-section-hint, #tv-view .tv-section-count { font-size: 12px; }
-#tv-view .tv-console-rail { padding: 4px 3px 7px; gap: 8px; }
-#tv-view .tv-console-card { min-height: 42px; padding: 8px 12px; font-size: 14px; }
-#tv-view .tv-game-grid { grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 14px; padding: 4px 3px 16px; }
-#tv-view .tv-game-card { box-shadow: none; }
-#tv-view .tv-game-body { padding: 10px 12px; }
-#tv-view .tv-game-title { font-size: 16px; min-height: 40px; }
-#tv-view .tv-prompt-bar { position: relative; flex: 0 0 auto; min-height: 48px; padding: 10px 24px; background: rgba(8, 12, 20, .96); backdrop-filter: none; }
-#tv-view .tv-prompts-list { gap: 18px; }
-#tv-view .tv-prompt-item { font-size: 12px; gap: 6px; }
+#tv-view .tv-brand { min-width: 0; gap: 12px; }
+#tv-view .brand-logo-img { width: 44px; height: 44px; border-radius: 0; filter: none; image-rendering: pixelated; }
+#tv-view .brand-name { font: 700 23px/1.2 system-ui, sans-serif; letter-spacing: 0; color: var(--text-primary); }
+#tv-view .brand-name small { display: block; margin-top: 4px; font: 12px/1.2 system-ui, sans-serif; letter-spacing: 1px; color: var(--text-secondary); }
+#tv-view .tv-stage { display: flex; flex-direction: column; min-height: 0; overflow: hidden; padding: 14px 28px; gap: 14px; scroll-behavior: auto; }
+#tv-view .tv-catalog-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 20px; flex: 0 0 auto; min-width: 0; }
+#tv-view .tv-rail-section { min-width: 0; flex: 1; }
+#tv-view .tv-console-rail { gap: 8px; padding: 4px; scrollbar-width: none; }
+#tv-view .tv-console-rail::-webkit-scrollbar { display: none; }
+#tv-view .tv-console-card { min-height: 38px; padding: 6px 12px; border: 1px solid transparent; border-radius: 7px; box-shadow: none; font: 15px/1.3 system-ui, sans-serif; background: transparent; color: var(--text-secondary); }
+#tv-view .tv-console-card.is-active { color: var(--text-primary); background: var(--bg-elevated); border-color: var(--border-color); }
+#tv-view .tv-console-card .badge { font-size: 12px; background: transparent; border: 0; color: inherit; }
+#tv-view .tv-top-btn, #tv-view .tv-primary-btn { min-height: 40px; padding: 8px 14px; border-radius: 8px; font: 600 15px/1.3 system-ui, sans-serif; gap: 8px; box-shadow: none; }
+#tv-view .tv-catalog-visibility { white-space: nowrap; margin: 0; background: var(--bg-elevated); border: 1px solid var(--border-color); }
+#tv-view .tv-shelf-section { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; min-width: 0; }
+#tv-view #tv-shelf-title { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+#tv-view .tv-game-grid {
+  flex: 1; min-height: 0; min-width: 0; overflow-y: auto;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-auto-rows: 192px;
+  grid-auto-rows: max(154px, calc((100vh - 336px) / 2));
+  gap: 16px; padding: 4px 5px 14px; align-content: start;
+  scroll-behavior: auto; overscroll-behavior: contain;
+}
+#tv-view .tv-game-card { min-width: 0; min-height: 0; padding: 0; border: 2px solid transparent; border-radius: 8px; background: transparent; box-shadow: none; }
+#tv-view .tv-game-thumb-wrap { flex: 1; min-height: 0; height: auto; aspect-ratio: auto; padding: 6px; background: transparent; }
+#tv-view .tv-game-thumb { object-fit: contain; }
+#tv-view .tv-game-body { flex: 0 0 auto; min-width: 0; padding: 8px 10px; gap: 0; }
+#tv-view .tv-game-title { font: 500 16px/1.25 system-ui, sans-serif; min-height: 40px; color: var(--text-primary); text-shadow: none; }
+#tv-view .tv-downloaded-mark { position: absolute; top: 6px; left: 6px; z-index: 1; background: var(--bg-app); color: var(--accent); border-radius: 4px; padding: 2px 6px; font: 700 15px/1.2 system-ui, sans-serif; }
 #tv-view [data-focusable="true"].is-focused,
-#tv-view [data-focusable="true"]:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
-  box-shadow: none;
-  transform: none;
+#tv-view [data-focusable="true"]:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 0; transform: none; box-shadow: none; }
+#tv-view .tv-game-card.is-focused { background: var(--bg-elevated); }
+#tv-view .tv-selection-summary { display: flex; align-items: center; justify-content: space-between; gap: 24px; flex: 0 0 auto; min-width: 0; padding: 8px 0 4px; }
+#tv-view .tv-selection-copy { flex: 1; min-width: 0; }
+#tv-view .tv-hero-title { margin: 0 0 4px; font: 600 18px/1.25 system-ui, sans-serif; color: var(--text-primary); text-shadow: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#tv-view .tv-hero-subtitle { margin: 0; font: 14px/1.4 system-ui, sans-serif; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#tv-view .tv-primary-btn { flex-shrink: 0; }
+#tv-view .tv-prompt-bar { position: relative; flex: 0 0 auto; min-height: 54px; padding: 8px 28px; background: var(--bg-app); backdrop-filter: none; display: flex; align-items: center; justify-content: space-between; gap: 20px; }
+#tv-view .tv-prompts-list { display: flex; justify-content: flex-start; gap: 14px; }
+#tv-view .tv-prompts-list .tv-top-btn { background: transparent; border: 1px solid transparent; padding: 6px 8px; }
+#tv-view .tv-section-count { font: 13px/1.3 system-ui, sans-serif; color: var(--text-secondary); white-space: nowrap; font-variant-numeric: tabular-nums; }
+#tv-view .tv-catalog-paging { grid-column: 1 / -1; display: flex; justify-content: center; align-items: flex-start; flex-wrap: wrap; gap: 12px; padding: 12px 0; }
+#tv-view .tv-catalog-empty { grid-column: 1 / -1; padding: 20px; }
+.tv-menu-actions { display: flex; flex-direction: column; gap: 14px; }
+.tv-menu-actions button { display: flex; align-items: flex-start; flex-direction: column; gap: 6px; text-align: left; min-height: 70px; font-size: 18px; }
+.tv-menu-actions button span { color: var(--text-secondary); font-size: 14px; font-weight: 400; }
+html[data-mode="tv"] .modal-backdrop, html[data-mode="tv"] .sidebar-overlay, html[data-mode="tv"] .sidebar { backdrop-filter: none; }
+html[data-mode="tv"] .modal-dialog { border-radius: 12px; }
+html[data-mode="tv"] button:disabled { opacity: .45; cursor: default; }
+@media (max-width: 999px) {
+  #tv-view .tv-game-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+  #app[data-mode="tv"] .storage-status { left: 29%; right: 20px; font-size: 12px; }
+  #tv-view .brand-name { font-size: 20px; }
+  #tv-view .tv-stage, #tv-view .tv-status-bar, #tv-view .tv-prompt-bar { padding-inline: 20px; }
 }
-#tv-view .tv-hero-backdrop { transition: none; }
-@media (max-height: 600px) and (min-width: 680px) {
-  #tv-view .tv-hero { min-height: 174px; }
-  #tv-view .tv-hero-inner { padding: 14px 20px; }
-  #tv-view .tv-hero-cover { height: 130px; width: 108px; }
-  #tv-view .tv-stage { gap: 14px; }
-  #tv-view .dashboard-eyebrow { margin-bottom: 6px; }
+@media (max-width: 699px) {
+  #app[data-mode="tv"] { --storage-height: calc(106px + env(safe-area-inset-top, 0px)); }
+  #app[data-mode="tv"] .storage-status { top: 44px; height: 62px; left: 16px; right: 16px; align-items: flex-start; }
+  #tv-view .tv-status-bar { align-items: flex-start; padding-top: 10px; }
+  #tv-view .brand-logo-img { width: 28px; height: 28px; }
+  #tv-view .brand-name { font-size: 18px; }
+  #tv-view .brand-name small { display: none; }
+  #tv-view .tv-game-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  #tv-view .tv-stage, #tv-view .tv-prompt-bar { padding-inline: 14px; }
+  #tv-view .tv-catalog-toolbar { gap: 8px; }
+  #tv-view .tv-selection-summary { gap: 10px; }
+  #tv-view .tv-hero-title { font-size: 16px; }
+  #tv-view .tv-top-btn, #tv-view .tv-primary-btn { font-size: 13px; padding-inline: 8px; }
+  #tv-view .tv-prompts-list { gap: 4px; }
 }
-@media (max-width: 800px) {
-  #tv-view .tv-active-console-pill { display: none; }
-  #tv-view .tv-status-bar { padding-inline: 16px; }
-  #tv-view .tv-top-btn { font-size: 12px; padding-inline: 8px; }
-  #tv-view .tv-status-right { gap: 5px; }
-  #tv-view .tv-stage { padding-inline: 16px; }
+@media (max-height: 560px) and (min-width: 700px) {
+  #app[data-mode="tv"] { --storage-height: calc(64px + env(safe-area-inset-top, 0px)); }
+  #tv-view .tv-stage { gap: 8px; padding-block: 8px; }
+  #tv-view .tv-game-grid { grid-auto-rows: 140px; gap: 10px; }
+  #tv-view .tv-game-title { font-size: 14px; min-height: 35px; }
+  #tv-view .tv-prompt-bar { min-height: 44px; padding-block: 4px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .001ms !important; transition-duration: .001ms !important; }
 }
-
-html[data-mode="tv"] .modal-backdrop,
-html[data-mode="tv"] .sidebar-overlay,
-html[data-mode="tv"] .sidebar { backdrop-filter: none; }
-html[data-mode="tv"] .modal-dialog { border-radius: 12px; }
-html[data-mode="tv"] button:disabled { opacity: .45; cursor: default; }
-
-/* A stable selected-game pane and an independently scrolling catalogue. */
-@media (min-width: 800px) {
-  #tv-view .tv-stage {
-    display: grid;
-    grid-template-columns: minmax(190px, .30fr) minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
-    overflow: hidden;
-  }
-  #tv-view .tv-hero { grid-column: 1; grid-row: 1 / span 2; min-height: 0; align-items: stretch; }
-  #tv-view .tv-hero-inner { min-height: 0; height: 100%; flex-direction: column; align-items: stretch; gap: 10px; padding: 16px; }
-  #tv-view .tv-hero-info { display: flex; flex-direction: column; min-height: 0; }
-  #tv-view .dashboard-game-copy { overflow-y: auto; min-height: 0; flex: 1; padding: 3px; }
-  #tv-view .tv-hero-title { font-size: 21px; }
-  #tv-view .tv-hero-media { order: -1; align-self: center; flex-shrink: 0; }
-  #tv-view .tv-hero-cover { height: 108px; width: 120px; }
-  #tv-view .tv-hero-print { display: none !important; }
-  #tv-view .tv-hero-actions { flex-shrink: 0; padding-top: 12px; }
-  #tv-view .tv-primary-btn { width: 100%; justify-content: center; }
-  #tv-view #tv-hero-secondary-btn { display: none; }
-  #tv-view .tv-rail-section { grid-column: 2; grid-row: 1; min-width: 0; }
-  #tv-view .tv-rail-section .tv-section-hint { display: none; }
-  #tv-view .tv-rail-section > .tv-section-header { display: none; }
-  #tv-view .tv-shelf-section { grid-column: 2; grid-row: 2; min-height: 0; display: flex; flex-direction: column; }
-  #tv-view .tv-game-grid { min-height: 0; overflow-y: auto; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 10px; align-content: start; grid-auto-rows: max-content; flex: 1; }
-  #tv-view .tv-game-card { min-height: 168px; padding: 0; }
-  #tv-view .tv-game-thumb-wrap { height: 92px; aspect-ratio: auto; }
-  #tv-view .tv-game-body { padding: 8px; gap: 6px; }
-  #tv-view .tv-game-title { font-size: 14px; min-height: 35px; }
-  #tv-view .tv-status-bar { min-height: 58px; padding-block: 8px; }
-  #tv-view .tv-prompt-bar { min-height: 44px; padding-block: 8px; }
-  #tv-view .tv-prompts-list { gap: 12px; flex-wrap: wrap; }
-}
-
-/* Incremental TV catalogue: controls remain outside the card focus targets. */
-#tv-view .tv-shelf-tools { display: flex; align-items: center; gap: 12px; }
-#tv-view .tv-catalog-visibility { align-self: flex-start; flex-shrink: 0; margin: 0; min-height: 34px; padding: 6px 10px; font-size: 12px; }
-#tv-view .tv-catalog-paging { grid-column: 1 / -1; display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; padding: 14px 3px; }
-#tv-view .tv-catalog-empty { grid-column: 1 / -1; padding: 20px; }
-#tv-view .tv-section-count { font-variant-numeric: tabular-nums; }

@@ -299,44 +299,11 @@ class LocadoraWebActivity : AppCompatActivity() {
                   ' --shadow-focus: 0 0 0 2.5px ${visuals.webAccentHex}, 0 8px 24px rgba(0, 0, 0, 0.55) !important;' +
                   '}' +
                   'html[data-theme] .tv-hero-scrim { background: linear-gradient(90deg, ${visuals.webBgHex} 12%, rgba(8,10,16,0.82) 56%, rgba(8,10,16,0.35) 100%) !important; }' +
-                  'html[data-theme] .tv-game-card, html[data-theme] .mobile-game-card { border-top: 1px solid rgba(255,255,255,0.12) !important; border-bottom: 1px solid rgba(255,255,255,0.08) !important; }' +
+                  'html[data-theme] .mobile-game-card { border-top: 1px solid rgba(255,255,255,0.12) !important; border-bottom: 1px solid rgba(255,255,255,0.08) !important; }' +
                   '#mobile-mode-toggle, #tv-mode-mobile-btn { display: none !important; }' +
-                  'html[data-mode="tv"] .tv-status-bar { padding: 7px 16px !important; min-height: 44px !important; gap: 8px !important; }' +
-                  'html[data-mode="tv"] .tv-status-left, html[data-mode="tv"] .tv-status-right { gap: 7px !important; }' +
-                  'html[data-mode="tv"] .tv-brand .brand-logo-img { width: 26px !important; height: 26px !important; }' +
-                  'html[data-mode="tv"] .tv-brand .brand-name { font-size: 13px !important; }' +
-                  'html[data-mode="tv"] .tv-active-console-pill { font-size: 11px !important; padding: 3px 9px !important; }' +
-                  'html[data-mode="tv"] #tv-gamepad-indicator { display: none !important; }' +
-                  'html[data-mode="tv"] .tv-top-btn { padding: 5px 9px !important; font-size: 11.5px !important; gap: 5px !important; border-radius: 999px !important; }' +
-                  'html[data-mode="tv"] .tv-hero { min-height: 128px !important; padding: 10px 18px !important; }' +
-                  'html[data-mode="tv"] .dashboard-eyebrow { display: none !important; }' +
-                  'html[data-mode="tv"] .tv-hero-inner { gap: 14px !important; align-items: center !important; }' +
-                  'html[data-mode="tv"] .tv-hero-title { font-size: clamp(16px, 2.1vw, 21px) !important; margin: 2px 0 !important; line-height: 1.15 !important; }' +
-                  'html[data-mode="tv"] .tv-hero-subtitle { font-size: 11px !important; margin: 0 !important; }' +
-                  'html[data-mode="tv"] .tv-hero-actions { margin-top: 7px !important; gap: 8px !important; }' +
-                  'html[data-mode="tv"] .tv-primary-btn { padding: 6px 13px !important; font-size: 11.5px !important; gap: 6px !important; display: inline-flex !important; align-items: center !important; }' +
-                  'html[data-mode="tv"] .tv-hero-cover { width: 102px !important; height: 82px !important; }' +
-                  'html[data-mode="tv"] .tv-hero-print { width: 92px !important; height: 126px !important; }' +
-                  'html[data-mode="tv"] .tv-rail-section { padding: 6px 18px 2px !important; }' +
-                  'html[data-mode="tv"] .tv-console-rail { gap: 7px !important; padding: 3px 0 !important; }' +
-                  'html[data-mode="tv"] .tv-console-card { padding: 6px 12px !important; font-size: 11.5px !important; border-radius: 10px !important; }' +
-                  'html[data-mode="tv"] .tv-shelf-section { padding: 6px 18px 14px !important; }' +
-                  'html[data-mode="tv"] .tv-section-header { margin-bottom: 8px !important; }' +
-                  'html[data-mode="tv"] .tv-section-title { font-size: 13.5px !important; }' +
-                  'html[data-mode="tv"] .tv-game-grid { grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)) !important; gap: 10px !important; }' +
-                  'html[data-mode="tv"] .tv-game-card { border-radius: 10px !important; }' +
-                  'html[data-mode="tv"] .tv-game-thumb-wrap { aspect-ratio: 4 / 3 !important; padding: 6px !important; }' +
-                  'html[data-mode="tv"] .tv-game-body { padding: 6px 8px 8px !important; gap: 4px !important; }' +
-                  'html[data-mode="tv"] .tv-game-title { font-size: 11px !important; line-height: 1.2 !important; min-height: 2.4em !important; }' +
-                  'html[data-mode="tv"] .tv-game-meta { gap: 4px !important; }' +
-                  'html[data-mode="tv"] .tv-game-meta .badge { font-size: 9px !important; padding: 1px 5px !important; }' +
-                  'html[data-mode="tv"] .tv-prompt-bar { padding: 5px 14px !important; min-height: 34px !important; }' +
-                  'html[data-mode="tv"] .tv-prompts-list { gap: 12px !important; font-size: 11px !important; }' +
-                  'html[data-mode="tv"] .tv-rail-hint { display: inline-flex !important; align-items: center !important; flex-shrink: 0 !important; opacity: 0.9 !important; }' +
+                  // TV geometry and type live in dashboard.css, shared with browser validation.
                   'html[data-mode="tv"] *, html[data-mode="tv"] *::before, html[data-mode="tv"] *::after { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }' +
-                  'html[data-mode="tv"] .tv-hero-backdrop { filter: none !important; opacity: 0.28 !important; transition: none !important; }' +
-                  'html[data-mode="tv"] .tv-game-card { transition: none !important; box-shadow: none !important; content-visibility: auto !important; contain-intrinsic-size: 128px 148px !important; contain: layout style paint !important; }' +
-                  'html[data-mode="tv"] .tv-game-card:focus, html[data-mode="tv"] .tv-game-card.is-focused { box-shadow: 0 0 0 2.5px ${visuals.webAccentHex} !important; transform: none !important; }' +
+                  'html[data-mode="tv"] .tv-game-card { transition: none !important; box-shadow: none !important; content-visibility: auto !important; contain-intrinsic-size: 128px 192px !important; contain: layout style paint !important; }' +
                   'html[data-mode="tv"] .tv-console-card, html[data-mode="tv"] .tv-top-btn { transition: none !important; box-shadow: none !important; }' +
                   'html[data-mode="tv"] .sidebar { width: min(500px, 64vw) !important; max-width: 500px !important; display: flex !important; flex-direction: column !important; }' +
                   'html[data-mode="tv"] .sidebar-header { padding: 12px 18px !important; }' +

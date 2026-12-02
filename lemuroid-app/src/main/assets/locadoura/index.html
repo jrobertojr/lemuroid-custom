@@ -184,205 +184,38 @@
          TV VIEW (10-Foot Console Launcher Dashboard)
          ========================================================= -->
     <div id="tv-view" class="view-shell" aria-label="Modo TV Console">
-      <!-- Top Status Bar -->
       <header id="tv-status-bar" class="tv-status-bar">
-        <div class="tv-status-left">
-          <div class="tv-brand">
-            <img
-              src="assets/img/brand-16bit.png"
-              alt="Locadoura"
-              class="brand-logo-img"
-            />
-            <span class="brand-name">VIDEOGAME <small>LOCADORA</small></span>
-          </div>
-          <span id="tv-active-console" class="tv-active-console-pill">Todos os Consoles</span>
-        </div>
-
-        <div class="tv-status-right">
-          <button id="tv-dashboard-back" class="tv-top-btn" type="button" tabindex="-1" aria-label="Voltar à central">‹ Central</button>
-          <div id="tv-gamepad-indicator" class="tv-gamepad-pill" data-connected="false">
-            <span class="gp-dot" aria-hidden="true"></span>
-            <span class="gp-label">Controle: Teclado</span>
-          </div>
-
-          <button
-            id="tv-search-btn"
-            class="tv-top-btn"
-            type="button"
-            tabindex="-1"
-          >
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <circle cx="11" cy="11" r="7"></circle>
-              <line x1="16.65" y1="16.65" x2="21" y2="21"></line>
-            </svg>
-            <span>Buscar</span>
-          </button>
-
-          <button
-            id="tv-library-btn"
-            class="tv-top-btn"
-            type="button"
-            tabindex="-1"
-          >
-            <span>📚 Biblioteca</span>
-          </button>
-
-          <button
-            id="tv-downloads-btn"
-            class="tv-top-btn"
-            type="button"
-            tabindex="-1"
-          >
-            <span>⬇ Downloads</span>
-            <span id="tv-dl-badge" class="badge badge-accent hidden">0</span>
-          </button>
-
-          <button
-            id="tv-menu-btn"
-            class="tv-top-btn"
-            type="button"
-            tabindex="-1"
-          >
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <circle cx="12" cy="12" r="3"></circle>
-              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
-            </svg>
-            <span>Opções</span>
-          </button>
+        <div class="tv-brand">
+          <img src="assets/img/launcher-portal.png" alt="" class="brand-logo-img" />
+          <span class="brand-name">Locadora <small>VIDEOGAME</small></span>
         </div>
       </header>
-
-      <!-- Main TV Scrollable Stage -->
       <main id="tv-stage" class="tv-stage">
-        <!-- Dynamic Cinematic Hero Backdrop -->
-        <section id="tv-hero" class="tv-hero" aria-label="Jogo em Destaque">
-          <div id="tv-hero-backdrop" class="tv-hero-backdrop"></div>
-          <div class="tv-hero-scrim" aria-hidden="true"></div>
-
-          <div class="tv-hero-inner">
-            <div class="tv-hero-info">
-              <div class="dashboard-game-copy">
-              <p class="dashboard-eyebrow">EXPLORE SUA PRÓXIMA AVENTURA</p>
-              <div id="tv-hero-badges" class="tv-hero-badges">
-                <!-- Decorative badges (never focusable) -->
-              </div>
-              <h1 id="tv-hero-title" class="tv-hero-title">Selecione um Jogo</h1>
-              <p id="tv-hero-subtitle" class="tv-hero-subtitle">
-                Use o D-Pad ou setas para navegar pela estante.
-              </p>
-              </div>
-              <div class="tv-hero-actions">
-                <button
-                  id="tv-hero-primary-btn"
-                  class="tv-primary-btn"
-                  type="button"
-                  tabindex="-1"
-                >
-                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                    <polyline points="7 10 12 15 17 10"></polyline>
-                    <line x1="12" y1="15" x2="12" y2="3"></line>
-                  </svg>
-                  <span>Ver detalhes</span>
-                </button>
-                <button
-                  id="tv-hero-secondary-btn"
-                  class="tv-secondary-btn"
-                  type="button"
-                  tabindex="-1"
-                >
-                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <circle cx="12" cy="12" r="10"></circle>
-                    <line x1="12" y1="16" x2="12" y2="12"></line>
-                    <line x1="12" y1="8" x2="12.01" y2="8"></line>
-                  </svg>
-                  <span>Versões & Clones</span>
-                </button>
-              </div>
-            </div>
-
-            <div id="tv-hero-media" class="tv-hero-media">
-              <img id="tv-hero-cover" class="tv-hero-cover hidden" alt="Capa do jogo" decoding="async" />
-              <img id="tv-hero-print" class="tv-hero-print hidden" alt="Captura de tela" decoding="async" />
-            </div>
-          </div>
+        <div class="tv-catalog-toolbar">
+          <section id="tv-console-rail-section" class="tv-rail-section" aria-label="Consoles">
+            <div id="tv-console-rail" class="tv-console-rail"></div>
+          </section>
+          <span id="tv-catalog-filter-slot"></span>
+        </div>
+        <section id="tv-game-shelf-section" class="tv-shelf-section" aria-label="Catálogo de jogos">
+          <h2 id="tv-shelf-title" class="sr-only">Catálogo</h2>
+          <div id="tv-game-grid" class="tv-game-grid"></div>
         </section>
-
-        <!-- Console Rail -->
-        <section id="tv-console-rail-section" class="tv-rail-section" aria-label="Consoles">
-          <div class="tv-section-header">
-            <h2 class="tv-section-title">Consoles</h2>
-            <span class="tv-section-hint">L1 / R1 para trocar rápido</span>
+        <section id="tv-hero" class="tv-selection-summary" aria-label="Jogo selecionado">
+          <div class="tv-selection-copy">
+            <h2 id="tv-hero-title" class="tv-hero-title">Selecione um jogo</h2>
+            <p id="tv-hero-subtitle" class="tv-hero-subtitle">Use o direcional para navegar pelo catálogo.</p>
           </div>
-          <div id="tv-console-rail" class="tv-console-rail">
-            <!-- Console items with data-focusable="true" data-focus-group="tv-consoles" -->
-          </div>
-        </section>
-
-        <!-- Game Shelf / Grid -->
-        <section id="tv-game-shelf-section" class="tv-shelf-section" aria-label="Estante de Jogos">
-          <div class="tv-section-header">
-            <h2 id="tv-shelf-title" class="tv-section-title">Catálogo</h2>
-            <div class="tv-shelf-tools">
-              <span id="tv-catalog-filter-slot"></span>
-              <span id="tv-shelf-count" class="tv-section-count">0 títulos</span>
-            </div>
-          </div>
-          <div id="tv-game-grid" class="tv-game-grid">
-            <!-- Game cards with data-focusable="true" data-focus-group="tv-games" -->
-          </div>
+          <button id="tv-hero-primary-btn" data-focusable="true" data-focus-group="tv-summary" class="tv-primary-btn" type="button" tabindex="-1" disabled>Ver detalhes</button>
         </section>
       </main>
-
-      <!-- Fixed Bottom Console Controller Button Prompts Bar -->
-      <footer id="tv-prompt-bar" class="tv-prompt-bar" aria-label="Atalhos do Controle">
+      <footer id="tv-prompt-bar" class="tv-prompt-bar" aria-label="Atalhos do controle">
         <div id="tv-prompts-list" class="tv-prompts-list">
-          <div class="tv-prompt-item">
-            <span class="btn-svg-icon btn-confirm" aria-hidden="true">
-              <svg viewBox="0 0 24 24" width="22" height="22">
-                <circle cx="12" cy="12" r="10" fill="currentColor"></circle>
-                <text x="12" y="16" text-anchor="middle" font-size="11" font-weight="800" fill="#052e16">A</text>
-              </svg>
-            </span>
-            <span>Confirmar</span>
-          </div>
-          <div class="tv-prompt-item">
-            <span class="btn-svg-icon btn-back" aria-hidden="true">
-              <svg viewBox="0 0 24 24" width="22" height="22">
-                <circle cx="12" cy="12" r="10" fill="currentColor"></circle>
-                <text x="12" y="16" text-anchor="middle" font-size="11" font-weight="800" fill="#ffffff">B</text>
-              </svg>
-            </span>
-            <span>Voltar</span>
-          </div>
-          <div class="tv-prompt-item">
-            <span class="btn-svg-icon btn-search" aria-hidden="true">
-              <svg viewBox="0 0 24 24" width="22" height="22">
-                <circle cx="12" cy="12" r="10" fill="currentColor"></circle>
-                <text x="12" y="16" text-anchor="middle" font-size="11" font-weight="800" fill="#271a03">Y</text>
-              </svg>
-            </span>
-            <span>Buscar</span>
-          </div>
-          <div class="tv-prompt-item">
-            <span class="btn-svg-icon btn-menu" aria-hidden="true">
-              <svg viewBox="0 0 24 24" width="22" height="22">
-                <circle cx="12" cy="12" r="10" fill="currentColor"></circle>
-                <text x="12" y="16" text-anchor="middle" font-size="11" font-weight="800" fill="#ffffff">X</text>
-              </svg>
-            </span>
-            <span>Menu</span>
-          </div>
-          <div class="tv-prompt-item">
-            <span class="btn-svg-icon btn-shoulder" aria-hidden="true">
-              <svg viewBox="0 0 46 24" width="42" height="22">
-                <rect x="1" y="2" width="44" height="20" rx="6" fill="none" stroke="currentColor" stroke-width="2"></rect>
-                <text x="23" y="15.5" text-anchor="middle" font-size="10" font-weight="800" fill="currentColor">L1/R1</text>
-              </svg>
-            </span>
-            <span>Trocar Console</span>
-          </div>
+          <button id="tv-dashboard-back" data-focusable="true" data-focus-group="tv-actions" class="tv-top-btn" type="button" tabindex="-1">Central</button>
+          <button id="tv-search-btn" data-focusable="true" data-focus-group="tv-actions" class="tv-top-btn" type="button" tabindex="-1">Buscar</button>
+          <button id="tv-menu-btn" data-focusable="true" data-focus-group="tv-actions" class="tv-top-btn" type="button" tabindex="-1">Menu</button>
         </div>
+        <span id="tv-shelf-count" class="tv-section-count">0 títulos</span>
       </footer>
     </div>
 

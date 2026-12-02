@@ -602,7 +602,7 @@ function closeGameModal() {
   }
 }
 
-let activeUtilityTab = null; // "library" | "downloads" | null
+let activeUtilityTab = null; // "menu" | "library" | "downloads" | null
 let utilityModalSeq = 0;
 let tvLibraryCache = [];
 let libraryPage = 0;
@@ -717,13 +717,34 @@ async function openUtilityModal(tab, { keepPage = false } = {}) {
   const bodyEl = document.getElementById("utility-modal-body");
   if (!modal || !bodyEl) return;
 
+  const changedTab = activeUtilityTab !== tab;
+  const focusContent = () => {
+    // A different utility page must not inherit the old page's nearest spatial neighbor.
+    // Keep an explicit move to Close while the asynchronous library is loading.
+    if (changedTab && document.activeElement !== document.getElementById("utility-modal-close")) {
+      focusFirst(modal, { silent: true });
+    } else refreshFocus({ silent: true });
+  };
   activeUtilityTab = tab;
   if (!keepPage) libraryPage = 0;
   modal.classList.remove("hidden");
 
+  if (tab === "menu") {
+    ++utilityModalSeq;
+    if (titleEl) titleEl.textContent = "Menu da Locadora";
+    bodyEl.innerHTML = `
+      <div class="tv-menu-actions">
+        <button type="button" class="sb-btn-secondary" data-util-action="open-library" data-focus-default="true" data-focusable="true" data-focus-group="modal-utility">Biblioteca <span>Jogos no dispositivo</span></button>
+        <button type="button" class="sb-btn-secondary" data-util-action="open-downloads" data-focusable="true" data-focus-group="modal-utility">Downloads <span>Fila e transferências recentes</span></button>
+        <button type="button" class="sb-btn-secondary" data-util-action="open-settings" data-focusable="true" data-focus-group="modal-utility">Configurações <span>Pastas, fontes, som e controle</span></button>
+      </div>`;
+    focusFirst(modal, { silent: true });
+    return;
+  }
   if (tab === "downloads") {
+    ++utilityModalSeq;
     renderUtilityDownloads();
-    refreshFocus({ silent: true });
+    focusContent();
     return;
   }
 
@@ -742,7 +763,7 @@ async function openUtilityModal(tab, { keepPage = false } = {}) {
       <p class="sb-desc">${res.error ? escapeHtml(res.error) : "Nenhum jogo indexado. Configure a pasta de jogos na Tela Inicial e sincronize a biblioteca."}</p>
       <button type="button" class="sb-btn-secondary" data-util-action="sync-lib" data-focusable="true" data-focus-group="modal-utility" style="margin-top:10px;">🔄 Sincronizar Agora</button>
     `;
-    refreshFocus({ silent: true });
+    focusContent();
     return;
   }
 
@@ -777,7 +798,7 @@ async function openUtilityModal(tab, { keepPage = false } = {}) {
       <button type="button" class="sb-btn-secondary" data-util-action="library-next" data-focusable="true" data-focus-group="modal-utility" ${(libraryPage + 1) * LIBRARY_PAGE_SIZE >= tvLibraryCache.length ? "disabled" : ""}>Próxima</button>
     </div>
   `;
-  refreshFocus({ silent: true });
+  focusContent();
 }
 
 function bindModalEvents() {
@@ -1012,7 +1033,14 @@ function bindModalEvents() {
       const actBtn = e.target.closest("[data-util-action]");
       if (!actBtn) return;
       const act = actBtn.dataset.utilAction;
-      if (act === "library-prev" || act === "library-next") {
+      if (act === "open-library" || act === "open-downloads") {
+        playConfirm();
+        await openUtilityModal(act === "open-library" ? "library" : "downloads");
+      } else if (act === "open-settings") {
+        playConfirm();
+        closeUtilityModal();
+        openSidebar();
+      } else if (act === "library-prev" || act === "library-next") {
         libraryPage += act === "library-next" ? 1 : -1;
         await openUtilityModal("library", { keepPage: true });
       } else if (act === "cancel-dl") {
@@ -1126,6 +1154,7 @@ function handleInputAction(action) {
       if (!modalOpen && !isConfirmModalOpen()) {
         playSwitch();
         if (sidebarOpen) closeSidebar();
+        else if (currentEffectiveMode === "tv") openUtilityModal("menu");
         else openSidebar();
       }
       break;
@@ -1228,7 +1257,7 @@ async function prepareDashboard() {
 
   initTvView({
     onSelectConsole: selectConsole,
-    onOpenSidebar: () => openSidebar(),
+    onOpenSidebar: () => openUtilityModal("menu"),
     onOpenSearchModal: openSearchModal,
     onOpenGameModal: openGameModal,
     onToast: showToast,

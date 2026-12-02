@@ -1082,14 +1082,14 @@ class RetroArchNetplayLoopbackTest {
                 "Client must receive host CMD_PLAYER_CHAT",
                 awaitUntil { client.chatMessages.value.any { it.sender == "HostP1" && it.text == "Bem-vindo!" } },
             )
-            assertTrue("Client notice must surface incoming chat", clientNotices.any { "Bem-vindo!" in it })
+            assertTrue("Client notice must surface incoming chat", awaitUntil { clientNotices.any { "Bem-vindo!" in it } })
 
             client.sendChatMessage("Bora jogar!")
             assertTrue(
                 "Host must receive client CMD_PLAYER_CHAT",
                 awaitUntil { host.chatMessages.value.any { it.sender == "ClientP2" && it.text == "Bora jogar!" } },
             )
-            assertTrue("Host notice must surface incoming chat", hostNotices.any { "Bora jogar!" in it })
+            assertTrue("Host notice must surface incoming chat", awaitUntil { hostNotices.any { "Bora jogar!" in it } })
         } finally {
             client?.close()
             host.close()
