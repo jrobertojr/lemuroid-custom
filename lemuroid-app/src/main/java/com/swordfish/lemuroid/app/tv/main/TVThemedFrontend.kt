@@ -9,6 +9,7 @@ import com.swordfish.lemuroid.app.mobile.shared.compose.ui.themeArtwork
 import com.swordfish.lemuroid.app.mobile.shared.compose.ui.LocalFrontendMotion
 import com.swordfish.lemuroid.app.mobile.shared.compose.ui.rememberFrontendMotion
 import com.swordfish.lemuroid.app.mobile.shared.compose.ui.rememberFrontendLoop
+import com.swordfish.lemuroid.app.shared.hub.HubDirectionalNavigation
 import android.view.KeyEvent
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
@@ -20,6 +21,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -564,6 +566,10 @@ private fun TVThemedFrontendContent(
     val rootFocusRequester = remember { FocusRequester() }
     val settingsFocusRequester = remember { FocusRequester() }
     var settingsFocused by remember { mutableStateOf(false) }
+    var filtersFocused by remember { mutableStateOf(false) }
+    var libraryRootFocused by remember { mutableStateOf(false) }
+    val selectedFilterFocusRequester = remember { FocusRequester() }
+    var filterFocusRequest by remember { mutableIntStateOf(0) }
     val firstItemFocusRequester = remember { FocusRequester() }
 
     // Always keep keyboard/gamepad focus anchored on the root Surface whenever no dialog is open.
@@ -576,9 +582,9 @@ private fun TVThemedFrontendContent(
         locadoraSelectedConsoleKey,
         consoleRoomSelectedKey,
     ) {
-        if (!isDialogOpen && !settingsFocused) {
+        if (!isDialogOpen && !settingsFocused && !filtersFocused) {
             delay(40)
-            if (!settingsFocused) runCatching { rootFocusRequester.requestFocus() }
+            if (!settingsFocused && !filtersFocused) runCatching { rootFocusRequester.requestFocus() }
         }
     }
 
@@ -602,7 +608,7 @@ private fun TVThemedFrontendContent(
             selectedTabKey = availableFilters.getOrNull(targetIdx)?.selectionKey()
             filterSwitchToken++
             FrontendSoundEngine.playSwitchSystem(context, theme)
-            runCatching { rootFocusRequester.requestFocus() }
+            if (filtersFocused) filterFocusRequest++ else runCatching { rootFocusRequester.requestFocus() }
         }
     }
 
@@ -613,8 +619,8 @@ private fun TVThemedFrontendContent(
             selectedTabKey = availableFilters.getOrNull(targetIdx)?.selectionKey()
             filterSwitchToken++
             FrontendSoundEngine.playSwitchSystem(context, theme)
-            runCatching { rootFocusRequester.requestFocus() }
         }
+        if (targetIdx >= 0) runCatching { rootFocusRequester.requestFocus() }
     }
 
     val moveLinearIndex: (Int) -> Unit = { delta ->
@@ -635,17 +641,8 @@ private fun TVThemedFrontendContent(
         val count = filteredEntries.size
         if (count > 0) {
             val current = selectedGameIndex.coerceIn(0, count - 1)
-            val target = current + rowDelta * columns
-            val next =
-                when {
-                    target in 0 until count -> target
-                    rowDelta > 0 -> current % columns
-                    else -> {
-                        val col = current % columns
-                        val lastRowStart = ((count - 1) / columns) * columns
-                        (lastRowStart + col).coerceAtMost(count - 1)
-                    }
-                }
+            val next = HubDirectionalNavigation.move(current, count, columns,
+                if (rowDelta < 0) HubDirectionalNavigation.Direction.UP else HubDirectionalNavigation.Direction.DOWN)
             if (next != current) {
                 returnToGameId = null
                 selectedGameIndex = next
@@ -668,14 +665,23 @@ private fun TVThemedFrontendContent(
             Modifier
                 .fillMaxSize()
                 .focusRequester(rootFocusRequester)
+                .onFocusChanged { libraryRootFocused = it.isFocused }
                 .focusable()
                 .onPreviewKeyEvent { keyEvent ->
                     if (isDialogOpen) return@onPreviewKeyEvent false
-                    // The real settings target handles A/Enter; do not launch the selected game.
-                    // B retains its existing library navigation; X stays a game action on the library.
-                    if (settingsFocused && keyEvent.nativeKeyEvent.keyCode !in setOf(
-                            KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE,
-                        )) return@onPreviewKeyEvent false
+                    val keyCode = keyEvent.nativeKeyEvent.keyCode
+                    val backKey = keyCode in setOf(KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE)
+                    if ((filtersFocused || settingsFocused) && backKey) {
+                        if (keyEvent.type == KeyEventType.KeyUp && !keyEvent.nativeKeyEvent.isCanceled) rootFocusRequester.requestFocus()
+                        return@onPreviewKeyEvent true
+                    }
+                    val localNavigation = keyCode in setOf(
+                        KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
+                        KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER,
+                    )
+                    if (!libraryRootFocused && localNavigation) return@onPreviewKeyEvent false
+                    // Game-specific shortcuts must not act on a background selection while a header control owns focus.
+                    if ((filtersFocused || settingsFocused) && keyCode in setOf(KeyEvent.KEYCODE_BUTTON_X, KeyEvent.KEYCODE_BUTTON_Y)) return@onPreviewKeyEvent true
 
                     when (keyEvent.nativeKeyEvent.keyCode) {
                         KeyEvent.KEYCODE_DPAD_LEFT -> {
@@ -684,11 +690,20 @@ private fun TVThemedFrontendContent(
                                     val rowSize = netflixRows.getOrNull(netflixRowIndex.coerceIn(0, (netflixRows.size - 1).coerceAtLeast(0)))?.games?.size ?: 0
                                     if (rowSize > 0) {
                                         returnToGameId = null
-                                        netflixColIndex = (netflixColIndex.coerceIn(0, rowSize - 1) - 1 + rowSize) % rowSize
+                                        netflixColIndex = (netflixColIndex.coerceIn(0, rowSize - 1) - 1).coerceAtLeast(0)
                                         FrontendSoundEngine.playNavigate(context, theme)
                                     }
                                 } else {
-                                    moveLinearIndex(-1)
+                                    val columns = when (theme) {
+                                        FrontendTheme.RETRO_80_90 -> RETRO_8090_GRID_COLUMNS
+                                        FrontendTheme.THRASH_METAL -> THRASH_METAL_GRID_COLUMNS
+                                        FrontendTheme.LOCADORA -> 6
+                                        else -> 0
+                                    }
+                                    if (columns > 0) {
+                                        val next = HubDirectionalNavigation.move(selectedGameIndex, filteredEntries.size, columns, HubDirectionalNavigation.Direction.LEFT)
+                                        if (next != selectedGameIndex) { returnToGameId = null; selectedGameIndex = next; FrontendSoundEngine.playNavigate(context, theme) }
+                                    } else moveLinearIndex(-1)
                                 }
                             }
                             true
@@ -700,11 +715,20 @@ private fun TVThemedFrontendContent(
                                     val rowSize = netflixRows.getOrNull(netflixRowIndex.coerceIn(0, (netflixRows.size - 1).coerceAtLeast(0)))?.games?.size ?: 0
                                     if (rowSize > 0) {
                                         returnToGameId = null
-                                        netflixColIndex = (netflixColIndex.coerceIn(0, rowSize - 1) + 1) % rowSize
+                                        netflixColIndex = (netflixColIndex.coerceIn(0, rowSize - 1) + 1).coerceAtMost(rowSize - 1)
                                         FrontendSoundEngine.playNavigate(context, theme)
                                     }
                                 } else {
-                                    moveLinearIndex(+1)
+                                    val columns = when (theme) {
+                                        FrontendTheme.RETRO_80_90 -> RETRO_8090_GRID_COLUMNS
+                                        FrontendTheme.THRASH_METAL -> THRASH_METAL_GRID_COLUMNS
+                                        FrontendTheme.LOCADORA -> 6
+                                        else -> 0
+                                    }
+                                    if (columns > 0) {
+                                        val next = HubDirectionalNavigation.move(selectedGameIndex, filteredEntries.size, columns, HubDirectionalNavigation.Direction.RIGHT)
+                                        if (next != selectedGameIndex) { returnToGameId = null; selectedGameIndex = next; FrontendSoundEngine.playNavigate(context, theme) }
+                                    } else moveLinearIndex(+1)
                                 }
                             }
                             true
@@ -717,17 +741,17 @@ private fun TVThemedFrontendContent(
                                     FrontendTheme.RETRO_80_90 -> selectedGameIndex < RETRO_8090_GRID_COLUMNS
                                     FrontendTheme.THRASH_METAL -> selectedGameIndex < THRASH_METAL_GRID_COLUMNS
                                     FrontendTheme.LOCADORA -> selectedGameIndex < 6
-                                    else -> selectedGameIndex == 0
+                                    else -> true
                                 }
                                 if (firstRow || filteredEntries.isEmpty()) {
-                                    settingsFocusRequester.requestFocus()
+                                    filterFocusRequest++
                                     return@onPreviewKeyEvent true
                                 }
                                 when (theme) {
                                     FrontendTheme.NETFLIX -> {
                                         val rowCount = netflixRows.size
                                         if (rowCount > 0) {
-                                            val nextRow = (netflixRowIndex.coerceIn(0, rowCount - 1) - 1 + rowCount) % rowCount
+                                            val nextRow = (netflixRowIndex.coerceIn(0, rowCount - 1) - 1).coerceAtLeast(0)
                                             returnToGameId = null
                                             netflixRowIndex = nextRow
                                             val nextSize = netflixRows[nextRow].games.size
@@ -752,7 +776,7 @@ private fun TVThemedFrontendContent(
                                     FrontendTheme.NETFLIX -> {
                                         val rowCount = netflixRows.size
                                         if (rowCount > 0) {
-                                            val nextRow = (netflixRowIndex.coerceIn(0, rowCount - 1) + 1) % rowCount
+                                            val nextRow = (netflixRowIndex.coerceIn(0, rowCount - 1) + 1).coerceAtMost(rowCount - 1)
                                             returnToGameId = null
                                             netflixRowIndex = nextRow
                                             val nextSize = netflixRows[nextRow].games.size
@@ -880,6 +904,10 @@ private fun TVThemedFrontendContent(
                     onBackToHub = onRequestExit,
                     onOpenSettings = onOpenSettings,
                     settingsFocusRequester = settingsFocusRequester,
+                    selectedFilterFocusRequester = selectedFilterFocusRequester,
+                    filterFocusRequest = filterFocusRequest,
+                    libraryFocusRequester = rootFocusRequester,
+                    onFiltersFocusedChange = { filtersFocused = it },
                     onSettingsFocusedChange = { settingsFocused = it },
                     onReturnToLibrary = { rootFocusRequester.requestFocus() },
                 )
@@ -1131,6 +1159,10 @@ private fun TVTopBar(
     onBackToHub: () -> Unit,
     onOpenSettings: () -> Unit,
     settingsFocusRequester: FocusRequester,
+    selectedFilterFocusRequester: FocusRequester,
+    filterFocusRequest: Int,
+    libraryFocusRequester: FocusRequester,
+    onFiltersFocusedChange: (Boolean) -> Unit,
     onSettingsFocusedChange: (Boolean) -> Unit,
     onReturnToLibrary: () -> Unit,
 ) {
@@ -1144,6 +1176,13 @@ private fun TVTopBar(
 
     LaunchedEffect(selectedIndex) {
         runCatching { if (motion.animatedScroll) listState.animateScrollToItem(selectedIndex) else listState.scrollToItem(selectedIndex) }
+    }
+    LaunchedEffect(filterFocusRequest) {
+        if (filterFocusRequest > 0) {
+            listState.scrollToItem(selectedIndex)
+            androidx.compose.runtime.withFrameNanos { }
+            runCatching { selectedFilterFocusRequester.requestFocus() }
+        }
     }
 
     Column(
@@ -1176,30 +1215,37 @@ private fun TVTopBar(
                 modifier =
                     Modifier
                         .weight(1f)
-                        .focusProperties { canFocus = false },
+                        .onFocusChanged { onFiltersFocusedChange(it.hasFocus) }
+                        .focusGroup(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 item(key = "filter_all") {
-                    TVNonFocusableFilterPill(
+                    TVFilterPill(
                         label = "Todos",
                         selected = selectedFilter is TVFilter.All,
+                        focusRequester = if (selectedFilter is TVFilter.All) selectedFilterFocusRequester else null,
+                        libraryFocusRequester = libraryFocusRequester,
                         accentColor = accent,
                         onClick = { onSelectFilter(TVFilter.All) },
                     )
                 }
                 item(key = "filter_recents") {
-                    TVNonFocusableFilterPill(
+                    TVFilterPill(
                         label = "Recentes",
                         selected = selectedFilter is TVFilter.Recents,
+                        focusRequester = if (selectedFilter is TVFilter.Recents) selectedFilterFocusRequester else null,
+                        libraryFocusRequester = libraryFocusRequester,
                         accentColor = accent,
                         onClick = { onSelectFilter(TVFilter.Recents) },
                     )
                 }
                 item(key = "filter_favorites") {
-                    TVNonFocusableFilterPill(
+                    TVFilterPill(
                         label = "Favoritos",
                         selected = selectedFilter is TVFilter.Favorites,
+                        focusRequester = if (selectedFilter is TVFilter.Favorites) selectedFilterFocusRequester else null,
+                        libraryFocusRequester = libraryFocusRequester,
                         accentColor = accent,
                         onClick = { onSelectFilter(TVFilter.Favorites) },
                     )
@@ -1207,9 +1253,11 @@ private fun TVTopBar(
                 items(groupedSystems, key = { "filter_sys_${it.key}" }) { group ->
                     val label = if (group.isArcade) "ARCADE" else resolveSystemShortName(group.key)
                     val targetFilter = if (group.isArcade) TVFilter.Arcade else TVFilter.System(group.key)
-                    TVNonFocusableFilterPill(
+                    TVFilterPill(
                         label = "$label (${group.count})",
                         selected = selectedFilter == targetFilter,
+                        focusRequester = if (selectedFilter == targetFilter) selectedFilterFocusRequester else null,
+                        libraryFocusRequester = libraryFocusRequester,
                         accentColor = accent,
                         onClick = { onSelectFilter(targetFilter) },
                     )
@@ -1273,27 +1321,35 @@ private fun TVBumperBadge(
 }
 
 @Composable
-private fun TVNonFocusableFilterPill(
+private fun TVFilterPill(
     label: String,
     selected: Boolean,
+    focusRequester: FocusRequester?,
+    libraryFocusRequester: FocusRequester,
     accentColor: Color,
     onClick: () -> Unit,
 ) {
+    var focused by remember { mutableStateOf(false) }
     val bgColor by animateColorAsState(
-        targetValue = if (selected) accentColor else Color.White.copy(alpha = 0.08f),
+        targetValue = if (selected || focused) accentColor else Color.White.copy(alpha = 0.08f),
         label = "filter_pill_bg",
     )
-    val contentColor = if (selected) Color.Black else Color.White.copy(alpha = 0.78f)
+    val contentColor = if (selected || focused) Color.Black else Color.White.copy(alpha = 0.78f)
 
     Surface(
         modifier =
             Modifier
-                .focusProperties { canFocus = false }
+                .optionalFocusRequester(focusRequester)
+                .onFocusChanged { focused = it.isFocused }
+                .focusProperties { down = libraryFocusRequester; up = FocusRequester.Cancel }
+                .tvConfirmKeyAction(onClick)
                 .clickable(onClick = onClick),
         shape = RoundedCornerShape(50),
         color = bgColor,
         border =
-            if (selected) {
+            if (focused) {
+                BorderStroke(3.dp, Color.White)
+            } else if (selected) {
                 BorderStroke(1.5.dp, Color.White.copy(alpha = 0.9f))
             } else {
                 BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))

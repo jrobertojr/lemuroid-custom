@@ -5,6 +5,7 @@
  */
 
 let currentFocused = null;
+let currentSnapshot = null;
 const focusHistory = [];
 let onFocusChangeCb = null;
 
@@ -12,7 +13,7 @@ function isElementVisible(el, rects = null) {
   if (!el || !el.isConnected) return false;
   if (el.disabled || el.getAttribute("aria-disabled") === "true") return false;
   if (el.closest('[aria-hidden="true"]')) return false;
-  if (el.closest(".hidden")) return false;
+  if (el.closest(".hidden") || el.closest("[inert]")) return false;
 
   const style = typeof getComputedStyle === "function" ? getComputedStyle(el) : null;
   if (style && (style.display === "none" || style.visibility === "hidden")) {
@@ -22,6 +23,45 @@ function isElementVisible(el, rects = null) {
   const rect = el.getBoundingClientRect();
   if (rects) rects.set(el, rect);
   return rect.width > 0 && rect.height > 0;
+}
+
+// Identity survives a catalogue refresh, unlike a DOM reference or a title.
+function snapshot(el, scope) {
+  const identity = [];
+  for (const name of ["id", "data-focus-key", "data-tv-game-key", "data-tv-console-id"]) {
+    const value = el.getAttribute(name);
+    if (value) { identity.push([name, value]); break; }
+  }
+  if (!identity.length) {
+    for (const name of ["data-util-action", "data-dl-id", "data-util-lib-idx", "data-util-delete-idx"]) {
+      const value = el.getAttribute(name);
+      if (value !== null) identity.push([name, value]);
+    }
+  }
+  return { element: el, scope, identity, rect: el.getBoundingClientRect() };
+}
+
+function restoreSnapshot(saved, candidates, allowNearest = false) {
+  if (!saved) return null;
+  if (candidates.includes(saved.element)) return saved.element;
+  if (saved.identity.length) {
+    const replacement = candidates.find(el => saved.identity.every(([key, value]) => el.getAttribute(key) === value));
+    if (replacement) return replacement;
+  }
+  // If a selected game was removed, continue at the nearest remaining card,
+  // rather than unexpectedly jumping back to the dashboard header.
+  if (allowNearest) {
+    const group = saved.element.getAttribute("data-focus-group");
+    const siblings = group ? candidates.filter(el => el.getAttribute("data-focus-group") === group) : [];
+    return siblings.sort((a, b) => {
+      const distance = el => {
+        const r = el.getBoundingClientRect();
+        return Math.abs(r.left - saved.rect.left) + Math.abs(r.top - saved.rect.top);
+      };
+      return distance(a) - distance(b);
+    })[0] || null;
+  }
+  return null;
 }
 
 /**
@@ -59,7 +99,18 @@ export function getFocusableElements(scopeRoot = getActiveScope(), rects = null)
 }
 
 export function getCurrentFocused() {
-  if (currentFocused && isElementVisible(currentFocused)) {
+  const scope = getActiveScope();
+  // Tab, touch and native WebView focus can move independently of the D-pad.
+  // Reconcile before dispatching A so the visible target is the active target.
+  const nativeFocused = typeof document !== "undefined" ? document.activeElement : null;
+  if (nativeFocused && nativeFocused !== currentFocused &&
+      nativeFocused.getAttribute?.("data-focusable") === "true" &&
+      isElementVisible(nativeFocused) &&
+      (scope === document || scope?.contains(nativeFocused))) {
+    return focusElement(nativeFocused, { scroll: false });
+  }
+  if (currentFocused && isElementVisible(currentFocused) &&
+      (scope === document || scope?.contains(currentFocused))) {
     return currentFocused;
   }
   return null;
@@ -76,6 +127,7 @@ export function clearFocus() {
   }
   const prev = currentFocused;
   currentFocused = null;
+  currentSnapshot = null;
   if (prev && onFocusChangeCb) {
     onFocusChangeCb(null, prev);
   }
@@ -90,16 +142,21 @@ export function focusElement(el, options = {}) {
     return null;
   }
 
+  const scope = getActiveScope();
+  if (scope !== document && !scope?.contains(el)) return null;
+
   const prev = currentFocused;
   if (prev && prev !== el && prev.classList) {
     prev.classList.remove("is-focused");
   }
 
-  if (prev && prev !== el) {
-    focusHistory.push(prev);
+  // Keep overlay origins independently of how many items are traversed inside it.
+  if (prev && prev !== el && currentSnapshot?.scope !== scope) {
+    focusHistory.push(currentSnapshot || snapshot(prev, scope));
     if (focusHistory.length > 32) focusHistory.shift();
   }
   currentFocused = el;
+  currentSnapshot = snapshot(el, scope);
   el.classList.add("is-focused");
 
   if (typeof el.focus === "function") {
@@ -140,7 +197,8 @@ export function focusFirst(scopeOrSelector = null, options = {}) {
 
   const candidates = getFocusableElements(root);
   if (candidates.length === 0) return null;
-  return focusElement(candidates[0], options);
+  const preferred = candidates.find(el => el.getAttribute("data-focus-default") === "true");
+  return focusElement(preferred || candidates[0], options);
 }
 
 /**
@@ -154,10 +212,19 @@ export function refreshFocus(options = {}) {
     cur.classList.add("is-focused");
     return cur;
   }
-  // Closing a dialog returns to its source card instead of the first header action.
-  while (focusHistory.length) {
-    const previous = focusHistory.pop();
-    if (isElementVisible(previous) && (scope === document || scope.contains(previous))) {
+  const candidates = getFocusableElements(scope);
+  if (currentSnapshot?.scope === scope) {
+    const replacement = restoreSnapshot(currentSnapshot, candidates, true);
+    if (replacement) return focusElement(replacement, options);
+  }
+  // Entering an overlay must keep its origin available for the eventual Back.
+  // Returning through nested overlays restores the most recent valid origin.
+  for (let index = focusHistory.length - 1; index >= 0; index--) {
+    const saved = focusHistory[index];
+    if (saved.scope !== scope) continue;
+    const previous = restoreSnapshot(saved, candidates, true);
+    if (previous) {
+      focusHistory.splice(index);
       return focusElement(previous, options);
     }
   }
@@ -189,6 +256,7 @@ export function move(direction) {
 
   let bestEl = null;
   let bestScore = Infinity;
+  let bestHasOverlap = false;
 
   for (let i = 0; i < candidates.length; i++) {
     const cand = candidates[i];
@@ -236,8 +304,9 @@ export function move(direction) {
 
     // Strongly favor elements aligned along the orthogonal axis
     const score = primaryDist + perpDist * (hasOverlap ? 0.35 : 2.6);
-    if (score < bestScore) {
+    if ((hasOverlap && !bestHasOverlap) || (hasOverlap === bestHasOverlap && score < bestScore)) {
       bestScore = score;
+      bestHasOverlap = hasOverlap;
       bestEl = cand;
     }
   }

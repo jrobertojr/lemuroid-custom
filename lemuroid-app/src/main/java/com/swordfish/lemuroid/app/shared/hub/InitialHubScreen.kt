@@ -168,13 +168,14 @@ fun InitialHubScreen(
     var availableRelease by remember { mutableStateOf(GitHubReleaseUpdater.cachedRelease) }
     var updatePromptRelease by remember { mutableStateOf<GitHubReleaseInfo?>(null) }
     var updatePromptButtonIndex by rememberSaveable { mutableIntStateOf(0) } // 0 = Sim, 1 = Não
-    val updatePromptActionTracker = remember { BackKeyPressTracker() }
+    val actionKeyTracker = remember { BackKeyPressTracker() }
     var isUpdatingApp by remember { mutableStateOf(false) }
     var updateProgressPct by remember { mutableIntStateOf(0) }
     var updateProgressText by remember { mutableStateOf<String?>(null) }
 
     var selectedCardIndex by rememberSaveable { mutableIntStateOf(0) }
     var cardsAreVertical by remember { mutableStateOf(false) }
+    var themePickerColumns by remember { mutableIntStateOf(3) }
     var focusedRow by rememberSaveable { mutableIntStateOf(1) } // 0 = top bar, 1 = cards
     var topBarFocusIndex by rememberSaveable { mutableIntStateOf(0) } // 0 = Configurações, 1 = Sair
     var overlayState by rememberSaveable { mutableStateOf(HubOverlayState.NONE) }
@@ -244,7 +245,7 @@ fun InitialHubScreen(
         ) {
             updatePromptRelease = release
             updatePromptButtonIndex = 0
-            updatePromptActionTracker.reset()
+            actionKeyTracker.reset()
             overlayState = HubOverlayState.UPDATE_PROMPT
         } else if (overlayState == HubOverlayState.UPDATE_PROMPT && (updatePromptRelease ?: availableRelease)?.canDownload != true) {
             updatePromptRelease = null
@@ -310,7 +311,7 @@ fun InitialHubScreen(
             AppEntrySessionTracker.markPromptHandled(appEntryId, tag)
         }
         updatePromptRelease = null
-        updatePromptActionTracker.reset()
+        actionKeyTracker.reset()
         if (overlayState == HubOverlayState.UPDATE_PROMPT) {
             overlayState = HubOverlayState.NONE
         }
@@ -322,7 +323,7 @@ fun InitialHubScreen(
             AppEntrySessionTracker.markPromptHandled(appEntryId, release.tagName)
         }
         updatePromptRelease = null
-        updatePromptActionTracker.reset()
+        actionKeyTracker.reset()
         overlayState = HubOverlayState.NONE
         handleCheckOrInstallUpdate()
     }
@@ -372,8 +373,9 @@ fun InitialHubScreen(
             onConsumedInitialOpenSettings()
         }
     }
-    LaunchedEffect(overlayState) {
-        runCatching { focusRequester.requestFocus() }
+    LaunchedEffect(overlayState, showSplash, isResumed) {
+        actionKeyTracker.reset()
+        if (isResumed && !showSplash) runCatching { focusRequester.requestFocus() }
     }
 
     val cards =
@@ -458,27 +460,24 @@ fun InitialHubScreen(
                         KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_BUTTON_B,
                         KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_BUTTON_SELECT,
                     )
-                    if (overlayState == HubOverlayState.UPDATE_PROMPT && actionKey) {
+                    if (actionKey) {
                         if (keyEvent.type == KeyEventType.KeyDown) {
-                            updatePromptActionTracker.down(
+                            actionKeyTracker.down(
                                 keyEvent.nativeKeyEvent.keyCode,
                                 keyEvent.nativeKeyEvent.repeatCount,
                             )
                             return@onPreviewKeyEvent true
                         }
                         if (keyEvent.type != KeyEventType.KeyUp ||
-                            !updatePromptActionTracker.up(
+                            !actionKeyTracker.up(
                                 keyEvent.nativeKeyEvent.keyCode,
                                 keyEvent.nativeKeyEvent.isCanceled,
                             )
                         ) {
                             return@onPreviewKeyEvent true
                         }
-                    } else {
-                        // Activate on release so opening a dialog/screen cannot also receive this press.
-                        if (actionKey && keyEvent.type == KeyEventType.KeyDown) return@onPreviewKeyEvent true
-                        if (!actionKey && keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                        if (actionKey && keyEvent.nativeKeyEvent.isCanceled) return@onPreviewKeyEvent true
+                    } else if (keyEvent.type != KeyEventType.KeyDown) {
+                        return@onPreviewKeyEvent false
                     }
                     val code = keyEvent.nativeKeyEvent.keyCode
 
@@ -487,13 +486,17 @@ fun InitialHubScreen(
                             when (code) {
                                 KeyEvent.KEYCODE_DPAD_LEFT,
                                 KeyEvent.KEYCODE_DPAD_RIGHT,
-                                KeyEvent.KEYCODE_DPAD_UP,
-                                KeyEvent.KEYCODE_DPAD_DOWN,
                                 -> {
-                                    updatePromptButtonIndex = if (updatePromptButtonIndex == 0) 1 else 0
-                                    FrontendSoundEngine.playNavigate(context, activeTheme)
+                                    val next = if (code == KeyEvent.KEYCODE_DPAD_LEFT) 0 else 1
+                                    if (next != updatePromptButtonIndex) {
+                                        updatePromptButtonIndex = next
+                                        FrontendSoundEngine.playNavigate(context, activeTheme)
+                                    }
                                     true
                                 }
+                                KeyEvent.KEYCODE_DPAD_UP,
+                                KeyEvent.KEYCODE_DPAD_DOWN,
+                                -> true
                                 KeyEvent.KEYCODE_DPAD_CENTER,
                                 KeyEvent.KEYCODE_ENTER,
                                 KeyEvent.KEYCODE_NUMPAD_ENTER,
@@ -524,28 +527,27 @@ fun InitialHubScreen(
                         HubOverlayState.THEME_PICKER -> {
                             val themes = FrontendTheme.entries
                             when (code) {
-                                KeyEvent.KEYCODE_DPAD_LEFT -> {
-                                    themePickerIndex = (themePickerIndex - 1 + themes.size) % themes.size
-                                    FrontendSoundEngine.playNavigate(context, activeTheme)
-                                    true
-                                }
-                                KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                                    themePickerIndex = (themePickerIndex + 1) % themes.size
-                                    FrontendSoundEngine.playNavigate(context, activeTheme)
-                                    true
-                                }
-                                KeyEvent.KEYCODE_DPAD_UP -> {
-                                    themePickerIndex = (themePickerIndex - 3 + themes.size) % themes.size
-                                    FrontendSoundEngine.playNavigate(context, activeTheme)
-                                    true
-                                }
-                                KeyEvent.KEYCODE_DPAD_DOWN -> {
-                                    themePickerIndex = (themePickerIndex + 3) % themes.size
-                                    FrontendSoundEngine.playNavigate(context, activeTheme)
+                                KeyEvent.KEYCODE_DPAD_LEFT,
+                                KeyEvent.KEYCODE_DPAD_RIGHT,
+                                KeyEvent.KEYCODE_DPAD_UP,
+                                KeyEvent.KEYCODE_DPAD_DOWN,
+                                -> {
+                                    val direction = when (code) {
+                                        KeyEvent.KEYCODE_DPAD_LEFT -> HubDirectionalNavigation.Direction.LEFT
+                                        KeyEvent.KEYCODE_DPAD_RIGHT -> HubDirectionalNavigation.Direction.RIGHT
+                                        KeyEvent.KEYCODE_DPAD_UP -> HubDirectionalNavigation.Direction.UP
+                                        else -> HubDirectionalNavigation.Direction.DOWN
+                                    }
+                                    val next = HubDirectionalNavigation.move(themePickerIndex, themes.size, themePickerColumns, direction)
+                                    if (next != themePickerIndex) {
+                                        themePickerIndex = next
+                                        FrontendSoundEngine.playNavigate(context, activeTheme)
+                                    }
                                     true
                                 }
                                 KeyEvent.KEYCODE_DPAD_CENTER,
                                 KeyEvent.KEYCODE_ENTER,
+                                KeyEvent.KEYCODE_NUMPAD_ENTER,
                                 KeyEvent.KEYCODE_BUTTON_A,
                                 -> {
                                     val chosen = themes[themePickerIndex.coerceIn(0, themes.lastIndex)]
@@ -567,17 +569,18 @@ fun InitialHubScreen(
                         HubOverlayState.SETTINGS_MENU -> {
                             when (code) {
                                 KeyEvent.KEYCODE_DPAD_UP -> {
-                                    settingsMenuIndex = (settingsMenuIndex - 1 + 5) % 5
+                                    settingsMenuIndex = (settingsMenuIndex - 1).coerceAtLeast(0)
                                     FrontendSoundEngine.playNavigate(context, activeTheme)
                                     true
                                 }
                                 KeyEvent.KEYCODE_DPAD_DOWN -> {
-                                    settingsMenuIndex = (settingsMenuIndex + 1) % 5
+                                    settingsMenuIndex = (settingsMenuIndex + 1).coerceAtMost(4)
                                     FrontendSoundEngine.playNavigate(context, activeTheme)
                                     true
                                 }
                                 KeyEvent.KEYCODE_DPAD_CENTER,
                                 KeyEvent.KEYCODE_ENTER,
+                                KeyEvent.KEYCODE_NUMPAD_ENTER,
                                 KeyEvent.KEYCODE_BUTTON_A,
                                 -> {
                                     executeSettingsMenuAction(settingsMenuIndex)
@@ -621,24 +624,25 @@ fun InitialHubScreen(
                                 }
                                 KeyEvent.KEYCODE_DPAD_LEFT -> {
                                     if (focusedRow == 0) {
-                                        topBarFocusIndex = (topBarFocusIndex - 1 + topBarItemCount) % topBarItemCount
-                                    } else {
-                                        selectedCardIndex = (selectedCardIndex - 1 + cards.size) % cards.size
+                                        topBarFocusIndex = (topBarFocusIndex - 1).coerceAtLeast(0)
+                                    } else if (!cardsAreVertical) {
+                                        selectedCardIndex = (selectedCardIndex - 1).coerceAtLeast(0)
                                     }
                                     FrontendSoundEngine.playNavigate(context, activeTheme)
                                     true
                                 }
                                 KeyEvent.KEYCODE_DPAD_RIGHT -> {
                                     if (focusedRow == 0) {
-                                        topBarFocusIndex = (topBarFocusIndex + 1) % topBarItemCount
-                                    } else {
-                                        selectedCardIndex = (selectedCardIndex + 1) % cards.size
+                                        topBarFocusIndex = (topBarFocusIndex + 1).coerceAtMost(topBarItemCount - 1)
+                                    } else if (!cardsAreVertical) {
+                                        selectedCardIndex = (selectedCardIndex + 1).coerceAtMost(cards.lastIndex)
                                     }
                                     FrontendSoundEngine.playNavigate(context, activeTheme)
                                     true
                                 }
                                 KeyEvent.KEYCODE_DPAD_CENTER,
                                 KeyEvent.KEYCODE_ENTER,
+                                KeyEvent.KEYCODE_NUMPAD_ENTER,
                                 KeyEvent.KEYCODE_BUTTON_A,
                                 -> {
                                     if (focusedRow == 0) {
@@ -671,7 +675,8 @@ fun InitialHubScreen(
                                 KeyEvent.KEYCODE_BACK,
                                 KeyEvent.KEYCODE_BUTTON_B,
                                 -> {
-                                    // Exit is only triggered via the explicit "Sair" button.
+                                    // Same safe confirmation used by the visible Sair action.
+                                    onRequestExit?.invoke()
                                     true
                                 }
                                 else -> false
@@ -855,7 +860,7 @@ fun InitialHubScreen(
                             HubSystemCard(
                                 spec = spec,
                                 visuals = visuals,
-                                isSelected = focusedRow == 1 && idx == selectedCardIndex,
+                                isSelected = overlayState == HubOverlayState.NONE && focusedRow == 1 && idx == selectedCardIndex,
                                 onClick = {
                                     focusedRow = 1
                                     selectedCardIndex = idx
@@ -881,7 +886,7 @@ fun InitialHubScreen(
                             HubSystemCard(
                                 spec = spec,
                                 visuals = visuals,
-                                isSelected = focusedRow == 1 && idx == selectedCardIndex,
+                                isSelected = overlayState == HubOverlayState.NONE && focusedRow == 1 && idx == selectedCardIndex,
                                 onClick = {
                                     focusedRow = 1
                                     selectedCardIndex = idx
@@ -998,6 +1003,7 @@ fun InitialHubScreen(
             HubThemePickerOverlay(
                 activeTheme = activeTheme,
                 focusedIndex = themePickerIndex,
+                onColumnsChanged = { themePickerColumns = it },
                 onSelect = { theme ->
                     onSelectTheme(theme)
                     overlayState = HubOverlayState.SETTINGS_MENU
@@ -1334,17 +1340,15 @@ private fun HubSettingsMenuOverlay(
 private fun HubThemePickerOverlay(
     activeTheme: FrontendTheme,
     focusedIndex: Int,
+    onColumnsChanged: (Int) -> Unit,
     onSelect: (FrontendTheme) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val themes = FrontendTheme.entries
     val gridState = rememberLazyGridState()
-    LaunchedEffect(focusedIndex) {
-        gridState.animateScrollToItem(focusedIndex.coerceIn(0, themes.lastIndex))
-    }
     val currentVisuals = HubConfigManager.visualsFor(activeTheme)
 
-    Box(
+    BoxWithConstraints(
         modifier =
             Modifier
                 .fillMaxSize()
@@ -1352,6 +1356,19 @@ private fun HubThemePickerOverlay(
                 .clickable(onClick = onDismiss),
         contentAlignment = Alignment.Center,
     ) {
+        val columns = if (maxWidth < 520.dp) 1 else 3
+        val gridMaxHeight = maxHeight * 0.58f
+        SideEffect { onColumnsChanged(columns) }
+        LaunchedEffect(focusedIndex, columns) {
+            val index = focusedIndex.coerceIn(0, themes.lastIndex)
+            val layout = gridState.layoutInfo
+            val visibleItem = layout.visibleItemsInfo.firstOrNull { it.index == index }
+            if (visibleItem == null || visibleItem.offset.y < layout.viewportStartOffset ||
+                visibleItem.offset.y + visibleItem.size.height > layout.viewportEndOffset
+            ) {
+                gridState.animateScrollToItem(index)
+            }
+        }
         Column(
             modifier =
                 Modifier
@@ -1396,13 +1413,13 @@ private fun HubThemePickerOverlay(
             }
 
             LazyVerticalGrid(
-                columns = GridCells.Fixed(3),
+                columns = GridCells.Fixed(columns),
                 state = gridState,
                 modifier =
                     Modifier
                         .fillMaxWidth()
                         .weight(1f, fill = false)
-                        .heightIn(max = 276.dp),
+                        .heightIn(max = gridMaxHeight),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(2.dp),

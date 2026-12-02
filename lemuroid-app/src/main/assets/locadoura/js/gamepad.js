@@ -45,14 +45,15 @@ function handleKeyDown(e) {
 
   if (key === "Escape") {
     e.preventDefault();
-    emitAction("back", "keyboard");
+    if (!e.repeat) emitAction("back", "keyboard");
     return;
   }
 
   if (inInput) {
     // Allow Enter inside search input to submit/confirm without hijacking typing
     if (key === "Enter" && e.target.dataset?.gamepadConfirm === "true") {
-      emitAction("confirm", "keyboard");
+      e.preventDefault();
+      if (!e.repeat) emitAction("confirm", "keyboard");
     }
     return;
   }
@@ -139,13 +140,17 @@ function readStandardGamepadActions(gp, settings) {
   }
 
   if (settings.analogAsDpad && Array.isArray(gp.axes) && gp.axes.length >= 2) {
-    const dz = typeof settings.deadzone === "number" ? settings.deadzone : 0.25;
-    const ax = gp.axes[0] || 0;
-    const ay = gp.axes[1] || 0;
-    if (ax <= -dz) active.add("left");
-    if (ax >= dz) active.add("right");
-    if (ay <= -dz) active.add("up");
-    if (ay >= dz) active.add("down");
+    const configured = Number(settings.deadzone);
+    const dz = Number.isFinite(configured) ? Math.min(0.95, Math.max(0.15, configured)) : 0.25;
+    const ax = Number(gp.axes[0]) || 0;
+    const ay = Number(gp.axes[1]) || 0;
+    // One cardinal action per sample: diagonals must not skip a row and column
+    // in the same frame. A held D-pad takes precedence over stick noise.
+    const hasDpad = ["up", "down", "left", "right"].some(action => active.has(action));
+    if (!hasDpad) {
+      if (Math.abs(ax) >= Math.abs(ay) && Math.abs(ax) >= dz) active.add(ax < 0 ? "left" : "right");
+      else if (Math.abs(ay) >= dz) active.add(ay < 0 ? "up" : "down");
+    }
   }
 
   return active;

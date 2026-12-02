@@ -60,6 +60,7 @@ import {
   move as focusMove,
   refreshFocus,
   focusFirst,
+  focusElement,
   getCurrentFocused,
   clearFocus,
 } from "./focus-engine.js";
@@ -363,7 +364,8 @@ function openSearchModal(initialQuery = "") {
 
   if (input) {
     input.value = typeof initialQuery === "string" ? initialQuery : "";
-    input.focus();
+    if (currentEffectiveMode === "tv") focusElement(input, { silent: true });
+    else input.focus();
   }
   renderSearchModalResults();
 }
@@ -466,6 +468,7 @@ export function openGameModal(consoleId, game) {
         type="button"
         class="tv-primary-btn"
         data-modal-action="download"
+        data-focus-default="${!localMatch}"
         data-focusable="true"
         data-focus-group="modal-game"
       >⬇ Baixar Agora</button>
@@ -696,7 +699,7 @@ function renderUtilityDownloads() {
                 <span class="sb-desc">${escapeHtml(item.error || `${formatBytes(item.bytesDownloaded)} / ${formatBytes(item.totalBytes || item.bytesDownloaded)} (${pct}%)`)}</span>
                 ${
                   isActive
-                    ? `<button type="button" class="sb-btn-secondary" data-util-action="cancel-dl" data-dl-id="${escapeHtml(item.id)}" data-focusable="true" data-focus-group="modal-utility">✕ Cancelar</button>`
+                    ? `<button type="button" class="sb-btn-secondary" data-focus-key="download:${escapeHtml(item.id)}:cancel" data-util-action="cancel-dl" data-dl-id="${escapeHtml(item.id)}" data-focusable="true" data-focus-group="modal-utility">✕ Cancelar</button>`
                     : ""
                 }
               </div>
@@ -720,13 +723,13 @@ async function openUtilityModal(tab, { keepPage = false } = {}) {
 
   if (tab === "downloads") {
     renderUtilityDownloads();
-    focusFirst(modal, { silent: true });
+    refreshFocus({ silent: true });
     return;
   }
 
   const reqSeq = ++utilityModalSeq;
   if (titleEl) titleEl.textContent = "Minha Biblioteca (Todos os Consoles)";
-  bodyEl.innerHTML = `<p class="sb-desc">Sincronizando biblioteca local...</p>`;
+  if (!keepPage || !tvLibraryCache.length) bodyEl.innerHTML = `<p class="sb-desc">Sincronizando biblioteca local...</p>`;
   const res = await getUnifiedLibrary(consoles, loadConsoleGames, loadConsoleArt);
   if (reqSeq !== utilityModalSeq || activeUtilityTab !== "library" || modal.classList.contains("hidden")) {
     return;
@@ -739,7 +742,7 @@ async function openUtilityModal(tab, { keepPage = false } = {}) {
       <p class="sb-desc">${res.error ? escapeHtml(res.error) : "Nenhum jogo indexado. Configure a pasta de jogos na Tela Inicial e sincronize a biblioteca."}</p>
       <button type="button" class="sb-btn-secondary" data-util-action="sync-lib" data-focusable="true" data-focus-group="modal-utility" style="margin-top:10px;">🔄 Sincronizar Agora</button>
     `;
-    focusFirst(modal, { silent: true });
+    refreshFocus({ silent: true });
     return;
   }
 
@@ -755,14 +758,14 @@ async function openUtilityModal(tab, { keepPage = false } = {}) {
           const isMod = entry.match.kind === "mod" || entry.match.kind === "variant";
           return `
             <div class="library-entry">
-            <button type="button" class="clone-row" data-util-lib-idx="${libraryPage * LIBRARY_PAGE_SIZE + idx}" data-focusable="true" data-focus-group="modal-utility" style="text-align:left;">
+            <button type="button" class="clone-row" data-focus-default="${idx === 0}" data-focus-key="${escapeHtml(`library:${entry.consoleId}:${entry.match.docId || entry.match.localName}:details`)}" data-util-lib-idx="${libraryPage * LIBRARY_PAGE_SIZE + idx}" data-focusable="true" data-focus-group="modal-utility" style="text-align:left;">
               <div>
                 <strong>${escapeHtml(entry.game.title || entry.match.localName)}</strong>
                 <div class="sb-desc">${escapeHtml(entry.consoleName)} • ${escapeHtml(entry.match.localName)}</div>
               </div>
               <span class="badge ${isMod ? "badge-warn" : "badge-accent"}">${isMod ? "✓ Mod/BR" : "✓ Baixado"}</span>
             </button>
-            <button type="button" class="sb-btn-secondary" data-util-delete-idx="${libraryPage * LIBRARY_PAGE_SIZE + idx}" data-focusable="true" data-focus-group="modal-utility" aria-label="Excluir ${escapeHtml(entry.game.title || entry.match.localName)}">Excluir</button>
+            <button type="button" class="sb-btn-secondary" data-focus-key="${escapeHtml(`library:${entry.consoleId}:${entry.match.docId || entry.match.localName}:delete`)}" data-util-delete-idx="${libraryPage * LIBRARY_PAGE_SIZE + idx}" data-focusable="true" data-focus-group="modal-utility" aria-label="Excluir ${escapeHtml(entry.game.title || entry.match.localName)}">Excluir</button>
             </div>
           `;
         })
@@ -774,7 +777,7 @@ async function openUtilityModal(tab, { keepPage = false } = {}) {
       <button type="button" class="sb-btn-secondary" data-util-action="library-next" data-focusable="true" data-focus-group="modal-utility" ${(libraryPage + 1) * LIBRARY_PAGE_SIZE >= tvLibraryCache.length ? "disabled" : ""}>Próxima</button>
     </div>
   `;
-  focusFirst(modal, { silent: true });
+  refreshFocus({ silent: true });
 }
 
 function bindModalEvents() {
@@ -1263,6 +1266,7 @@ async function prepareDashboard() {
     }
     if (isUtilityModalOpen() && activeUtilityTab === "downloads") {
       renderUtilityDownloads();
+      refreshFocus({ silent: true });
     }
   });
   syncLocalLibrary().catch(() => {});
