@@ -182,3 +182,45 @@ test('closing and reopening the same game ignores old metadata success/failure a
   h.pending[2].reject(new Error('old failure')); await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
   assert.match(h.nodes.get('game-modal-metadata').innerHTML, /LATEST/);
 });
+
+
+test('enriched gallery keeps provider covers, screenshots and titles without moving its selection', () => {
+  const ctx = vm.createContext({console, document: {readyState: 'loading', addEventListener() {}}});
+  vm.runInContext(read('main.js') + `;
+    renderGameGalleryThumbs = () => {};
+    syncGameGalleryStage = () => {};
+    activeModalPhotos = [{url: 'original', label: 'Capa'}];
+    activeModalPhotoIndex = 0;
+    appendEnrichedPhotos({coverUrl: 'cover', snapUrl: 'snap', titleUrl: 'title', heroUrl: 'hero'});
+    appendEnrichedPhotos({snapUrl: 'snap'});
+    this.result = {photos: activeModalPhotos, index: activeModalPhotoIndex};`, ctx);
+  assert.deepEqual(plain(ctx.result.photos.map(p => p.url)), ['original', 'cover', 'snap', 'title', 'hero']);
+  assert.equal(ctx.result.index, 0);
+});
+
+
+test('library URI reaches shared metadata without requiring a separate local match', async () => {
+  const calls = [];
+  const h = metadataHarness({plugin: {fetchGameMetadata: async args => {calls.push(plain(args)); return {ok: true};}}});
+  await h.fetchEnrichedMetadata('fbneo', {file: '1941.zip', docUri: 'content://roms/one', treeUri: 'content://tree'});
+  await h.fetchEnrichedMetadata('fbneo', {file: '1941.zip', docUri: 'content://roms/two', treeUri: 'content://tree'});
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].docUri, 'content://roms/one');
+  assert.equal(calls[1].docUri, 'content://roms/two');
+  assert.equal(calls[0].treeUri, 'content://tree');
+});
+
+
+test('native gallery updates equivalent image endpoints without duplicating photos or changing selection', () => {
+  const ctx = vm.createContext({console, URL, document: {readyState: 'loading', addEventListener() {}}});
+  vm.runInContext(read('main.js') + `;
+    renderGameGalleryThumbs = () => {};
+    syncGameGalleryStage = () => {};
+    activeModalPhotos = [{url: 'https://locadoura.local/__game_media/cover?system=nes&file=Game.zip&title=Game', label: 'Capa'}];
+    activeModalPhotoIndex = 0;
+    appendEnrichedPhotos({coverUrl: 'https://locadoura.local/__game_media/cover?system=nes&title=Game&file=Game.zip&hint=https%3A%2F%2Fexample.org%2Fcover.png&docUri='});
+    this.result = {photos: activeModalPhotos, index: activeModalPhotoIndex};`, ctx);
+  assert.equal(ctx.result.photos.length, 1);
+  assert.match(ctx.result.photos[0].url, /hint=/);
+  assert.equal(ctx.result.index, 0);
+});

@@ -45,7 +45,7 @@ object TVGameMetadataHelper {
         game: Game,
     ): String {
         val baseHeader = buildBaseHeader(context, game)
-        val metadata = GamePresentationRepository.metadata(context, game.systemId, game.title, game.fileName)
+        val metadata = GamePresentationRepository.metadata(context, game.systemId, game.title, game.fileName, docUri = game.fileUri)
         currentCoroutineContext().ensureActive()
         val extract = metadata.optString("synopsis", "").trim().takeIf { it.isNotEmpty() }
         return when {

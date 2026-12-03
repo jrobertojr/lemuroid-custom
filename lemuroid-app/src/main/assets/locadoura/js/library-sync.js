@@ -594,6 +594,7 @@ export async function getUnifiedLibrary(consolesList, _loadGamesFn, _loadArtFn) 
       isUnmatched: !entry.title && !entry.displayName,
       game: {
         title, file: entry.name, size: entry.size, gameId: entry.gameId,
+        docUri: entry.docId || entry.uri || "", treeUri: entry.treeUri || "",
         boxUrl: entry.customCoverUri || entry.coverFrontUrl || entry.coverUrl || "",
       },
       match: {

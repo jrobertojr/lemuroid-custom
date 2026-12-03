@@ -17,6 +17,7 @@ class GamePresentationRepositoryTest {
         assertEquals(nes, GamePresentationRepository.findLocal(listOf(nes, snes), "nes", "Folder/Game (USA).zip"))
         assertNull(GamePresentationRepository.findLocal(listOf(nes, snes), "nes", "Game (Japan).zip"))
         assertNull(GamePresentationRepository.findLocal(listOf(nes), "gba", nes.fileName, nes.fileUri))
+        assertNull(GamePresentationRepository.findLocal(listOf(nes), "nes", "Game (Japan).zip", nes.fileUri))
     }
 
     @Test fun duplicateFilenamesRequireUriBeforeReusingCustomCover() {
@@ -33,6 +34,13 @@ class GamePresentationRepositoryTest {
         val sega = game("md", "Sonic.zip", "content://games/sonic")
         assertEquals(sega, GamePresentationRepository.findLocal(listOf(sega), "megadrive", "Sonic.zip"))
         assertEquals("scd", GamePresentationRepository.nativeSystem(GameMediaIdentity.canonicalSystem("scd")))
+    }
+
+    @Test fun lanHintsRemainAvailableWithoutAcceptingLocalFilesOrSecrets() {
+        assertEquals("http://192.168.1.10/covers/game.png", GamePresentationRepository.safeHintUrl("http://192.168.1.10/covers/game.png"))
+        for (url in listOf("file:///private/cover.png", "content://covers/game", "https://locadoura.local/__game_media/cover", "https://example.org/image?token=secret", "https://user:pass@example.org/image")) {
+            assertNull(GamePresentationRepository.safeHintUrl(url))
+        }
     }
 
     @Test fun mirrorRetainsExactSystemMediaTypeAndEscapedTitle() {

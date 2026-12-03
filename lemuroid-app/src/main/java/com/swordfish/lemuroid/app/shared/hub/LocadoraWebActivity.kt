@@ -780,14 +780,14 @@ class LocadoraWebActivity : AppCompatActivity() {
                         try {
                             val res = kotlinx.coroutines.runBlocking(mediaRequests + kotlinx.coroutines.Dispatchers.IO) {
                                 com.swordfish.lemuroid.app.shared.metadata.GamePresentationRepository.metadata(
-                                    this@LocadoraWebActivity, consoleId.orEmpty(), title, file ?: rom.orEmpty(), hash,
+                                    this@LocadoraWebActivity, consoleId.orEmpty(), title, file ?: rom.orEmpty(), hash, args.optString("docUri", ""),
                                 )
                             }
                             // Keep local content URIs behind the same controlled image endpoint.
                             for ((field, kind) in listOf("coverUrl" to "cover", "snapUrl" to "snap", "titleUrl" to "title")) {
                                 res.optString(field).takeIf { it.isNotBlank() }?.let { hint ->
                                     res.put(field, com.swordfish.lemuroid.app.shared.metadata.GamePresentationRepository.webUrl(
-                                        consoleId.orEmpty(), title, file ?: rom.orEmpty(), kind, hint,
+                                        consoleId.orEmpty(), title, file ?: rom.orEmpty(), kind, hint, args.optString("docUri", ""),
                                     ))
                                 }
                             }
@@ -1014,7 +1014,7 @@ class LocadoraWebActivity : AppCompatActivity() {
 
     private fun mapLemuroidSystemToLocadora(systemId: String): String =
         when (systemId.lowercase()) {
-            "fbneo", "mame2003plus", "arcade" -> "mame"
+            "arcade" -> "mame"
             "md", "genesis" -> "megadrive"
             "sms" -> "mastersystem"
             "scd", "segacd", "megacd" -> "segacd"

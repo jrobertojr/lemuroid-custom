@@ -10,6 +10,9 @@ import java.util.concurrent.TimeUnit
 import android.util.LruCache
 import okhttp3.Interceptor
 import okhttp3.Request
+import okhttp3.Protocol
+import okhttp3.ResponseBody.Companion.toResponseBody
+import java.io.IOException
 import okhttp3.Response
 import org.json.JSONObject
 import timber.log.Timber
@@ -79,8 +82,16 @@ object CoverFallbackInterceptor : Interceptor {
         }
         val clean = request.newBuilder().removeHeader(HEADER_GAME_FILENAME).removeHeader(HEADER_GAME_SYSTEM)
             .removeHeader(HEADER_MEDIA_KIND).build()
-        val initial = chain.proceed(clean)
-        if (initial.isSuccessful || request.url.host != "thumbnails.libretro.com") return initial
+        val initial = try {
+            chain.proceed(clean)
+        } catch (failure: IOException) {
+            if (chain.call().isCanceled() || request.url.host != "thumbnails.libretro.com") throw failure
+            Response.Builder().request(clean).protocol(Protocol.HTTP_1_1).code(502)
+                .message("Image source unavailable").body(ByteArray(0).toResponseBody()).build()
+        }
+        val imageType = initial.header("Content-Type")?.substringBefore(';')
+        if (request.url.host != "thumbnails.libretro.com" ||
+            (initial.isSuccessful && (imageType == null || imageType.startsWith("image/") || imageType == "application/octet-stream"))) return initial
         val key = "$originalUrl|$gameFileName|$suppliedSystem|$kind"
         if ((notFoundCache[key] ?: 0L) > now()) return initial
         initial.close()
@@ -106,7 +117,7 @@ object CoverFallbackInterceptor : Interceptor {
             if (cover != null && cover != originalUrl) tryProceed(chain, clean, cover)?.let { return it }
         }
         notFoundCache.put(key, now() + 30_000L)
-        return chain.proceed(clean)
+        return initial.newBuilder().body(ByteArray(0).toResponseBody()).build()
     }
 
     internal fun mirrorUrl(url: String): String? {

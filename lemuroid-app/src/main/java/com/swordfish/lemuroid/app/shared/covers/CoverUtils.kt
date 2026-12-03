@@ -1,6 +1,7 @@
 package com.swordfish.lemuroid.app.shared.covers
 
 import android.content.Context
+import java.util.concurrent.TimeUnit
 import android.app.UiModeManager
 import android.content.res.Configuration
 import android.os.Build
@@ -65,6 +66,9 @@ object CoverUtils {
             }
             .okHttpClient {
                 SharedHttpClient.newBuilder()
+                    .connectTimeout(4, TimeUnit.SECONDS)
+                    .readTimeout(6, TimeUnit.SECONDS)
+                    .callTimeout(25, TimeUnit.SECONDS)
                     .addInterceptor(CoverFallbackInterceptor)
                     .addInterceptor(ThrottleFailedThumbnailsInterceptor)
                     .build()

@@ -61,6 +61,67 @@ class LibretroDBMetadataProvider(private val ovgdbManager: LibretroDBManager) :
                 SystemID.FBNEO.dbname to listOf("arcade"),
                 SystemID.MAME2003PLUS.dbname to listOf("arcade"),
             )
+
+        private fun cleanTitleForSearch(rawTitle: String): String {
+            return rawTitle
+                .replace(PARENS_OR_BRACKETS, "")
+                .replace(DISC_SUFFIX, "")
+                .replace(VERSION_SUFFIX, "")
+                .replace(TRAILING_ARTICLE, "")
+                .replace(LEADING_ARTICLE, "")
+                .trim(' ', '-', '_')
+        }
+
+        internal fun tokenizeTitle(title: String): List<String> {
+            return title
+                .lowercase(Locale.ROOT)
+                .split(NON_ALNUM_REGEX)
+                .map { TOKEN_NORMALIZATIONS[it] ?: it }
+                .filter {
+                    it.isNotEmpty() &&
+                        it !in STOP_WORDS &&
+                        it !in EXTRA_TAG_WORDS
+                }
+        }
+
+        internal fun scoreCandidate(
+            queryTokens: List<String>,
+            candidateName: String,
+        ): Int {
+            if (candidateName.isBlank()) return Int.MIN_VALUE
+
+            val candidateTokens = tokenizeTitle(cleanTitleForSearch(candidateName))
+            if (candidateTokens.isEmpty()) return Int.MIN_VALUE
+
+            val querySet = queryTokens.toSet()
+            val candidateSet = candidateTokens.toSet()
+            // A similar subtitle or a different numbered sequel is not the same game.
+            if (querySet != candidateSet) return Int.MIN_VALUE
+            val matchedCount = querySet.count { it in candidateSet }
+            if (matchedCount == 0) return Int.MIN_VALUE
+
+            val extraTokens = (candidateSet - querySet).size
+            var score = (matchedCount * 100) / querySet.size - (extraTokens * 12)
+
+            score +=
+                when {
+                    candidateName.contains("(USA", ignoreCase = true) -> 30
+                    candidateName.contains("(World", ignoreCase = true) -> 28
+                    candidateName.contains("(Europe", ignoreCase = true) -> 25
+                    candidateName.contains("(Brazil", ignoreCase = true) -> 20
+                    candidateName.contains("(Japan", ignoreCase = true) -> 5
+                    else -> 0
+                }
+
+            for (tag in PENALTY_TAGS) {
+                if (candidateName.contains(tag, ignoreCase = true)) {
+                    score -= 40
+                }
+            }
+
+            return score
+        }
+
     }
 
     private val sortedSystemIds: List<String> by lazy {
@@ -288,66 +349,6 @@ class LibretroDBMetadataProvider(private val ovgdbManager: LibretroDBManager) :
                 ?.first
 
         return bestMatch
-    }
-
-    private fun cleanTitleForSearch(rawTitle: String): String {
-        return rawTitle
-            .replace(PARENS_OR_BRACKETS, "")
-            .replace(DISC_SUFFIX, "")
-            .replace(VERSION_SUFFIX, "")
-            .replace(TRAILING_ARTICLE, "")
-            .replace(LEADING_ARTICLE, "")
-            .trim(' ', '-', '_')
-    }
-
-    private fun tokenizeTitle(title: String): List<String> {
-        return title
-            .lowercase(Locale.ROOT)
-            .split(NON_ALNUM_REGEX)
-            .map { TOKEN_NORMALIZATIONS[it] ?: it }
-            .filter {
-                (it.length >= 2 || (it.isNotEmpty() && it.all { ch -> ch.isDigit() })) &&
-                    it !in STOP_WORDS &&
-                    it !in EXTRA_TAG_WORDS
-            }
-    }
-
-    private fun scoreCandidate(
-        queryTokens: List<String>,
-        candidateName: String,
-    ): Int {
-        if (candidateName.isBlank()) return Int.MIN_VALUE
-
-        val candidateTokens = tokenizeTitle(cleanTitleForSearch(candidateName))
-        if (candidateTokens.isEmpty()) return Int.MIN_VALUE
-
-        val querySet = queryTokens.toSet()
-        val candidateSet = candidateTokens.toSet()
-        // A similar subtitle or a different numbered sequel is not the same game.
-        if (querySet != candidateSet) return Int.MIN_VALUE
-        val matchedCount = querySet.count { it in candidateSet }
-        if (matchedCount == 0) return Int.MIN_VALUE
-
-        val extraTokens = (candidateSet - querySet).size
-        var score = (matchedCount * 100) / querySet.size - (extraTokens * 12)
-
-        score +=
-            when {
-                candidateName.contains("(USA", ignoreCase = true) -> 30
-                candidateName.contains("(World", ignoreCase = true) -> 28
-                candidateName.contains("(Europe", ignoreCase = true) -> 25
-                candidateName.contains("(Brazil", ignoreCase = true) -> 20
-                candidateName.contains("(Japan", ignoreCase = true) -> 5
-                else -> 0
-            }
-
-        for (tag in PENALTY_TAGS) {
-            if (candidateName.contains(tag, ignoreCase = true)) {
-                score -= 40
-            }
-        }
-
-        return score
     }
 
     private fun extractGameSystem(rom: LibretroRom): GameSystem {

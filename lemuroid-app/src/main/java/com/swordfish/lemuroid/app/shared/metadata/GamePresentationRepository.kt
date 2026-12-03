@@ -35,6 +35,8 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import java.util.Locale
 
 /** One presentation identity, enrichment policy and Coil loader for Jogar and the WebView. */
 object GamePresentationRepository {
@@ -44,6 +46,13 @@ object GamePresentationRepository {
     private val locks = Array(32) { Mutex() }
     private val imagePermits = Semaphore(3)
     private val metadataPermits = Semaphore(3)
+
+    internal fun safeHintUrl(raw: String): String? {
+        val url = raw.toHttpUrlOrNull() ?: return null
+        if (url.host == "locadoura.local" || url.username.isNotBlank() || url.password.isNotBlank()) return null
+        if (url.queryParameterNames.any { it.lowercase(Locale.ROOT) in setOf("ssid", "sspassword", "devid", "devpassword", "apikey", "api_key", "token", "password") }) return null
+        return url.toString()
+    }
 
     internal fun nativeSystem(system: String): String = when (system) {
         "megadrive" -> "md"
@@ -58,8 +67,8 @@ object GamePresentationRepository {
             val candidate = GameMediaIdentity.canonicalSystem(it.systemId)
             candidate == system || (system == "mame" && candidate in setOf("fbneo", "mame2003plus"))
         }
-        if (docUri.isNotBlank()) scoped.singleOrNull { it.fileUri == docUri }?.let { return it }
         val basename = filename.substringAfterLast('/').substringAfterLast('\\')
+        if (docUri.isNotBlank()) scoped.singleOrNull { it.fileUri == docUri && (basename.isBlank() || it.fileName.equals(basename, ignoreCase = true)) }?.let { return it }
         if (basename.isBlank()) return null
         // Approximate/mod/region matches must never steal another file's personalized cover.
         return scoped.filter { it.fileName.equals(basename, ignoreCase = true) }.singleOrNull()
@@ -94,8 +103,8 @@ object GamePresentationRepository {
     }
 
     /** Network enrichment runs only for selection/details or a failed visible cover, not a catalog scan. */
-    suspend fun metadata(context: Context, systemId: String, title: String, filename: String, hash: JSONObject? = null): JSONObject = withContext(Dispatchers.IO) {
-        val seed = seed(context, systemId, title, filename)
+    suspend fun metadata(context: Context, systemId: String, title: String, filename: String, hash: JSONObject? = null, docUri: String = ""): JSONObject = withContext(Dispatchers.IO) {
+        val seed = seed(context, systemId, title, filename, docUri)
         val extra = enrichment(context, seed, hash)
         val result = JSONObject(extra.toString())
         result.put("canonicalTitle", seed.title).put("systemId", seed.system)
@@ -130,8 +139,8 @@ object GamePresentationRepository {
     }
 
     suspend fun gallery(context: Context, game: Game): List<String> {
-        val meta = metadata(context, game.systemId, game.title, game.fileName)
-        return listOf("snapUrl", "titleUrl", "heroUrl", "coverUrl").mapNotNull {
+        val meta = metadata(context, game.systemId, game.title, game.fileName, docUri = game.fileUri)
+        return listOf("snapUrl", "titleUrl", "heroUrl", "coverUrl", "wikiImageUrl", "logoUrl").mapNotNull {
             meta.optString(it).takeIf(String::isNotBlank)
         }.distinct()
     }
@@ -159,7 +168,7 @@ object GamePresentationRepository {
         if (kind !in setOf("cover", "snap", "title")) return@withContext emptyImage()
         val seed = seed(context, uri.getQueryParameter("system").orEmpty(), uri.getQueryParameter("title").orEmpty(),
             uri.getQueryParameter("file")?.ifBlank { null } ?: uri.getQueryParameter("rom").orEmpty(), uri.getQueryParameter("docUri").orEmpty())
-        val hint = GameMetadataEnricher.safeImageUrl(uri.getQueryParameter("hint").orEmpty())
+        val hint = safeHintUrl(uri.getQueryParameter("hint").orEmpty())
         val candidates = when (kind) {
             "cover" -> listOfNotNull(seed.custom, seed.cover, hint)
             "snap" -> listOfNotNull(derive(seed.cover, "Named_Snaps"), hint)
@@ -189,7 +198,7 @@ object GamePresentationRepository {
 
     internal fun derive(cover: String?, type: String): String? = cover?.takeIf { it.contains("/Named_Boxarts/") }?.replace("/Named_Boxarts/", "/$type/")
     internal fun encode(text: String): String = URLEncoder.encode(text, "UTF-8").replace("+", "%20")
-    fun webUrl(system: String, title: String, file: String, kind: String, hint: String = ""): String =
-        "https://locadoura.local/__game_media/$kind?system=${encode(system)}&title=${encode(title)}&file=${encode(file)}&hint=${encode(hint)}"
+    fun webUrl(system: String, title: String, file: String, kind: String, hint: String = "", docUri: String = ""): String =
+        "https://locadoura.local/__game_media/$kind?system=${encode(system)}&title=${encode(title)}&file=${encode(file)}&hint=${encode(hint)}&docUri=${encode(docUri)}"
     private fun emptyImage() = WebResourceResponse("image/png", null, 404, "Not Found", mapOf("Cache-Control" to "no-store"), ByteArrayInputStream(ByteArray(0)))
 }

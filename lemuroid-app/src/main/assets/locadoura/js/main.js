@@ -603,16 +603,38 @@ function selectGamePhoto(index) {
 
 function appendEnrichedPhotos(meta) {
   if (!meta) return;
-  const existingUrls = new Set(activeModalPhotos.map((p) => p.url));
+  const photoKey = (url) => {
+    try {
+      const parsed = new URL(url);
+      if (parsed.origin === "https://locadoura.local" && /^\/__game_media\/(cover|snap|title)$/.test(parsed.pathname)) {
+        return JSON.stringify([parsed.pathname, parsed.searchParams.get("system") || "", parsed.searchParams.get("file") || "", parsed.searchParams.get("docUri") || ""]);
+      }
+    } catch (_) { /* A direct image keeps its exact URL identity. */ }
+    return url;
+  };
+  const existingPhotos = new Map(activeModalPhotos.map((p) => [photoKey(p.url), p]));
   let added = false;
   const extras = [
+    { url: meta.coverUrl, label: "Capa" },
+    { url: meta.snapUrl, label: "Jogo" },
+    { url: meta.titleUrl, label: "Título" },
+    { url: meta.wikiImageUrl, label: "Imagem" },
     { url: meta.heroUrl, label: "Banner" },
     { url: meta.logoUrl, label: "Logo" },
   ];
   for (const item of extras) {
-    if (item.url && !existingUrls.has(item.url)) {
-      existingUrls.add(item.url);
-      activeModalPhotos.push({ url: item.url, fallbackUrl: null, label: item.label });
+    if (!item.url) continue;
+    const key = photoKey(item.url);
+    const existing = existingPhotos.get(key);
+    if (existing) {
+      if (existing.url !== item.url) {
+        existing.url = item.url;
+        added = true;
+      }
+    } else {
+      const photo = { url: item.url, fallbackUrl: null, label: item.label };
+      existingPhotos.set(key, photo);
+      activeModalPhotos.push(photo);
       added = true;
     }
   }

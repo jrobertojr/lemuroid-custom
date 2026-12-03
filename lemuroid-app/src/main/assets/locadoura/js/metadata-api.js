@@ -177,8 +177,8 @@ export async function fetchEnrichedMetadata(consoleId, game, localMatch) {
     rom: game.rom || "",
     file: game.file || "",
     hash,
-    docUri: localMatch?.docId || localMatch?.docUri || "",
-    treeUri: localMatch?.treeUri || "",
+    docUri: localMatch?.docId || localMatch?.docUri || game.docUri || game.docId || "",
+    treeUri: localMatch?.treeUri || game.treeUri || "",
   };
   const cacheKey = JSON.stringify([useNative ? "native" : "web", consoleId, request.file,
     request.rom, request.title, hash, request.docUri, request.treeUri]);
