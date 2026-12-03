@@ -26,6 +26,9 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -322,7 +325,7 @@ fun MultiplayerChatScreen(
                     .fillMaxSize()
                     .displayCutoutPadding()
                     .navigationBarsPadding()
-                    .imePadding(),
+                    .then(if (isTvMode) Modifier else Modifier.imePadding()),
         ) {
             val useConsoleLayout = isTvMode || maxWidth >= maxHeight
             val statusColor =
@@ -801,7 +804,7 @@ private fun ChatShortcutHint(
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
-        modifier = Modifier.chatAction(onClick = onClick),
+        modifier = Modifier.clickable(onClick = onClick),
     ) {
         GamepadButtonIcon(glyph = glyph, size = 18.dp)
         Text(
@@ -828,29 +831,37 @@ private fun ChatComposeDialog(
     BackHandler(onBack = onDismiss)
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
-        Surface(
-            color = Color(0xF50F172A),
-            shape = RoundedCornerShape(18.dp),
-            border = BorderStroke(1.5.dp, visuals.accent.copy(alpha = 0.7f)),
+        Box(
             modifier =
                 Modifier
-                    .fillMaxWidth(0.75f)
-                    .padding(16.dp)
-                    .onPreviewKeyEvent { event ->
-                        if (event.nativeKeyEvent.keyCode !in setOf(KeyEvent.KEYCODE_BUTTON_B,
-                                KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE)) return@onPreviewKeyEvent false
-                        val code = event.nativeKeyEvent.keyCode
-                        if (event.type == KeyEventType.KeyDown) dismissPress.down(code, event.nativeKeyEvent.repeatCount)
-                        if (event.type == KeyEventType.KeyUp && dismissPress.up(code, event.nativeKeyEvent.isCanceled)) onDismiss()
-                        true
-                    },
+                    .fillMaxSize()
+                    .imePadding()
+                    .padding(20.dp),
+            contentAlignment = Alignment.Center,
         ) {
-            Column(
-                modifier = Modifier.padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+            Surface(
+                color = Color(0xF50F172A),
+                shape = RoundedCornerShape(18.dp),
+                border = BorderStroke(1.5.dp, visuals.accent.copy(alpha = 0.7f)),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 520.dp)
+                        .onPreviewKeyEvent { event ->
+                            if (event.nativeKeyEvent.keyCode !in setOf(KeyEvent.KEYCODE_BUTTON_B,
+                                    KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE)) return@onPreviewKeyEvent false
+                            val code = event.nativeKeyEvent.keyCode
+                            if (event.type == KeyEventType.KeyDown) dismissPress.down(code, event.nativeKeyEvent.repeatCount)
+                            if (event.type == KeyEventType.KeyUp && dismissPress.up(code, event.nativeKeyEvent.isCanceled)) onDismiss()
+                            true
+                        },
             ) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()).padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
                 Text(
                     text = "ENVIAR MENSAGEM NO CHAT",
                     color = visuals.accent,
@@ -915,6 +926,7 @@ private fun ChatComposeDialog(
                         )
                     }
                 }
+            }
             }
         }
     }

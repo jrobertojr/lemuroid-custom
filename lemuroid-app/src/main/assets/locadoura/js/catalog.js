@@ -490,14 +490,18 @@ export async function resolveDownloadTarget(consoleId, game) {
  *    - Fallback: raw.githubusercontent.com/libretro-thumbnails/<repo>/master/Named_Boxarts/<name>.png
  */
 export function getArtUrls(consoleId, game) {
-  if (game && (game.boxUrl || game.snapUrl)) {
+  const extraScreenshots = Array.isArray(game?.screenshots) ? game.screenshots.filter(Boolean) : [];
+  if (game && (game.boxUrl || game.snapUrl || game.titleUrl)) {
     return {
       indexLoaded: true,
       hasEntry: true,
       boxUrl: game.boxUrl || null,
       snapUrl: game.snapUrl || null,
+      titleUrl: game.titleUrl || null,
       boxFallbackUrl: null,
       snapFallbackUrl: null,
+      titleFallbackUrl: null,
+      screenshots: extraScreenshots,
     };
   }
 
@@ -509,11 +513,14 @@ export function getArtUrls(consoleId, game) {
   if (!index || !index.entries || !repo || !game) {
     return {
       indexLoaded: Boolean(index),
-      hasEntry: false,
+      hasEntry: extraScreenshots.length > 0,
       boxUrl: null,
       snapUrl: null,
+      titleUrl: null,
       boxFallbackUrl: null,
       snapFallbackUrl: null,
+      titleFallbackUrl: null,
+      screenshots: extraScreenshots,
     };
   }
 
@@ -525,11 +532,14 @@ export function getArtUrls(consoleId, game) {
   if (!val) {
     return {
       indexLoaded: true,
-      hasEntry: false,
+      hasEntry: extraScreenshots.length > 0,
       boxUrl: null,
       snapUrl: null,
+      titleUrl: null,
       boxFallbackUrl: null,
       snapFallbackUrl: null,
+      titleFallbackUrl: null,
+      screenshots: extraScreenshots,
     };
   }
 
@@ -540,6 +550,7 @@ export function getArtUrls(consoleId, game) {
   if (typeof val === "string") {
     boxName = val;
     snapName = val;
+    titleName = val;
   } else if (Array.isArray(val)) {
     boxName = val[0] ? String(val[0]) : "";
     snapName = val[1] ? String(val[1]) : "";
@@ -555,6 +566,7 @@ export function getArtUrls(consoleId, game) {
     : titleName
     ? encodeURIComponent(`${titleName}.png`)
     : "";
+  const titleEnc = titleName ? encodeURIComponent(`${titleName}.png`) : "";
 
   const boxUrl = boxEnc ? `${LIBRETRO_CDN_ROOT}${encCdn}/Named_Boxarts/${boxEnc}` : null;
   const boxFallbackUrl = boxEnc
@@ -566,13 +578,25 @@ export function getArtUrls(consoleId, game) {
   const snapFallbackUrl =
     snapEnc && snapSub ? `${LIBRETRO_GITHUB_ROOT}${encRepo}/master/${snapSub}/${snapEnc}` : null;
 
+  const titleUrl =
+    titleEnc && snapSub !== "Named_Titles"
+      ? `${LIBRETRO_CDN_ROOT}${encCdn}/Named_Titles/${titleEnc}`
+      : null;
+  const titleFallbackUrl =
+    titleEnc && snapSub !== "Named_Titles"
+      ? `${LIBRETRO_GITHUB_ROOT}${encRepo}/master/Named_Titles/${titleEnc}`
+      : null;
+
   return {
     indexLoaded: true,
-    hasEntry: Boolean(boxUrl || snapUrl),
+    hasEntry: Boolean(boxUrl || snapUrl || titleUrl || extraScreenshots.length > 0),
     boxUrl,
     snapUrl,
+    titleUrl,
     boxFallbackUrl,
     snapFallbackUrl,
+    titleFallbackUrl,
+    screenshots: extraScreenshots,
   };
 }
 

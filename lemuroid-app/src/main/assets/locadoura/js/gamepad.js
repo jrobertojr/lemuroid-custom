@@ -16,6 +16,20 @@ let rafId = null;
 let keyboardBound = false;
 let connectionBound = false;
 let lastConnectedCount = 0;
+let lastGamepadRightStickY = 0;
+
+function notifyRightStickY(value) {
+  const next = Number.isFinite(value) ? value : 0;
+  if (next === lastGamepadRightStickY) return;
+  lastGamepadRightStickY = next;
+  if (typeof window !== "undefined" && typeof window.__lemuroidSetRightStickY === "function") {
+    try {
+      window.__lemuroidSetRightStickY(next);
+    } catch {
+      // Ignore listener errors
+    }
+  }
+}
 
 // Tracks active held state per action: action -> { nextFireAt: number }
 const heldActions = new Map();
@@ -102,6 +116,10 @@ function handleKeyDown(e) {
     case "H":
       action = "toggleDownloaded";
       break;
+    case "z":
+    case "Z":
+      action = "zoomPhoto";
+      break;
     default:
       break;
   }
@@ -137,6 +155,7 @@ function readStandardGamepadActions(gp, settings) {
     if (pressed(6)) active.add("library");
     if (pressed(7)) active.add("downloads");
     if (pressed(8)) active.add("toggleDownloaded");
+    if (pressed(10)) active.add("zoomPhoto");
   }
 
   if (settings.analogAsDpad && Array.isArray(gp.axes) && gp.axes.length >= 2) {
@@ -169,6 +188,11 @@ function pollGamepads(now) {
 
   const settings = getSettings();
   const combinedActive = new Set();
+  const nativeKeyBridge =
+    typeof window !== "undefined" && Boolean(window.__lemuroidNativeKeyBridge);
+  const configuredDz = Number(settings.deadzone);
+  const rightStickDz = Number.isFinite(configuredDz) ? Math.min(0.95, Math.max(0.15, configuredDz)) : 0.25;
+  let rightStickY = 0;
   let connectedCount = 0;
 
   for (let i = 0; i < pads.length; i++) {
@@ -177,7 +201,16 @@ function pollGamepads(now) {
       connectedCount++;
       const actions = readStandardGamepadActions(gp, settings);
       for (const a of actions) combinedActive.add(a);
+      if (!nativeKeyBridge && Array.isArray(gp.axes) && gp.axes.length >= 4) {
+        const ry = Number(gp.axes[3]) || 0;
+        if (Math.abs(ry) >= rightStickDz && Math.abs(ry) > Math.abs(rightStickY)) {
+          rightStickY = Math.max(-1, Math.min(1, Math.round(ry * 20) / 20));
+        }
+      }
     }
+  }
+  if (!nativeKeyBridge) {
+    notifyRightStickY(rightStickY);
   }
 
   if (connectedCount !== lastConnectedCount) {
@@ -226,6 +259,7 @@ function pausePolling() {
   if (rafId !== null) cancelAnimationFrame(rafId);
   rafId = null;
   heldActions.clear();
+  notifyRightStickY(0);
 }
 
 function handleVisibilityChange() {
@@ -300,6 +334,7 @@ export function stopInputLoop() {
     }
   }
   heldActions.clear();
+  notifyRightStickY(0);
 }
 
 export function onGamepadAction(listener) {

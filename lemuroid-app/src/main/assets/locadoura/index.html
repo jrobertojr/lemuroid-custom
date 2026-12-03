@@ -206,14 +206,14 @@
             <h2 id="tv-hero-title" class="tv-hero-title">Selecione um jogo</h2>
             <p id="tv-hero-subtitle" class="tv-hero-subtitle">Use o direcional para navegar pelo catálogo.</p>
           </div>
-          <button id="tv-hero-primary-btn" data-focusable="true" data-focus-group="tv-summary" class="tv-primary-btn" type="button" tabindex="-1" disabled>Ver detalhes</button>
+          <button id="tv-hero-primary-btn" class="tv-primary-btn" type="button" tabindex="-1" disabled>Ver detalhes</button>
         </section>
       </main>
       <footer id="tv-prompt-bar" class="tv-prompt-bar" aria-label="Atalhos do controle">
         <div id="tv-prompts-list" class="tv-prompts-list">
-          <button id="tv-dashboard-back" data-focusable="true" data-focus-group="tv-actions" class="tv-top-btn" type="button" tabindex="-1">Central</button>
-          <button id="tv-search-btn" data-focusable="true" data-focus-group="tv-actions" class="tv-top-btn" type="button" tabindex="-1">Buscar</button>
-          <button id="tv-menu-btn" data-focusable="true" data-focus-group="tv-actions" class="tv-top-btn" type="button" tabindex="-1">Menu</button>
+          <button id="tv-dashboard-back" class="tv-top-btn" type="button" tabindex="-1">Central</button>
+          <button id="tv-search-btn" class="tv-top-btn" type="button" tabindex="-1">Buscar</button>
+          <button id="tv-menu-btn" class="tv-top-btn" type="button" tabindex="-1">Menu</button>
         </div>
         <span id="tv-shelf-count" class="tv-section-count">0 títulos</span>
       </footer>
@@ -327,7 +327,7 @@
          GAME DETAILS / CLONES / DOWNLOAD MODAL
          ========================================================= -->
     <div id="game-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="game-modal-title" data-focus-scope="modal">
-      <div class="modal-dialog modal-game">
+      <div class="modal-dialog modal-game modal-game-fixed">
         <div class="modal-header">
           <h2 id="game-modal-title" class="modal-title">Detalhes do Jogo</h2>
           <button
@@ -340,9 +340,25 @@
           >✕</button>
         </div>
 
-        <div id="game-modal-body" class="game-modal-body">
-          <!-- Rendered dynamically with art, metadata, clones list, and download button -->
+        <div id="game-modal-body" class="game-modal-body game-modal-body-fixed">
+          <!-- Rendered dynamically with gallery, fixed description scroll, and actions -->
         </div>
+      </div>
+    </div>
+
+    <!-- =========================================================
+         GAME PHOTO ZOOM LIGHTBOX (L3 Toggle)
+         ========================================================= -->
+    <div id="game-photo-lightbox" class="photo-lightbox hidden" role="dialog" aria-modal="true" aria-label="Foto ampliada do jogo">
+      <div class="photo-lightbox-stage">
+        <button id="photo-lightbox-prev" class="photo-lightbox-nav" type="button" aria-label="Foto anterior">‹</button>
+        <img id="photo-lightbox-img" class="photo-lightbox-img" src="" alt="Foto ampliada" />
+        <button id="photo-lightbox-next" class="photo-lightbox-nav" type="button" aria-label="Próxima foto">›</button>
+      </div>
+      <div class="photo-lightbox-bar">
+        <span id="photo-lightbox-caption" class="photo-lightbox-caption">Capa (1 / 1)</span>
+        <span class="photo-lightbox-hint">◀ / ▶ Trocar foto &nbsp;•&nbsp; L3 ou B Voltar</span>
+        <button id="photo-lightbox-close" class="tv-secondary-btn photo-lightbox-close-btn" type="button">Fechar</button>
       </div>
     </div>
 

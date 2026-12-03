@@ -21,10 +21,12 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -999,6 +1001,8 @@ fun MultiplayerHubScreen(
         statusBanner = "Chat pré-jogo disponível nos servidores Kaillera. No RetroArch o chat funciona dentro da partida."
     }
 
+    var isConsoleSplitMode by remember { mutableStateOf(isTvMode) }
+
     Box(
         modifier =
             modifier
@@ -1024,27 +1028,61 @@ fun MultiplayerHubScreen(
                         pendingJoinIntent = null
                         catalogJob?.cancel()
                     }
-                    val focusDirection = when (code) {
-                        KeyEvent.KEYCODE_DPAD_LEFT -> FocusDirection.Left
-                        KeyEvent.KEYCODE_DPAD_RIGHT -> FocusDirection.Right
-                        KeyEvent.KEYCODE_DPAD_UP -> FocusDirection.Up
-                        KeyEvent.KEYCODE_DPAD_DOWN -> FocusDirection.Down
-                        else -> null
-                    }
-                    if (focusDirection != null) {
-                        // Empty/loading lists have no row to focus. Escape the root into real controls.
-                        return@onPreviewKeyEvent if (rootHasFocus && ev.type == KeyEventType.KeyDown) {
-                            focusManager.moveFocus(focusDirection)
-                        } else {
-                            false
+                    // Console dashboard rule: Left Analog & D-Pad ONLY select items in lists.
+                    // Everything else (tabs, filters, chat, nickname, IP, refresh) is triggered by button shortcuts.
+                    if (isConsoleSplitMode) {
+                        val activeListSize =
+                            when (activeTab) {
+                                MultiplayerTab.ROOMS -> filteredRooms.size
+                                MultiplayerTab.CREATE -> filteredLocalGames.size
+                                MultiplayerTab.SERVER_SETTINGS -> MultiplayerServerPreset.entries.size
+                            }
+                        when (code) {
+                            KeyEvent.KEYCODE_DPAD_UP -> {
+                                if (ev.type == KeyEventType.KeyDown) {
+                                    if (activeListSize > 0 && selectedRowIndex > 0) {
+                                        selectedRowIndex -= 1
+                                        FrontendSoundEngine.playNavigate(context, activeTheme)
+                                    }
+                                }
+                                return@onPreviewKeyEvent true
+                            }
+                            KeyEvent.KEYCODE_DPAD_DOWN -> {
+                                if (ev.type == KeyEventType.KeyDown) {
+                                    if (activeListSize > 0 && selectedRowIndex < activeListSize - 1) {
+                                        selectedRowIndex += 1
+                                        FrontendSoundEngine.playNavigate(context, activeTheme)
+                                    }
+                                }
+                                return@onPreviewKeyEvent true
+                            }
+                            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                                return@onPreviewKeyEvent true
+                            }
                         }
+                    } else {
+                        val focusDirection = when (code) {
+                            KeyEvent.KEYCODE_DPAD_LEFT -> FocusDirection.Left
+                            KeyEvent.KEYCODE_DPAD_RIGHT -> FocusDirection.Right
+                            KeyEvent.KEYCODE_DPAD_UP -> FocusDirection.Up
+                            KeyEvent.KEYCODE_DPAD_DOWN -> FocusDirection.Down
+                            else -> null
+                        }
+                        if (focusDirection != null) {
+                            // Empty/loading lists have no row to focus. Escape the root into real controls.
+                            return@onPreviewKeyEvent if (rootHasFocus && ev.type == KeyEventType.KeyDown) {
+                                focusManager.moveFocus(focusDirection)
+                            } else {
+                                false
+                            }
+                        }
+                        // Focusable controls own navigation and activation, including search fields.
+                        if (!rootHasFocus && code in setOf(
+                                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
+                                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
+                                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_BUTTON_A,
+                            )) return@onPreviewKeyEvent false
                     }
-                    // Focusable controls own navigation and activation, including search fields.
-                    if (!rootHasFocus && code in setOf(
-                            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
-                            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
-                            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_BUTTON_A,
-                        )) return@onPreviewKeyEvent false
                     val releaseAction =
                         when (code) {
                             KeyEvent.KEYCODE_DPAD_CENTER,
@@ -1187,6 +1225,7 @@ fun MultiplayerHubScreen(
                     .navigationBarsPadding(),
         ) {
             val useTvConsoleMode = isTvMode || maxWidth >= maxHeight
+            LaunchedEffect(useTvConsoleMode) { isConsoleSplitMode = useTvConsoleMode }
 
             if (useTvConsoleMode) {
                 MultiplayerTvConsoleLayout(
@@ -1536,7 +1575,7 @@ private fun MultiplayerTvConsoleLayout(
                 .padding(horizontal = 24.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // Server selection and player identity remain reachable through native focus.
+        // Console Dashboard Header (touch clickable, non-focusable by D-Pad / Left Analog)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1545,11 +1584,12 @@ private fun MultiplayerTvConsoleLayout(
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.weight(1f),
             ) {
                 Text(
                     text = "MULTIPLAYER",
                     color = Color.White,
-                    fontSize = 22.sp,
+                    fontSize = 21.sp,
                     fontWeight = FontWeight.Black,
                     letterSpacing = 1.6.sp,
                 )
@@ -1557,10 +1597,10 @@ private fun MultiplayerTvConsoleLayout(
                     color = visuals.accent.copy(alpha = 0.16f),
                     shape = RoundedCornerShape(50),
                     border = BorderStroke(1.dp, visuals.accent.copy(alpha = 0.6f)),
-                    modifier = Modifier.focusRequester(headerFocusRequester).multiplayerFocusOutline(visuals.accent).multiplayerGamepadActivation { onChangeTab(MultiplayerTab.SERVER_SETTINGS) }.clickable { onChangeTab(MultiplayerTab.SERVER_SETTINGS) },
+                    modifier = Modifier.focusProperties { canFocus = false }.clickable { onChangeTab(MultiplayerTab.SERVER_SETTINGS) },
                 ) {
                     Text(
-                        text = "${activeServer.displayName} · Trocar",
+                        text = activeServer.displayName,
                         color = visuals.accent,
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.ExtraBold,
@@ -1571,12 +1611,14 @@ private fun MultiplayerTvConsoleLayout(
                 }
             }
 
-            // Identity is available through focus, touch, or START.
+            Spacer(modifier = Modifier.width(12.dp))
+
+            // Player Identity Pill (controlled via START shortcut or touch; never steals D-Pad focus)
             Surface(
                 color = Color(0xCC111827),
                 shape = RoundedCornerShape(50),
                 border = BorderStroke(1.dp, visuals.accent.copy(alpha = 0.65f)),
-                modifier = Modifier.multiplayerFocusOutline(Color.White).multiplayerGamepadActivation(onOpenNicknameModal).clickable(onClick = onOpenNicknameModal),
+                modifier = Modifier.focusProperties { canFocus = false }.clickable(onClick = onOpenNicknameModal),
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
@@ -1602,7 +1644,7 @@ private fun MultiplayerTvConsoleLayout(
             }
         }
 
-        // Main destinations have a dedicated line; L1/R1 remain optional shortcuts.
+        // Console Tab Bar (L1 / R1 shortcuts only — non-focusable by D-Pad / Left Analog)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1612,7 +1654,6 @@ private fun MultiplayerTvConsoleLayout(
                 color = Color(0xCC0D1320),
                 shape = RoundedCornerShape(50),
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
-                modifier = Modifier,
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -1625,7 +1666,7 @@ private fun MultiplayerTvConsoleLayout(
                         Surface(
                             color = if (selected) visuals.accent else Color.Transparent,
                             shape = RoundedCornerShape(50),
-                            modifier = Modifier.multiplayerFocusOutline(Color.White).multiplayerGamepadActivation { onChangeTab(tab) }.clickable { onChangeTab(tab) },
+                            modifier = Modifier.focusProperties { canFocus = false }.clickable { onChangeTab(tab) },
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
@@ -1651,8 +1692,6 @@ private fun MultiplayerTvConsoleLayout(
                     GamepadButtonIcon(glyph = GamepadGlyph.R1, size = 20.dp)
                 }
             }
-            ModalActionButton("Conectar por IP", false, accent = visuals.accent, onClick = onOpenDirectIpModal)
-
         }
         // Filters have their own line; they remain reachable with a standard TV remote.
         Row(
@@ -1786,7 +1825,7 @@ private fun MultiplayerTvConsoleLayout(
                                 activeServer = activeServer,
                                 visuals = visuals,
                                 onRefresh = onRefreshRooms,
-                                focusableButton = true,
+                                focusableButton = false,
                             )
                         } else {
                             LazyColumn(
@@ -2212,19 +2251,16 @@ private fun MultiplayerTvConsoleLayout(
             }
         }
 
-        Text(
-            "Controle remoto: setas navegam · OK confirma · Menu abre atalhos · Voltar retorna às salas",
-            color = Color(0xFFB4C2D6), fontSize = 10.sp, modifier = Modifier.fillMaxWidth(),
-        )
-        // Optional gamepad shortcuts supplement native D-pad traversal.
+        // Console Dashboard Footer Hint Bar
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.Center,
         ) {
             val hints = listOf(
-                GamepadGlyph.L1_R1 to "Destinos",
-                GamepadGlyph.DPAD_UD to "Navegar",
+                GamepadGlyph.L1_R1 to "Abas",
+                GamepadGlyph.DPAD_UD to "Lista",
                 GamepadGlyph.A to "Confirmar",
+                GamepadGlyph.START to "Apelido",
                 GamepadGlyph.B to "Voltar",
             )
             GamepadHintBar(
@@ -2244,11 +2280,12 @@ private fun ConsoleShortcutChip(
     visuals: HubThemeVisuals,
     onClick: () -> Unit,
 ) {
+    // Pure console shortcut indicator (clickable on touch, never steals D-Pad / Left Analog focus)
     Surface(
         color = if (highlighted) visuals.accent.copy(alpha = 0.22f) else Color(0xCC111827),
         shape = RoundedCornerShape(50),
         border = BorderStroke(1.dp, if (highlighted) visuals.accent else Color.White.copy(alpha = 0.2f)),
-        modifier = Modifier.multiplayerFocusOutline(visuals.accent).multiplayerGamepadActivation(onClick).clickable(onClick = onClick),
+        modifier = Modifier.focusProperties { canFocus = false }.clickable(onClick = onClick),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -3157,15 +3194,16 @@ private fun ConsolePrimaryActionButton(
     accent: Color,
     onClick: () -> Unit,
 ) {
+    // Triggered by pressing A on the selected list item (or touch); never steals D-Pad / Left Analog focus
     Row(
         modifier =
             Modifier
                 .fillMaxWidth()
                 .height(42.dp)
-                .multiplayerFocusOutline(Color.White)
+                .focusProperties { canFocus = false }
                 .clip(RoundedCornerShape(10.dp))
                 .background(accent)
-                .multiplayerGamepadActivation(onClick).clickable(onClick = onClick)
+                .clickable(onClick = onClick)
                 .padding(horizontal = 14.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
@@ -3483,11 +3521,15 @@ private fun MultiplayerPasswordModal(
     val fieldFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { fieldFocus.requestFocus() } }
 
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
         Box(
             modifier =
                 Modifier
-                    .fillMaxWidth()
+                    .fillMaxSize()
+                    .imePadding()
                     .padding(24.dp)
                     .modalDismissKeyHandler(onDismiss),
             contentAlignment = Alignment.Center,
@@ -3495,10 +3537,12 @@ private fun MultiplayerPasswordModal(
             Column(
                 modifier =
                     Modifier
-                        .fillMaxWidth(0.84f)
+                        .fillMaxWidth()
+                        .widthIn(max = 520.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .background(Color(0xF5111827))
                         .border(1.5.dp, visuals.accent, RoundedCornerShape(14.dp))
+                        .verticalScroll(rememberScrollState())
                         .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -3560,11 +3604,15 @@ private fun MultiplayerDirectIpModal(
     val hostFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { hostFocus.requestFocus() } }
 
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
         Box(
             modifier =
                 Modifier
-                    .fillMaxWidth()
+                    .fillMaxSize()
+                    .imePadding()
                     .padding(24.dp)
                     .modalDismissKeyHandler(onDismiss),
             contentAlignment = Alignment.Center,
@@ -3572,10 +3620,12 @@ private fun MultiplayerDirectIpModal(
             Column(
                 modifier =
                     Modifier
-                        .fillMaxWidth(0.84f)
+                        .fillMaxWidth()
+                        .widthIn(max = 520.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .background(Color(0xF5111827))
                         .border(1.5.dp, visuals.accent, RoundedCornerShape(14.dp))
+                        .verticalScroll(rememberScrollState())
                         .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -3644,11 +3694,15 @@ private fun MultiplayerNicknameModal(
     val fieldFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { fieldFocus.requestFocus() } }
 
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
         Box(
             modifier =
                 Modifier
-                    .fillMaxWidth()
+                    .fillMaxSize()
+                    .imePadding()
                     .padding(24.dp)
                     .modalDismissKeyHandler(onDismiss),
             contentAlignment = Alignment.Center,
@@ -3656,10 +3710,12 @@ private fun MultiplayerNicknameModal(
             Column(
                 modifier =
                     Modifier
-                        .fillMaxWidth(0.84f)
+                        .fillMaxWidth()
+                        .widthIn(max = 520.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .background(Color(0xF5111827))
                         .border(1.5.dp, visuals.accent, RoundedCornerShape(14.dp))
+                        .verticalScroll(rememberScrollState())
                         .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -3723,11 +3779,15 @@ private fun MultiplayerCreateOptionsModal(
     val primaryFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { primaryFocus.requestFocus() } }
 
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
         Box(
             modifier =
                 Modifier
-                    .fillMaxWidth()
+                    .fillMaxSize()
+                    .imePadding()
                     .padding(24.dp)
                     .modalDismissKeyHandler(onDismiss),
             contentAlignment = Alignment.Center,
@@ -3735,10 +3795,12 @@ private fun MultiplayerCreateOptionsModal(
             Column(
                 modifier =
                     Modifier
-                        .fillMaxWidth(0.84f)
+                        .fillMaxWidth()
+                        .widthIn(max = 520.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .background(Color(0xF5111827))
                         .border(1.5.dp, visuals.accent, RoundedCornerShape(14.dp))
+                        .verticalScroll(rememberScrollState())
                         .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -3886,11 +3948,15 @@ private fun MultiplayerVersionConfirmModal(
         }
     }
 
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
         Box(
             modifier =
                 Modifier
-                    .fillMaxWidth()
+                    .fillMaxSize()
+                    .imePadding()
                     .padding(24.dp)
                     .modalDismissKeyHandler(onDismiss),
             contentAlignment = Alignment.Center,
@@ -3898,10 +3964,12 @@ private fun MultiplayerVersionConfirmModal(
             Column(
                 modifier =
                     Modifier
-                        .fillMaxWidth(0.84f)
+                        .fillMaxWidth()
+                        .widthIn(max = 540.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(Color(0xF5111827))
                         .border(1.5.dp, if (isCrcMismatch) Color(0xFFEF4444) else visuals.accent, RoundedCornerShape(12.dp))
+                        .verticalScroll(rememberScrollState())
                         .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {

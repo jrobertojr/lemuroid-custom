@@ -1428,9 +1428,395 @@ img {
 .game-modal-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 10px;
   padding-top: 10px;
   border-top: 1px solid var(--border-color);
+  flex: 0 0 auto;
+}
+
+/* ==========================================================================
+   FIXED NON-DEFORMING GAME DETAILS MODAL + GALLERY + L3 PHOTO LIGHTBOX
+   ========================================================================== */
+.modal-dialog.modal-game-fixed {
+  width: min(1040px, 92vw);
+  height: min(620px, calc(100dvh - var(--storage-height, 48px) - 32px));
+  max-height: calc(100dvh - var(--storage-height, 48px) - 32px);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.game-modal-body-fixed {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  padding: 14px 18px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.game-modal-split {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(280px, 42%) minmax(0, 1fr);
+  gap: 18px;
+  overflow: hidden;
+}
+
+.game-modal-gallery {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  gap: 10px;
+  overflow: hidden;
+}
+
+.game-gallery-stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-art-frame);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.game-gallery-main-img {
+  width: 100%;
+  height: 100%;
+  padding: 10px 10px 36px;
+  object-fit: contain;
+  display: block;
+}
+
+.game-gallery-placeholder {
+  font-size: 3rem;
+  color: var(--text-muted);
+}
+
+.game-gallery-caption-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  background: rgba(8, 12, 22, 0.84);
+  border-top: 1px solid var(--border-color);
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.game-gallery-caption {
+  font-weight: 700;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.game-gallery-zoom-hint {
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-color);
+  color: var(--accent);
+  font-weight: 700;
+  font-size: 0.74rem;
+}
+
+.game-gallery-thumbs {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  padding: 3px 2px;
+  scrollbar-width: thin;
+}
+
+.game-gallery-thumb {
+  flex: 0 0 88px;
+  height: 76px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 4px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-art-frame);
+  border: 2px solid var(--border-color);
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.game-gallery-thumb img {
+  width: 100%;
+  height: 48px;
+  object-fit: contain;
+  display: block;
+}
+
+.game-gallery-thumb-label {
+  width: 100%;
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.game-gallery-thumb.is-selected {
+  border-color: var(--accent);
+  background: var(--bg-elevated);
+}
+
+.game-gallery-thumb.is-selected .game-gallery-thumb-label {
+  color: var(--text-primary);
+}
+
+.game-gallery-thumb.is-focused,
+.game-gallery-thumb:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 0;
+  border-color: var(--focus-ring);
+}
+
+.game-modal-info-col {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  gap: 8px;
+  overflow: hidden;
+}
+
+.game-modal-meta-head {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.game-modal-local-banner {
+  margin: 0;
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.game-modal-badges {
+  margin: 0;
+  max-height: 60px;
+  overflow-y: auto;
+}
+
+.game-modal-dest {
+  margin: 0;
+  font-size: 0.78rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.game-modal-desc-header {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.game-modal-desc-label {
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-primary);
+}
+
+.game-modal-desc-hint {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.game-modal-desc-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.game-modal-synopsis {
+  line-height: 1.5;
+  white-space: pre-line;
+  color: var(--text-primary);
+}
+
+.game-modal-synopsis-meta {
+  margin-top: 8px;
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+}
+
+.game-modal-clones-wrap {
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-color);
+}
+
+.game-modal-footer-hints {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-color);
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.game-modal-footer-hints strong {
+  color: var(--text-primary);
+}
+
+/* Fullscreen L3 Photo Zoom Lightbox */
+.photo-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 210;
+  display: flex;
+  flex-direction: column;
+  background: rgba(5, 8, 16, 0.95);
+  padding: 18px 24px;
+  gap: 12px;
+}
+
+.photo-lightbox-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  overflow: hidden;
+}
+
+.photo-lightbox-img {
+  max-width: calc(100% - 110px);
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-color);
+  background: var(--bg-art-frame);
+}
+
+.photo-lightbox-nav {
+  flex: 0 0 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-color);
+  color: var(--text-primary);
+  font-size: 1.6rem;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.photo-lightbox-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+}
+
+.photo-lightbox-caption {
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.photo-lightbox-hint {
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+}
+
+.photo-lightbox-close-btn {
+  padding: 8px 16px;
+  font-size: 0.88rem;
+}
+
+@media (max-width: 759px) {
+  .modal-dialog.modal-game-fixed {
+    width: min(94vw, 560px);
+    height: min(86dvh, calc(100dvh - var(--storage-height, 48px) - 24px));
+  }
+
+  .game-modal-split {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(175px, 38%) minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .game-gallery-thumb {
+    flex: 0 0 72px;
+    height: 62px;
+  }
+
+  .game-gallery-thumb img {
+    height: 38px;
+  }
+
+  .game-modal-footer-hints {
+    display: none;
+  }
+
+  .photo-lightbox-img {
+    max-width: calc(100% - 76px);
+  }
+
+  .photo-lightbox-nav {
+    flex: 0 0 34px;
+    height: 34px;
+    font-size: 1.25rem;
+  }
+
+  .photo-lightbox-hint {
+    display: none;
+  }
 }
 
 /* ==========================================================================

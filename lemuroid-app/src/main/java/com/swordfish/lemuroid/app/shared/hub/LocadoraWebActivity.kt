@@ -10,7 +10,9 @@ import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
 import android.provider.DocumentsContract
+import android.view.InputDevice
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
@@ -36,6 +38,8 @@ import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * Embedded Locadora (19 - RomDownloader) Activity inside the single Lemuroid APK.
@@ -55,6 +59,7 @@ class LocadoraWebActivity : AppCompatActivity() {
     private var pendingPickCallbackId: String? = null
     private val backKeyPressTracker = BackKeyPressTracker()
     private var backDispatchInFlight = false
+    private var lastRightStickY = 0f
     private var exitDialog: AlertDialog? = null
     // Guarded by cancelFlags so closing cannot race a newly queued download.
     private var exitCommitted = false
@@ -1004,6 +1009,7 @@ class LocadoraWebActivity : AppCompatActivity() {
                 KeyEvent.KEYCODE_BUTTON_R2 -> "downloads"
                 KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_MENU -> "menu"
                 KeyEvent.KEYCODE_BUTTON_SELECT -> "toggleDownloaded"
+                KeyEvent.KEYCODE_BUTTON_THUMBL -> "zoomPhoto"
                 KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> "confirm"
                 else -> null
             }
@@ -1017,6 +1023,45 @@ class LocadoraWebActivity : AppCompatActivity() {
             return true
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        if (event.action == MotionEvent.ACTION_MOVE &&
+            (event.source and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
+        ) {
+            val rz = event.getAxisValue(MotionEvent.AXIS_RZ)
+            val ry = event.getAxisValue(MotionEvent.AXIS_RY)
+            val raw =
+                when {
+                    abs(rz) >= RIGHT_STICK_DEADZONE -> rz
+                    abs(ry) >= RIGHT_STICK_DEADZONE -> ry
+                    else -> 0f
+                }
+            val quantized =
+                if (abs(raw) >= RIGHT_STICK_DEADZONE) {
+                    ((raw * 20f).roundToInt() / 20f).coerceIn(-1f, 1f)
+                } else {
+                    0f
+                }
+            if (quantized != lastRightStickY) {
+                lastRightStickY = quantized
+                webView?.evaluateJavascript(
+                    "if(window.__lemuroidSetRightStickY)window.__lemuroidSetRightStickY($quantized);",
+                    null,
+                )
+            }
+        }
+        return super.dispatchGenericMotionEvent(event)
+    }
+
+    private fun resetRightStickScroll() {
+        if (lastRightStickY != 0f) {
+            lastRightStickY = 0f
+            webView?.evaluateJavascript(
+                "if(window.__lemuroidSetRightStickY)window.__lemuroidSetRightStickY(0);",
+                null,
+            )
+        }
     }
 
     private fun handleBackNavigation() {
@@ -1070,7 +1115,10 @@ class LocadoraWebActivity : AppCompatActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (!hasFocus) backKeyPressTracker.reset()
+        if (!hasFocus) {
+            backKeyPressTracker.reset()
+            resetRightStickScroll()
+        }
         if (hasFocus) applyImmersiveFullScreen()
     }
 
@@ -1089,6 +1137,7 @@ class LocadoraWebActivity : AppCompatActivity() {
 
     override fun onPause() {
         backKeyPressTracker.reset()
+        resetRightStickScroll()
         webView?.evaluateJavascript("window.dispatchEvent(new Event('blur'));", null)
         webView?.onPause()
         super.onPause()
@@ -1119,5 +1168,6 @@ class LocadoraWebActivity : AppCompatActivity() {
 
     companion object {
         private const val LOCAL_HOST = "locadoura.local"
+        private const val RIGHT_STICK_DEADZONE = 0.22f
     }
 }

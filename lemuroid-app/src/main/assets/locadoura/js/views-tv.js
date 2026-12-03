@@ -173,8 +173,6 @@ export function renderTvConsoleRail({ resetScroll = true } = {}) {
         card.tabIndex = -1;
         card.className = "tv-console-card";
         card.dataset.tvConsoleId = console.id;
-        card.dataset.focusable = "true";
-        card.dataset.focusGroup = "tv-consoles";
         const name = document.createElement("span");
         const count = document.createElement("span");
         count.className = "badge";
@@ -206,8 +204,6 @@ export function renderTvConsoleRail({ resetScroll = true } = {}) {
             tabindex="-1"
             class="tv-console-card ${active ? "is-active" : ""}"
             data-tv-console-id="${escapeHtml(c.id)}"
-            data-focusable="true"
-            data-focus-group="tv-consoles"
           >
             <span>${escapeHtml(c.shortName || c.name)}</span>
             <span class="badge">${Number(c.count || 0) === 0 && c.isRemoteOnly && !c._loaded ? "Online" : Number(c.count || 0).toLocaleString("pt-BR")}</span>
@@ -248,9 +244,8 @@ function ensureVisibilityButton(gameGrid) {
     button = document.createElement("button");
     button.id = "tv-catalog-visibility";
     button.type = "button";
+    button.tabIndex = -1;
     button.className = "tv-top-btn tv-catalog-visibility";
-    button.dataset.focusable = "true";
-    button.dataset.focusGroup = "tv-games";
     button.addEventListener("click", () => {
       const modes = Object.keys(VISIBILITY_LABELS);
       windowStart = 0;

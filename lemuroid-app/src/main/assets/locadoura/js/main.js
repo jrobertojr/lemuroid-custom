@@ -97,6 +97,13 @@ let searchModalRegion = "all";
 let searchModalSource = "all";
 let searchModalResults = [];
 let activeGameModal = null;
+let activeModalPhotos = [];
+let activeModalPhotoIndex = 0;
+let photoZoomReturnFocus = null;
+let rightStickVelocity = 0;
+let rightStickRafId = null;
+let rightStickLastTs = 0;
+const RIGHT_STICK_SCROLL_PX_PER_SEC = 520;
 
 function escapeHtml(str) {
   return String(str ?? "")
@@ -233,8 +240,13 @@ function isConfirmModalOpen() {
   return Boolean(el && !el.classList.contains("hidden"));
 }
 
+function isPhotoZoomOpen() {
+  const el = document.getElementById("game-photo-lightbox");
+  return Boolean(el && !el.classList.contains("hidden"));
+}
+
 function isAnyModalOpen() {
-  return isSearchModalOpen() || isGameModalOpen() || isUtilityModalOpen() || isConfirmModalOpen();
+  return isPhotoZoomOpen() || isSearchModalOpen() || isGameModalOpen() || isUtilityModalOpen() || isConfirmModalOpen();
 }
 
 function renderSearchModalResults() {
@@ -388,6 +400,276 @@ function findMameClones(game) {
   );
 }
 
+function stopRightStickScroll() {
+  rightStickVelocity = 0;
+  rightStickLastTs = 0;
+  if (rightStickRafId !== null && typeof cancelAnimationFrame === "function") {
+    cancelAnimationFrame(rightStickRafId);
+  }
+  rightStickRafId = null;
+}
+
+function stepRightStickScroll(ts) {
+  rightStickRafId = null;
+  if (rightStickVelocity === 0 || !isGameModalOpen() || isPhotoZoomOpen()) {
+    rightStickLastTs = 0;
+    return;
+  }
+  const container = document.getElementById("game-modal-desc-scroll");
+  if (!container) {
+    rightStickLastTs = 0;
+    return;
+  }
+  const now = typeof ts === "number" ? ts : Date.now();
+  const dtMs = rightStickLastTs > 0 ? Math.min(50, Math.max(0, now - rightStickLastTs)) : 16;
+  rightStickLastTs = now;
+  const delta = rightStickVelocity * RIGHT_STICK_SCROLL_PX_PER_SEC * (dtMs / 1000);
+  if (delta !== 0) {
+    container.scrollTop = Math.max(0, container.scrollTop + delta);
+  }
+  if (rightStickVelocity !== 0 && isGameModalOpen() && !isPhotoZoomOpen() && typeof requestAnimationFrame === "function") {
+    rightStickRafId = requestAnimationFrame(stepRightStickScroll);
+  }
+}
+
+function setRightStickY(value) {
+  const num = Number(value);
+  const normalized = !Number.isFinite(num) || Math.abs(num) < 0.15 ? 0 : Math.max(-1, Math.min(1, num));
+  rightStickVelocity = normalized;
+  if (normalized === 0 || !isGameModalOpen() || isPhotoZoomOpen()) {
+    stopRightStickScroll();
+    return;
+  }
+  if (rightStickRafId === null && typeof requestAnimationFrame === "function") {
+    rightStickLastTs = 0;
+    rightStickRafId = requestAnimationFrame(stepRightStickScroll);
+  }
+}
+
+function buildInitialGamePhotos(art) {
+  const seen = new Set();
+  const list = [];
+  const push = (url, fallbackUrl, label) => {
+    if (!url || seen.has(url)) return;
+    seen.add(url);
+    list.push({ url, fallbackUrl: fallbackUrl || null, label });
+  };
+  if (art?.boxUrl) push(art.boxUrl, art.boxFallbackUrl, "Capa");
+  if (art?.snapUrl) push(art.snapUrl, art.snapFallbackUrl, "Gameplay");
+  if (art?.titleUrl) push(art.titleUrl, art.titleFallbackUrl, "Tela Título");
+  if (Array.isArray(art?.screenshots)) {
+    art.screenshots.forEach((src, idx) => {
+      const url = typeof src === "string" ? src : src?.url;
+      push(url, null, `Captura ${idx + 1}`);
+    });
+  }
+  return list;
+}
+
+function syncGameGalleryStage() {
+  const stage = document.getElementById("game-gallery-stage");
+  const mainImg = document.getElementById("game-gallery-main-img");
+  const placeholder = document.getElementById("game-gallery-placeholder");
+  const caption = document.getElementById("game-gallery-caption");
+  const thumbsWrap = document.getElementById("game-gallery-thumbs");
+  const total = activeModalPhotos.length;
+
+  if (total === 0) {
+    activeModalPhotoIndex = 0;
+    if (mainImg) {
+      mainImg.removeAttribute("src");
+      mainImg.classList.add("hidden");
+    }
+    if (placeholder) placeholder.classList.remove("hidden");
+    if (caption) caption.textContent = "Sem imagem disponível";
+    if (stage) stage.dataset.hasPhoto = "false";
+    if (thumbsWrap) thumbsWrap.innerHTML = "";
+    if (isPhotoZoomOpen()) closePhotoLightbox();
+    return;
+  }
+
+  activeModalPhotoIndex = ((activeModalPhotoIndex % total) + total) % total;
+  const current = activeModalPhotos[activeModalPhotoIndex];
+  if (mainImg) {
+    mainImg.classList.remove("hidden");
+    mainImg.dataset.fallbackSrc = current.fallbackUrl || "";
+    mainImg.src = current.url;
+    mainImg.alt = current.label;
+  }
+  if (placeholder) placeholder.classList.add("hidden");
+  if (caption) caption.textContent = `${current.label} • ${activeModalPhotoIndex + 1} / ${total}`;
+  if (stage) stage.dataset.hasPhoto = "true";
+
+  if (thumbsWrap) {
+    const btns = thumbsWrap.querySelectorAll("[data-photo-idx]");
+    btns.forEach((btn) => {
+      const idx = Number(btn.dataset.photoIdx);
+      btn.classList.toggle("is-selected", idx === activeModalPhotoIndex);
+      btn.setAttribute("aria-pressed", idx === activeModalPhotoIndex ? "true" : "false");
+    });
+  }
+
+  if (isPhotoZoomOpen()) {
+    syncPhotoLightbox();
+  }
+}
+
+function renderGameGalleryThumbs() {
+  const thumbsWrap = document.getElementById("game-gallery-thumbs");
+  if (!thumbsWrap) return;
+  if (activeModalPhotos.length === 0) {
+    thumbsWrap.innerHTML = "";
+    return;
+  }
+  thumbsWrap.innerHTML = activeModalPhotos
+    .map(
+      (photo, idx) => `
+      <button
+        type="button"
+        class="game-gallery-thumb ${idx === activeModalPhotoIndex ? "is-selected" : ""}"
+        data-photo-idx="${idx}"
+        data-focusable="true"
+        data-focus-group="modal-game-photos"
+        aria-label="Selecionar ${escapeHtml(photo.label)} (${idx + 1} de ${activeModalPhotos.length})"
+        aria-pressed="${idx === activeModalPhotoIndex ? "true" : "false"}"
+      >
+        <img
+          src="${escapeHtml(photo.url)}"
+          ${photo.fallbackUrl ? `data-fallback-src="${escapeHtml(photo.fallbackUrl)}"` : ""}
+          alt="${escapeHtml(photo.label)}"
+          loading="lazy"
+          decoding="async"
+        />
+        <span class="game-gallery-thumb-label">${escapeHtml(photo.label)}</span>
+      </button>
+    `
+    )
+    .join("");
+
+  thumbsWrap.querySelectorAll("img").forEach((img) => {
+    img.addEventListener("error", () => {
+      const fallback = img.dataset.fallbackSrc;
+      if (fallback) {
+        img.removeAttribute("data-fallback-src");
+        const btn = img.closest("[data-photo-idx]");
+        const idx = btn ? Number(btn.dataset.photoIdx) : -1;
+        if (idx >= 0 && activeModalPhotos[idx]) {
+          activeModalPhotos[idx].url = fallback;
+          activeModalPhotos[idx].fallbackUrl = null;
+        }
+        img.src = fallback;
+        return;
+      }
+      const btn = img.closest("[data-photo-idx]");
+      const idx = btn ? Number(btn.dataset.photoIdx) : -1;
+      if (idx >= 0) removeBrokenGamePhoto(idx);
+    });
+  });
+}
+
+function removeBrokenGamePhoto(idx) {
+  if (idx < 0 || idx >= activeModalPhotos.length) return;
+  const wasFocused = document.activeElement?.closest?.("[data-photo-idx]");
+  activeModalPhotos.splice(idx, 1);
+  if (activeModalPhotoIndex >= activeModalPhotos.length) {
+    activeModalPhotoIndex = Math.max(0, activeModalPhotos.length - 1);
+  }
+  renderGameGalleryThumbs();
+  syncGameGalleryStage();
+  if (wasFocused && currentEffectiveMode === "tv") {
+    const thumbsWrap = document.getElementById("game-gallery-thumbs");
+    const replacement = thumbsWrap?.querySelector(`[data-photo-idx="${activeModalPhotoIndex}"]`);
+    if (replacement) focusElement(replacement, { silent: true });
+    else {
+      const modal = document.getElementById("game-modal");
+      if (modal) focusFirst(modal, { silent: true });
+    }
+  }
+}
+
+function selectGamePhoto(index) {
+  if (activeModalPhotos.length === 0) return;
+  const clamped = ((index % activeModalPhotos.length) + activeModalPhotos.length) % activeModalPhotos.length;
+  activeModalPhotoIndex = clamped;
+  syncGameGalleryStage();
+}
+
+function appendEnrichedPhotos(meta) {
+  if (!meta) return;
+  const existingUrls = new Set(activeModalPhotos.map((p) => p.url));
+  let added = false;
+  const extras = [
+    { url: meta.heroUrl, label: "Banner" },
+    { url: meta.logoUrl, label: "Logo" },
+  ];
+  for (const item of extras) {
+    if (item.url && !existingUrls.has(item.url)) {
+      existingUrls.add(item.url);
+      activeModalPhotos.push({ url: item.url, fallbackUrl: null, label: item.label });
+      added = true;
+    }
+  }
+  if (added) {
+    renderGameGalleryThumbs();
+    syncGameGalleryStage();
+  }
+}
+
+function syncPhotoLightbox() {
+  const img = document.getElementById("photo-lightbox-img");
+  const caption = document.getElementById("photo-lightbox-caption");
+  const prevBtn = document.getElementById("photo-lightbox-prev");
+  const nextBtn = document.getElementById("photo-lightbox-next");
+  const total = activeModalPhotos.length;
+  if (total === 0) return;
+  activeModalPhotoIndex = ((activeModalPhotoIndex % total) + total) % total;
+  const photo = activeModalPhotos[activeModalPhotoIndex];
+  if (img) {
+    img.dataset.fallbackSrc = photo.fallbackUrl || "";
+    img.src = photo.url;
+    img.alt = photo.label;
+  }
+  if (caption) {
+    caption.textContent = `${photo.label} (${activeModalPhotoIndex + 1} / ${total})`;
+  }
+  const multi = total > 1;
+  if (prevBtn) prevBtn.classList.toggle("hidden", !multi);
+  if (nextBtn) nextBtn.classList.toggle("hidden", !multi);
+}
+
+function openPhotoLightbox(index = activeModalPhotoIndex) {
+  const lightbox = document.getElementById("game-photo-lightbox");
+  if (!lightbox || activeModalPhotos.length === 0) return false;
+  stopRightStickScroll();
+  photoZoomReturnFocus = getCurrentFocused() || document.activeElement || null;
+  activeModalPhotoIndex = index;
+  syncPhotoLightbox();
+  lightbox.classList.remove("hidden");
+  return true;
+}
+
+function closePhotoLightbox({ restoreFocus = true } = {}) {
+  const lightbox = document.getElementById("game-photo-lightbox");
+  if (!lightbox || lightbox.classList.contains("hidden")) return false;
+  lightbox.classList.add("hidden");
+  if (restoreFocus && photoZoomReturnFocus) {
+    const modal = document.getElementById("game-modal");
+    if (modal && modal.contains(photoZoomReturnFocus)) {
+      focusElement(photoZoomReturnFocus, { silent: true });
+    }
+  }
+  photoZoomReturnFocus = null;
+  return true;
+}
+
+function stepPhotoLightbox(delta) {
+  if (activeModalPhotos.length <= 1) return false;
+  activeModalPhotoIndex = (activeModalPhotoIndex + delta + activeModalPhotos.length) % activeModalPhotos.length;
+  syncPhotoLightbox();
+  syncGameGalleryStage();
+  return true;
+}
+
 export function openGameModal(consoleId, game) {
   setStorageConsole(consoleId);
   const modal = document.getElementById("game-modal");
@@ -395,6 +677,8 @@ export function openGameModal(consoleId, game) {
   const bodyEl = document.getElementById("game-modal-body");
   if (!modal || !bodyEl || !game) return;
 
+  stopRightStickScroll();
+  closePhotoLightbox({ restoreFocus: false });
   activeGameModal = { consoleId, game };
   modal.setAttribute("data-focus-scope", "modal");
   modal.classList.remove("hidden");
@@ -402,9 +686,11 @@ export function openGameModal(consoleId, game) {
   const key = getGameKey(consoleId, game);
   const fav = isFavorite(consoleId, key);
   const art = getArtUrls(consoleId, game);
-  const dlUrl = getDownloadUrl(consoleId, game);
   const consoleMeta = consoles.find((c) => c.id === consoleId);
   const clones = (consoleMeta?.isMame || consoleId === "mame") ? findMameClones(game) : [];
+
+  activeModalPhotos = buildInitialGamePhotos(art);
+  activeModalPhotoIndex = 0;
 
   if (titleEl) {
     titleEl.textContent = game.title || key;
@@ -431,113 +717,152 @@ export function openGameModal(consoleId, game) {
 
   const localMatch = matchLocalRom(consoleId, game);
   const localBanner = localMatch
-    ? `<p class="sb-desc" style="color:var(--accent);font-weight:700;margin-bottom:8px;">✓ ${
+    ? `<p class="sb-desc game-modal-local-banner">✓ ${
         localMatch.kind === "mod" || localMatch.kind === "variant"
           ? "Já baixado (Mod / Tradução)"
           : "Já baixado no aparelho"
       }: <code>${escapeHtml(localMatch.localName)}</code></p>`
     : "";
 
-  const boxFallback = art.boxFallbackUrl ? `data-fallback-src="${escapeHtml(art.boxFallbackUrl)}"` : "";
-  const snapFallback = art.snapFallbackUrl ? `data-fallback-src="${escapeHtml(art.snapFallbackUrl)}"` : "";
-
   bodyEl.innerHTML = `
-    <div class="game-modal-hero">
-      ${
-        art.boxUrl || art.snapUrl
-          ? `<div class="game-modal-art-pair">
-              ${art.boxUrl ? `<img style="object-fit:contain;" src="${escapeHtml(art.boxUrl)}" ${boxFallback} alt="Capa" onerror="if(this.dataset.fallbackSrc){var f=this.dataset.fallbackSrc;this.removeAttribute('data-fallback-src');this.src=f;}else{this.style.display='none';}" />` : ""}
-              ${art.snapUrl ? `<img style="object-fit:contain;" src="${escapeHtml(art.snapUrl)}" ${snapFallback} alt="Print" onerror="if(this.dataset.fallbackSrc){var f=this.dataset.fallbackSrc;this.removeAttribute('data-fallback-src');this.src=f;}else{this.style.display='none';}" />` : ""}
-            </div>`
-          : ""
-      }
-      <div style="flex:1;min-width:220px;">
-        ${localBanner}
-        <div class="mobile-game-meta" style="margin-bottom:10px;">
-          ${metaBadges.join("")}
+    <div class="game-modal-split">
+      <section class="game-modal-gallery" aria-label="Galeria de imagens">
+        <div id="game-gallery-stage" class="game-gallery-stage" data-has-photo="${activeModalPhotos.length > 0 ? "true" : "false"}">
+          <img id="game-gallery-main-img" class="game-gallery-main-img ${activeModalPhotos.length === 0 ? "hidden" : ""}" src="" alt="Imagem do jogo" />
+          <div id="game-gallery-placeholder" class="game-gallery-placeholder ${activeModalPhotos.length > 0 ? "hidden" : ""}" aria-hidden="true">🎮</div>
+          <div class="game-gallery-caption-bar">
+            <span id="game-gallery-caption" class="game-gallery-caption"></span>
+            <span class="game-gallery-zoom-hint">L3 Ampliar</span>
+          </div>
         </div>
-        <p class="sb-desc" style="word-break:break-all;">Destino: <code>${escapeHtml(getSettings().consoleFolders?.[consoleId] || `${getSettings().folders.games}/${consoleId}`)}</code></p>
-        <div id="game-modal-metadata" class="game-modal-metadata">
-          <span class="sb-desc">Carregando sinopse e metadados...</span>
+        <div id="game-gallery-thumbs" class="game-gallery-thumbs" role="list" aria-label="Miniaturas do jogo"></div>
+      </section>
+
+      <section class="game-modal-info-col" aria-label="Informações e sinopse">
+        <div class="game-modal-meta-head">
+          ${localBanner}
+          <div class="mobile-game-meta game-modal-badges">
+            ${metaBadges.join("")}
+          </div>
+          <p class="sb-desc game-modal-dest">Destino: <code>${escapeHtml(getSettings().consoleFolders?.[consoleId] || `${getSettings().folders.games}/${consoleId}`)}</code></p>
         </div>
-      </div>
-    </div>
 
-    <div class="game-modal-actions">
-      <button
-        type="button"
-        class="tv-primary-btn"
-        data-modal-action="download"
-        data-focus-default="${!localMatch}"
-        data-focusable="true"
-        data-focus-group="modal-game"
-      >⬇ Baixar Agora</button>
-      <button
-        type="button"
-        class="tv-secondary-btn"
-        data-modal-action="copy"
-        data-focusable="true"
-        data-focus-group="modal-game"
-      >🔗 Copiar Link</button>
-      <button
-        type="button"
-        class="tv-secondary-btn"
-        data-modal-action="fav"
-        data-focusable="true"
-        data-focus-group="modal-game"
-      >${fav ? "★ Remover Favorito" : "☆ Favoritar"}</button>
-      ${
-        localMatch
-          ? `<button
-              type="button"
-              class="tv-secondary-btn"
-              data-modal-action="hash"
-              data-focusable="true"
-              data-focus-group="modal-game"
-            >🔍 Verificar Hash</button>
-            <button
-              type="button"
-              class="tv-secondary-btn"
-              data-modal-action="delete"
-              data-focusable="true"
-              data-focus-group="modal-game"
-              style="color:#f87171;border-color:rgba(248,113,113,0.4);"
-            >🗑️ Excluir do Aparelho</button>`
-          : ""
-      }
-    </div>
-
-    <div id="game-modal-hash-result" class="game-modal-hash-result hidden"></div>
-
-    ${
-      clones.length > 0
-        ? `
-      <div>
-        <h3 class="sb-group-title" style="margin-bottom:8px;">Versões & Clones (${clones.length})</h3>
-        <div class="game-modal-clones-list">
-          ${clones
-            .slice(0, 25)
-            .map(
-              (c) => `
-            <button
-              type="button"
-              class="clone-row"
-              data-clone-rom="${escapeHtml(c.rom)}"
-              data-focusable="true"
-              data-focus-group="modal-game"
-            >
-              <span><strong>${escapeHtml(c.title || c.rom)}</strong> <span class="sb-desc">(${escapeHtml(c.rom)})</span></span>
-              <span class="badge">${formatBytes(c.size || 0)}</span>
-            </button>
+        <div class="game-modal-desc-header">
+          <span class="game-modal-desc-label">Descrição</span>
+          <span class="game-modal-desc-hint">Analógico Direito ↕</span>
+        </div>
+        <div id="game-modal-desc-scroll" class="game-modal-desc-scroll">
+          <div id="game-modal-metadata" class="game-modal-metadata">
+            <span class="sb-desc">Carregando sinopse e metadados...</span>
+          </div>
+          <div id="game-modal-hash-result" class="game-modal-hash-result hidden"></div>
+          ${
+            clones.length > 0
+              ? `
+            <div class="game-modal-clones-wrap">
+              <h3 class="sb-group-title" style="margin-bottom:8px;">Versões & Clones (${clones.length})</h3>
+              <div class="game-modal-clones-list">
+                ${clones
+                  .slice(0, 25)
+                  .map(
+                    (c) => `
+                  <button
+                    type="button"
+                    class="clone-row"
+                    data-clone-rom="${escapeHtml(c.rom)}"
+                    data-focusable="true"
+                    data-focus-group="modal-game"
+                  >
+                    <span><strong>${escapeHtml(c.title || c.rom)}</strong> <span class="sb-desc">(${escapeHtml(c.rom)})</span></span>
+                    <span class="badge">${formatBytes(c.size || 0)}</span>
+                  </button>
+                `
+                  )
+                  .join("")}
+              </div>
+            </div>
           `
-            )
-            .join("")}
+              : ""
+          }
         </div>
-      </div>
-    `
-        : ""
-    }
+
+        <div class="game-modal-actions">
+          <button
+            type="button"
+            class="tv-primary-btn"
+            data-modal-action="download"
+            data-focus-default="${!localMatch}"
+            data-focusable="true"
+            data-focus-group="modal-game"
+          >⬇ Baixar Agora</button>
+          <button
+            type="button"
+            class="tv-secondary-btn"
+            data-modal-action="copy"
+            data-focusable="true"
+            data-focus-group="modal-game"
+          >🔗 Copiar Link</button>
+          <button
+            type="button"
+            class="tv-secondary-btn"
+            data-modal-action="fav"
+            data-focusable="true"
+            data-focus-group="modal-game"
+          >${fav ? "★ Remover Favorito" : "☆ Favoritar"}</button>
+          ${
+            localMatch
+              ? `<button
+                  type="button"
+                  class="tv-secondary-btn"
+                  data-modal-action="hash"
+                  data-focusable="true"
+                  data-focus-group="modal-game"
+                >🔍 Verificar Hash</button>
+                <button
+                  type="button"
+                  class="tv-secondary-btn"
+                  data-modal-action="delete"
+                  data-focusable="true"
+                  data-focus-group="modal-game"
+                  style="color:#f87171;border-color:rgba(248,113,113,0.4);"
+                >🗑️ Excluir</button>`
+              : ""
+          }
+        </div>
+      </section>
+    </div>
+
+    <div class="game-modal-footer-hints" aria-hidden="true">
+      <span><strong>A</strong> Confirmar</span>
+      <span><strong>B</strong> Voltar</span>
+      <span><strong>L-Stick / D-Pad</strong> Selecionar fotos e ações</span>
+      <span><strong>L3</strong> Ampliar / Voltar foto</span>
+      <span><strong>R-Stick ↕</strong> Rolar descrição</span>
+    </div>
   `;
+
+  const mainImgEl = document.getElementById("game-gallery-main-img");
+  if (mainImgEl) {
+    mainImgEl.addEventListener("error", () => {
+      const fallback = mainImgEl.dataset.fallbackSrc;
+      if (fallback) {
+        mainImgEl.removeAttribute("data-fallback-src");
+        if (activeModalPhotos[activeModalPhotoIndex]) {
+          activeModalPhotos[activeModalPhotoIndex].url = fallback;
+          activeModalPhotos[activeModalPhotoIndex].fallbackUrl = null;
+        }
+        mainImgEl.src = fallback;
+        return;
+      }
+      removeBrokenGamePhoto(activeModalPhotoIndex);
+    });
+  }
+
+  renderGameGalleryThumbs();
+  syncGameGalleryStage();
+
+  const descScroll = document.getElementById("game-modal-desc-scroll");
+  if (descScroll) descScroll.scrollTop = 0;
 
   // Fetch enriched metadata asynchronously
   fetchEnrichedMetadata(consoleId, game, localMatch)
@@ -550,6 +875,8 @@ export function openGameModal(consoleId, game) {
         metaContainer.innerHTML = `<span class="sb-desc">Sinopse indisponível no momento.</span>`;
         return;
       }
+
+      appendEnrichedPhotos(meta);
 
       const parts = [];
       if (meta.synopsis) {
@@ -590,12 +917,16 @@ export function openGameModal(consoleId, game) {
 }
 
 function closeGameModal() {
+  stopRightStickScroll();
+  closePhotoLightbox({ restoreFocus: false });
   setStorageConsole(currentConsoleId);
   const modal = document.getElementById("game-modal");
   if (!modal || modal.classList.contains("hidden")) return;
   modal.classList.add("hidden");
   modal.removeAttribute("data-focus-scope");
   activeGameModal = null;
+  activeModalPhotos = [];
+  activeModalPhotoIndex = 0;
   if (currentEffectiveMode === "tv") {
     renderTvGameGrid();
     refreshFocus({ silent: true });
@@ -879,9 +1210,42 @@ function bindModalEvents() {
     });
   }
   if (gameBody) {
+    gameBody.addEventListener("focusin", (e) => {
+      const thumbBtn = e.target.closest("[data-photo-idx]");
+      if (thumbBtn) {
+        const idx = Number(thumbBtn.dataset.photoIdx);
+        if (Number.isFinite(idx) && idx !== activeModalPhotoIndex) {
+          selectGamePhoto(idx);
+        }
+      }
+    });
+
     gameBody.addEventListener("click", async (e) => {
       if (!activeGameModal) return;
       const { consoleId, game } = activeGameModal;
+
+      const thumbBtn = e.target.closest("[data-photo-idx]");
+      if (thumbBtn) {
+        const idx = Number(thumbBtn.dataset.photoIdx);
+        if (Number.isFinite(idx)) {
+          if (idx === activeModalPhotoIndex) {
+            playConfirm();
+            openPhotoLightbox(idx);
+          } else {
+            playSwitch();
+            selectGamePhoto(idx);
+          }
+        }
+        return;
+      }
+
+      if (e.target.closest("#game-gallery-stage")) {
+        if (activeModalPhotos.length > 0) {
+          playConfirm();
+          openPhotoLightbox(activeModalPhotoIndex);
+        }
+        return;
+      }
 
       const cloneBtn = e.target.closest("[data-clone-rom]");
       if (cloneBtn) {
@@ -957,6 +1321,37 @@ function bindModalEvents() {
             renderMobileGames();
           });
         }
+      }
+    });
+  }
+
+  const photoLightbox = document.getElementById("game-photo-lightbox");
+  const photoLightboxClose = document.getElementById("photo-lightbox-close");
+  const photoLightboxPrev = document.getElementById("photo-lightbox-prev");
+  const photoLightboxNext = document.getElementById("photo-lightbox-next");
+  if (photoLightboxClose) {
+    photoLightboxClose.addEventListener("click", () => {
+      playBack();
+      closePhotoLightbox();
+    });
+  }
+  if (photoLightboxPrev) {
+    photoLightboxPrev.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (stepPhotoLightbox(-1)) playMove();
+    });
+  }
+  if (photoLightboxNext) {
+    photoLightboxNext.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (stepPhotoLightbox(1)) playMove();
+    });
+  }
+  if (photoLightbox) {
+    photoLightbox.addEventListener("click", (e) => {
+      if (e.target === photoLightbox || e.target.id === "photo-lightbox-img") {
+        playBack();
+        closePhotoLightbox();
       }
     });
   }
@@ -1068,6 +1463,28 @@ function bindModalEvents() {
 function handleInputAction(action) {
   const modalOpen = isAnyModalOpen();
   const sidebarOpen = isSidebarOpen();
+
+  // Photo zoom lightbox owns L3, Back, and Left/Right photo cycling exclusively.
+  if (isPhotoZoomOpen()) {
+    if (action === "zoomPhoto" || action === "back") {
+      lastLayerDismissedAt = Date.now();
+      playBack();
+      closePhotoLightbox();
+    } else if (action === "left") {
+      if (stepPhotoLightbox(-1)) playMove();
+    } else if (action === "right") {
+      if (stepPhotoLightbox(1)) playMove();
+    }
+    return;
+  }
+
+  if (action === "zoomPhoto") {
+    if (isGameModalOpen() && !isConfirmModalOpen() && activeModalPhotos.length > 0) {
+      playConfirm();
+      openPhotoLightbox(activeModalPhotoIndex);
+    }
+    return;
+  }
 
   // In Mobile mode, only handle back/menu shortcuts when modals or sidebar are open
   if (currentEffectiveMode === "mobile" && !modalOpen && !sidebarOpen && action !== "toggleDownloaded") {
@@ -1196,8 +1613,13 @@ function handleInputAction(action) {
 
 async function prepareDashboard() {
   window.__lemuroidDispatchAction = (action) => handleInputAction(action);
+  window.__lemuroidSetRightStickY = (value) => setRightStickY(value);
   window.__lemuroidReloadSettings = () => reloadSettingsFromStorage();
   window.__lemuroidSyncLibrary = () => syncLocalLibrary().catch(() => {});
+  window.addEventListener("blur", stopRightStickScroll);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) stopRightStickScroll();
+  });
   // Android Back must dismiss the active layer before leaving the dashboard.
   window.__lemuroidHandleBack = () => {
     if (!isAnyModalOpen() && !isSidebarOpen()) {
