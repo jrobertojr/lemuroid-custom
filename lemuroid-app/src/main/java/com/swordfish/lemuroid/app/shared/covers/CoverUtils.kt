@@ -30,13 +30,15 @@ object CoverUtils {
         imageView.load(game.displayCoverUrl(), imageView.context.imageLoader) {
             crossfade(shouldCrossfade(imageView.context))
             val fallbackDrawable = getFallbackDrawable(game)
-            setHeader(CoverFallbackInterceptor.HEADER_GAME_FILENAME, Uri.encode(game.fileName))
+            setHeader(CoverFallbackInterceptor.HEADER_GAME_SYSTEM, game.systemId)
+            .setHeader(CoverFallbackInterceptor.HEADER_GAME_FILENAME, Uri.encode(game.fileName))
             fallback(fallbackDrawable)
             error(fallbackDrawable)
         }
     }
 
     fun buildImageLoader(applicationContext: Context): ImageLoader {
+        CoverFallbackInterceptor.initialize(applicationContext)
         val isTV = (applicationContext.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager)
             ?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
         val capMemory = isTV || Build.SUPPORTED_64_BIT_ABIS.isEmpty()
@@ -64,7 +66,7 @@ object CoverUtils {
             .okHttpClient {
                 SharedHttpClient.newBuilder()
                     .addInterceptor(CoverFallbackInterceptor)
-                    .addNetworkInterceptor(ThrottleFailedThumbnailsInterceptor)
+                    .addInterceptor(ThrottleFailedThumbnailsInterceptor)
                     .build()
             }
             .precision(Precision.INEXACT)

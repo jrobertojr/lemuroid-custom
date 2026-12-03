@@ -54,6 +54,7 @@ import kotlin.math.roundToInt
 class LocadoraWebActivity : AppCompatActivity() {
     private var webView: WebView? = null
     private var loadingView: View? = null
+    private val mediaRequests = kotlinx.coroutines.SupervisorJob()
     private val ioExecutor = Executors.newFixedThreadPool(4)
     private val cancelFlags = ConcurrentHashMap<String, AtomicBoolean>()
     private val activeConnections = ConcurrentHashMap<String, HttpURLConnection>()
@@ -146,6 +147,15 @@ class LocadoraWebActivity : AppCompatActivity() {
                         ): WebResourceResponse? {
                             val uri = request?.url ?: return null
                             if (uri.host != LOCAL_HOST) return null
+                            if (uri.path?.startsWith("/__game_media/") == true) {
+                                return try {
+                                    kotlinx.coroutines.runBlocking(mediaRequests + kotlinx.coroutines.Dispatchers.IO) {
+                                        com.swordfish.lemuroid.app.shared.metadata.GamePresentationRepository.webImage(this@LocadoraWebActivity, uri)
+                                    }
+                                } catch (_: Exception) {
+                                    WebResourceResponse("image/png", null, 404, "Not Found", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+                                }
+                            }
                             val relPath = uri.path?.trimStart('/')?.ifEmpty { "index.html" } ?: "index.html"
                             return runCatching {
                                 val stream = BufferedInputStream(assets.open("locadoura/$relPath"), 64 * 1024)
@@ -290,6 +300,7 @@ class LocadoraWebActivity : AppCompatActivity() {
                     (function() {
                       try {
                         window.__lemuroidNativeMode = '$effectiveMode';
+                        window.__lemuroidNativeMedia = true;
                         window.__lemuroidHubThemeKey = ${JSONObject.quote(visuals.webThemeKey)};
                         document.documentElement.setAttribute('data-mode', '$effectiveMode');
                         document.documentElement.setAttribute('data-theme', ${JSONObject.quote(visuals.webThemeKey)});
@@ -766,8 +777,26 @@ class LocadoraWebActivity : AppCompatActivity() {
                     val file = args.optString("file", "").takeIf { it.isNotBlank() }
                     val hash = args.optJSONObject("hash")
                     ioExecutor.execute {
-                        val res = httpBridge.fetchGameMetadata(consoleId, title, rom, file, hash)
-                        resolveJsPromise(cbId, res)
+                        try {
+                            val res = kotlinx.coroutines.runBlocking(mediaRequests + kotlinx.coroutines.Dispatchers.IO) {
+                                com.swordfish.lemuroid.app.shared.metadata.GamePresentationRepository.metadata(
+                                    this@LocadoraWebActivity, consoleId.orEmpty(), title, file ?: rom.orEmpty(), hash,
+                                )
+                            }
+                            // Keep local content URIs behind the same controlled image endpoint.
+                            for ((field, kind) in listOf("coverUrl" to "cover", "snapUrl" to "snap", "titleUrl" to "title")) {
+                                res.optString(field).takeIf { it.isNotBlank() }?.let { hint ->
+                                    res.put(field, com.swordfish.lemuroid.app.shared.metadata.GamePresentationRepository.webUrl(
+                                        consoleId.orEmpty(), title, file ?: rom.orEmpty(), kind, hint,
+                                    ))
+                                }
+                            }
+                            resolveJsPromise(cbId, res)
+                        } catch (_: kotlinx.coroutines.CancellationException) {
+                            if (!isFinishing && !isDestroyed) resolveJsPromise(cbId, JSONObject().put("ok", false).put("cancelled", true))
+                        } catch (_: Exception) {
+                            resolveJsPromise(cbId, JSONObject().put("ok", false).put("transient", true))
+                        }
                     }
                 }
 
@@ -1188,6 +1217,7 @@ class LocadoraWebActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        mediaRequests.cancel()
         dismissLoadingView()
         exitDialog?.dismiss()
         synchronized(cancelFlags) {

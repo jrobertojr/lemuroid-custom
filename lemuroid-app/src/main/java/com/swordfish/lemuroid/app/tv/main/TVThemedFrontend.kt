@@ -597,10 +597,9 @@ private fun TVThemedFrontendContent(
         }
     val activeGame = activeEntry?.displayGame
 
-    val screenshots =
-        remember(activeGame?.id) {
-            activeGame?.let { TVGameMetadataHelper.screenshotGalleryUrlsFor(it) } ?: emptyList()
-        }
+    var screenshots by remember(activeGame?.id, activeGame?.coverFrontUrl, activeGame?.customCoverUri) {
+        mutableStateOf(activeGame?.let { TVGameMetadataHelper.screenshotGalleryUrlsFor(it) } ?: emptyList())
+    }
     var screenshotIndex by remember(activeGame?.id) { mutableIntStateOf(0) }
     val sharedSlideshowMillis = if (theme == FrontendTheme.THREE_D || theme == FrontendTheme.DEFAULT) 0L else motion.slideshowMillis
     LaunchedEffect(activeGame?.id, screenshots.size, sharedSlideshowMillis) {
@@ -613,12 +612,13 @@ private fun TVThemedFrontendContent(
         }
     }
 
-    // Debounce metadata fetch by 120ms so fast D-Pad scrolling stays locked at 60 FPS.
+    // Debounce selected-game metadata so rapid D-Pad movement does not start every lookup.
     var gameDescription by remember(activeGame?.id) { mutableStateOf("") }
-    LaunchedEffect(activeGame?.id) {
+    LaunchedEffect(activeGame?.id, activeGame?.coverFrontUrl, activeGame?.customCoverUri) {
         val target = activeGame ?: return@LaunchedEffect
         delay(METADATA_DEBOUNCE_MS)
         gameDescription = TVGameMetadataHelper.fetchGameDescription(context, target)
+        screenshots = com.swordfish.lemuroid.app.shared.metadata.GamePresentationRepository.gallery(context, target)
     }
 
     var activeMultiDiscGroup by remember { mutableStateOf<GroupedGameEntry.MultiDisc?>(null) }
@@ -1654,10 +1654,15 @@ private fun TVScreenshotSlideshow(
     showScanlines: Boolean = false,
 ) {
     val motion = LocalFrontendMotion.current
-    val galleryUrls =
-        remember(game?.id, game?.coverFrontUrl, game?.customCoverUri) {
-            game?.let { TVGameMetadataHelper.screenshotGalleryUrlsFor(it) } ?: emptyList()
-        }
+    val context = LocalContext.current
+    var galleryUrls by remember(game?.id, game?.coverFrontUrl, game?.customCoverUri) {
+        mutableStateOf(game?.let { TVGameMetadataHelper.screenshotGalleryUrlsFor(it) } ?: emptyList())
+    }
+    LaunchedEffect(game?.id, game?.coverFrontUrl, game?.customCoverUri) {
+        val target = game ?: return@LaunchedEffect
+        delay(120L)
+        galleryUrls = com.swordfish.lemuroid.app.shared.metadata.GamePresentationRepository.gallery(context, target)
+    }
 
     var currentIndex by remember(game?.id) { mutableIntStateOf(0) }
 

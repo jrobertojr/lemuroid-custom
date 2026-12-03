@@ -98,6 +98,21 @@ class LibretroDBMetadataProvider(private val ovgdbManager: LibretroDBManager) :
         return metadata
     }
 
+    override suspend fun retrieveCatalogMetadata(systemId: String, filename: String, title: String): GameMetadata? {
+        val system = runCatching { GameSystem.findById(systemId) }.getOrNull() ?: return null
+        val db = ovgdbManager.dbInstance
+        val basename = filename.substringAfterLast('/')
+        val exact = db.gameDao().findBySystemAndFilename(systemId, basename)
+            ?: if ('.' !in basename) db.gameDao().findBySystemAndFilename(systemId, "$basename.zip") else null
+        if (exact != null) return convertToGameMetadata(exact)
+        val rawTitle = title.ifBlank { basename.substringBeforeLast('.', basename) }
+        val match = findFallbackRom(db, system, rawTitle)
+        return match?.let(::convertToGameMetadata) ?: GameMetadata(
+            name = rawTitle, romName = basename, thumbnail = computeCoverUrl(system, rawTitle),
+            system = systemId, developer = null,
+        )
+    }
+
     private fun convertToGameMetadata(rom: LibretroRom): GameMetadata {
         val system = GameSystem.findById(rom.system!!)
         return GameMetadata(
@@ -219,14 +234,22 @@ class LibretroDBMetadataProvider(private val ovgdbManager: LibretroDBManager) :
         system: GameSystem,
         rawTitle: String,
     ): String? {
+        return computeCoverUrl(system, findFallbackRom(db, system, rawTitle)?.name ?: rawTitle)
+    }
+
+    private suspend fun findFallbackRom(
+        db: LibretroDatabase,
+        system: GameSystem,
+        rawTitle: String,
+    ): LibretroRom? {
         val cleaned = cleanTitleForSearch(rawTitle)
         if (cleaned.isEmpty()) {
-            return computeCoverUrl(system, rawTitle)
+            return null
         }
 
         val queryTokens = tokenizeTitle(cleaned)
         if (queryTokens.isEmpty()) {
-            return computeCoverUrl(system, rawTitle)
+            return null
         }
 
         val patterns = linkedSetOf<String>()
@@ -264,11 +287,7 @@ class LibretroDBMetadataProvider(private val ovgdbManager: LibretroDBManager) :
                 .maxByOrNull { (_, score) -> score }
                 ?.first
 
-        return if (bestMatch?.name != null) {
-            computeCoverUrl(system, bestMatch.name)
-        } else {
-            computeCoverUrl(system, rawTitle)
-        }
+        return bestMatch
     }
 
     private fun cleanTitleForSearch(rawTitle: String): String {
@@ -304,6 +323,8 @@ class LibretroDBMetadataProvider(private val ovgdbManager: LibretroDBManager) :
 
         val querySet = queryTokens.toSet()
         val candidateSet = candidateTokens.toSet()
+        // A similar subtitle or a different numbered sequel is not the same game.
+        if (querySet != candidateSet) return Int.MIN_VALUE
         val matchedCount = querySet.count { it in candidateSet }
         if (matchedCount == 0) return Int.MIN_VALUE
 

@@ -23,4 +23,7 @@ import com.swordfish.lemuroid.lib.storage.StorageFile
 
 interface GameMetadataProvider {
     suspend fun retrieveMetadata(storageFile: StorageFile): GameMetadata?
+
+    /** Resolve a catalog entry without reading or pretending to have hashed a ROM. */
+    suspend fun retrieveCatalogMetadata(systemId: String, filename: String, title: String): GameMetadata? = null
 }

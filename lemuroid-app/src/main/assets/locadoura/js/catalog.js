@@ -499,6 +499,38 @@ export async function resolveDownloadTarget(consoleId, game) {
  *    - Fallback: raw.githubusercontent.com/libretro-thumbnails/<repo>/master/Named_Boxarts/<name>.png
  */
 export function getArtUrls(consoleId, game) {
+  const art = getWebArtUrls(consoleId, game);
+  const nativeMedia = typeof window !== "undefined" &&
+    (window.LemuroidLocadoraNative || window.__lemuroidNativeMedia === true);
+  if (!nativeMedia || !game) return art;
+
+  // Index entries are optional hints. The native resolver owns identification,
+  // custom library covers, fallback ordering and the same image cache as Jogar.
+  const endpoint = (kind, hint) => {
+    const params = new URLSearchParams({
+      system: String(consoleId || ""),
+      file: String(game.file || game.rom || ""),
+      title: String(game.title || ""),
+    });
+    if (game.docUri || game.docId) params.set("docUri", String(game.docUri || game.docId));
+    if (game.treeUri) params.set("treeUri", String(game.treeUri));
+    if (typeof hint === "string" && /^https?:\/\//i.test(hint) &&
+        !/^https?:\/\/locadoura\.local(?:[/:]|$)/i.test(hint)) params.set("hint", hint);
+    return `https://locadoura.local/__game_media/${kind}?${params}`;
+  };
+  return {
+    ...art,
+    hasEntry: true,
+    boxUrl: endpoint("cover", art.boxUrl),
+    snapUrl: endpoint("snap", art.snapUrl),
+    titleUrl: endpoint("title", art.titleUrl),
+    boxFallbackUrl: null,
+    snapFallbackUrl: null,
+    titleFallbackUrl: null,
+  };
+}
+
+function getWebArtUrls(consoleId, game) {
   const extraScreenshots = Array.isArray(game?.screenshots) ? game.screenshots.filter(Boolean) : [];
   if (game && (game.boxUrl || game.snapUrl || game.titleUrl)) {
     return {

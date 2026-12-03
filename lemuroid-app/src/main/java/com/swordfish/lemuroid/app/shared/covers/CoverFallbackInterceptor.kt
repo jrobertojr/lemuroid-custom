@@ -1,6 +1,12 @@
 package com.swordfish.lemuroid.app.shared.covers
 
+import android.content.Context
 import android.net.Uri
+import com.swordfish.lemuroid.app.shared.metadata.GameMediaIdentity
+import com.swordfish.lemuroid.app.shared.metadata.GamePresentationRepository
+import com.swordfish.lemuroid.app.shared.metadata.SharedWikipediaMetadata
+import com.swordfish.lemuroid.lib.library.GameSystem
+import java.util.concurrent.TimeUnit
 import android.util.LruCache
 import okhttp3.Interceptor
 import okhttp3.Request
@@ -8,10 +14,16 @@ import okhttp3.Response
 import org.json.JSONObject
 import timber.log.Timber
 import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 object CoverFallbackInterceptor : Interceptor {
     const val HEADER_GAME_FILENAME = "X-Lemuroid-Game-Filename"
+    const val HEADER_GAME_SYSTEM = "X-Lemuroid-Game-System"
+    const val HEADER_MEDIA_KIND = "X-Lemuroid-Media-Kind"
+    @Volatile private var applicationContext: Context? = null
+    fun initialize(context: Context) { applicationContext = context.applicationContext }
+    private fun now() = System.nanoTime() / 1_000_000
+    private data class ArtIndex(val entries: List<BoxartCandidate>, val expiresAt: Long)
 
     private data class BoxartCandidate(
         val fileName: String,
@@ -21,9 +33,9 @@ object CoverFallbackInterceptor : Interceptor {
         val penalty: Int,
     )
 
-    private val notFoundCache = LruCache<String, Boolean>(512)
-    private val systemBoxartsCache = LruCache<String, List<BoxartCandidate>>(3)
-    private val systemFetchLocks = ConcurrentHashMap<String, Any>()
+    private val notFoundCache = LruCache<String, Long>(512)
+    private val systemBoxartsCache = LruCache<String, ArtIndex>(3)
+    private val systemFetchLocks = Array(32) { Any() }
 
     fun clearCaches() {
         systemBoxartsCache.evictAll()
@@ -56,74 +68,62 @@ object CoverFallbackInterceptor : Interceptor {
         listOf("(Beta", "(Proto", "(Demo", "(Sample", "(Aftermarket", "(Unl)", "(Pirate", "(Virtual Console", "(Switch Online")
 
     override fun intercept(chain: Interceptor.Chain): Response {
-        val originalRequest = chain.request()
-        val originalUrl = originalRequest.url.toString()
-        val rawGameFileName = originalRequest.header(HEADER_GAME_FILENAME)
-        val gameFileName = rawGameFileName?.let { Uri.decode(it) }
-        val cleanRequest =
-            if (rawGameFileName != null) {
-                originalRequest.newBuilder().removeHeader(HEADER_GAME_FILENAME).build()
-            } else {
-                originalRequest
-            }
-
-        val initialResponse = chain.proceed(cleanRequest)
-        if (initialResponse.isSuccessful || !originalUrl.contains("thumbnails.libretro.com")) {
-            return initialResponse
+        val request = chain.request()
+        val originalUrl = request.url.toString()
+        val gameFileName = request.header(HEADER_GAME_FILENAME)?.let(Uri::decode).orEmpty()
+        val suppliedSystem = request.header(HEADER_GAME_SYSTEM).orEmpty()
+        val kind = request.header(HEADER_MEDIA_KIND) ?: when {
+            originalUrl.contains("/Named_Snaps/") -> "snap"
+            originalUrl.contains("/Named_Titles/") -> "title"
+            else -> "cover"
         }
-
-        val cacheKey = if (gameFileName.isNullOrBlank()) originalUrl else "$originalUrl|$gameFileName"
-        if (notFoundCache[cacheKey] == true) {
-            return initialResponse
-        }
-
-        initialResponse.close()
-
-        val libretroAlternates =
-            listOf(
-                originalUrl.replace("/Named_Boxarts/", "/Named_Titles/"),
-                originalUrl.replace("/Named_Boxarts/", "/Named_Snaps/"),
-            ).distinct().filter { it != originalUrl }
-
-        for (altUrl in libretroAlternates) {
-            val altResponse = tryProceed(chain, cleanRequest, altUrl)
-            if (altResponse != null) {
-                return altResponse
+        val clean = request.newBuilder().removeHeader(HEADER_GAME_FILENAME).removeHeader(HEADER_GAME_SYSTEM)
+            .removeHeader(HEADER_MEDIA_KIND).build()
+        val initial = chain.proceed(clean)
+        if (initial.isSuccessful || request.url.host != "thumbnails.libretro.com") return initial
+        val key = "$originalUrl|$gameFileName|$suppliedSystem|$kind"
+        if ((notFoundCache[key] ?: 0L) > now()) return initial
+        initial.close()
+        if (chain.call().isCanceled()) throw java.io.IOException("Image request cancelled")
+        mirrorUrl(originalUrl)?.let { tryProceed(chain, clean, it)?.let { response -> return response } }
+        val fileTitle = GameMediaIdentity.cleanTitle(gameFileName)
+        val urlTitle = extractCleanTitle(originalUrl)
+        // Resolve exact title/region variants within the same media type, never a different sequel.
+        tryLibretroIndexFallback(chain, clean, originalUrl, fileTitle, urlTitle)?.let { return it }
+        if (gameFileName.isNotBlank()) tryFilenameFallback(chain, clean, originalUrl, gameFileName, urlTitle)?.let { return it }
+        if (kind == "cover") {
+            // Title screens and gameplay remain legitimate cover fallbacks, with the same mirror.
+            for (type in listOf("Named_Titles", "Named_Snaps")) {
+                val url = originalUrl.replace("/Named_Boxarts/", "/$type/")
+                tryProceed(chain, clean, url)?.let { return it }
+                mirrorUrl(url)?.let { tryProceed(chain, clean, it)?.let { response -> return response } }
             }
+            val system = suppliedSystem.ifBlank { systemFromUrl(originalUrl) }
+            val query = fileTitle.takeIf { GameMediaIdentity.matchesTitle(urlTitle, it) } ?: urlTitle
+            val context = applicationContext
+            val cover = if (context != null) GamePresentationRepository.fallbackCover(context, system, query, gameFileName) { chain.call().isCanceled() }
+                else SharedWikipediaMetadata.lookupBlocking(query, system)?.imageUrl
+            if (cover != null && cover != originalUrl) tryProceed(chain, clean, cover)?.let { return it }
         }
+        notFoundCache.put(key, now() + 30_000L)
+        return chain.proceed(clean)
+    }
 
-        val cleanTitle = extractCleanTitle(originalUrl)
-        if (cleanTitle.isNotBlank()) {
-            val wikiResponse = findWikipediaCover(chain, cleanRequest, cleanTitle)
-            if (wikiResponse != null) {
-                return wikiResponse
-            }
-        }
+    internal fun mirrorUrl(url: String): String? {
+        val parsed = url.toHttpUrlOrNull() ?: return null
+        if (parsed.host != "thumbnails.libretro.com" || parsed.pathSegments.size < 3) return null
+        val system = parsed.pathSegments[0]
+        val type = parsed.pathSegments[1]
+        if (type !in setOf("Named_Boxarts", "Named_Titles", "Named_Snaps")) return null
+        return "https://raw.githubusercontent.com/libretro-thumbnails/${GamePresentationRepository.encode(system.replace(' ', '_'))}/master/$type/${GamePresentationRepository.encode(parsed.pathSegments.last())}"
+    }
 
-        if (!gameFileName.isNullOrBlank() && originalUrl.contains("/Named_Boxarts/")) {
-            val filenameResponse = tryFilenameFallback(chain, cleanRequest, originalUrl, gameFileName, cleanTitle)
-            if (filenameResponse != null) {
-                return filenameResponse
-            }
-        }
-
-        if (originalUrl.contains("/Named_Boxarts/")) {
-            val fileCleanTitle = gameFileName?.let { cleanTitle(it.substringBeforeLast('.')) }.orEmpty()
-            val indexResponse = tryLibretroIndexFallback(chain, cleanRequest, originalUrl, fileCleanTitle, cleanTitle)
-            if (indexResponse != null) {
-                return indexResponse
-            }
-
-            if (fileCleanTitle.isNotBlank() && !fileCleanTitle.equals(cleanTitle, ignoreCase = true)) {
-                val wikiFromFile = findWikipediaCover(chain, cleanRequest, fileCleanTitle)
-                if (wikiFromFile != null) {
-                    return wikiFromFile
-                }
-            }
-        }
-
-        notFoundCache.put(cacheKey, true)
-        return chain.proceed(cleanRequest)
+    private fun systemFromUrl(url: String): String {
+        val name = Uri.decode(url.substringAfter("thumbnails.libretro.com/").substringBefore('/'))
+        if (name == "MAME") return "mame2003plus"
+        return com.swordfish.lemuroid.lib.library.SystemID.values().firstOrNull { id ->
+            runCatching { GameSystem.findById(id.dbname).libretroFullName == name }.getOrDefault(false)
+        }?.dbname.orEmpty()
     }
 
     private fun tryProceed(
@@ -132,9 +132,10 @@ object CoverFallbackInterceptor : Interceptor {
         url: String,
     ): Response? {
         return try {
+            if (chain.call().isCanceled()) return null
             val req = template.newBuilder().url(url).build()
             val res = chain.proceed(req)
-            if (res.isSuccessful) {
+            if (res.isSuccessful && (res.header("Content-Type")?.substringBefore(';')?.let { it.startsWith("image/") || it == "application/octet-stream" } != false)) {
                 res
             } else {
                 res.close()
@@ -144,31 +145,6 @@ object CoverFallbackInterceptor : Interceptor {
             Timber.d(e, "Fallback cover request failed for $url")
             null
         }
-    }
-
-    private fun findWikipediaCover(
-        chain: Interceptor.Chain,
-        template: Request,
-        cleanTitle: String,
-    ): Response? {
-        val wikiQueries =
-            listOf(
-                "en.wikipedia.org" to "$cleanTitle video game",
-                "en.wikipedia.org" to cleanTitle,
-                "pt.wikipedia.org" to "$cleanTitle jogo",
-                "pt.wikipedia.org" to cleanTitle,
-            )
-
-        for ((host, query) in wikiQueries) {
-            val thumbUrl = findWikipediaThumbnail(chain, host, query)
-            if (thumbUrl != null) {
-                val imgResponse = tryProceed(chain, template, thumbUrl)
-                if (imgResponse != null) {
-                    return imgResponse
-                }
-            }
-        }
-        return null
     }
 
     private fun tryFilenameFallback(
@@ -202,6 +178,7 @@ object CoverFallbackInterceptor : Interceptor {
             candidateNames
                 .map { "$basePrefix${Uri.encode(it)}.png" }
                 .filter { it != originalUrl }
+                .take(8)
 
         for (candidateUrl in candidateUrls) {
             val res = tryProceed(chain, template, candidateUrl)
@@ -239,12 +216,13 @@ object CoverFallbackInterceptor : Interceptor {
         val systemSegment =
             originalUrl
                 .substringAfter("thumbnails.libretro.com/", "")
-                .substringBefore("/Named_Boxarts/", "")
+                .substringBefore("/Named_", "")
         if (systemSegment.isBlank()) return null
 
         val systemName = Uri.decode(systemSegment)
         val repoName = systemName.replace(' ', '_')
-        val candidates = getOrFetchSystemBoxarts(chain, repoName)
+        val type = originalUrl.substringAfter("/$systemSegment/").substringBefore('/')
+        val candidates = getOrFetchSystemBoxarts(chain, repoName, type)
         if (candidates.isEmpty()) return null
 
         val queries = listOf(fileCleanTitle, urlCleanTitle).filter { it.isNotBlank() }.distinct()
@@ -259,7 +237,7 @@ object CoverFallbackInterceptor : Interceptor {
 
             for (candidate in candidates) {
                 val matchedCount = queryTokens.count { it in candidate.tokens }
-                if (matchedCount == 0) continue
+                if (matchedCount == 0 || !GameMediaIdentity.matchesTitle(query, cleanTitle(candidate.fileName.removeSuffix(".png")))) continue
 
                 val candNumeric = candidate.tokens.filter { it.all(Char::isDigit) }.toSet()
                 if (queryNumeric != candNumeric) continue
@@ -295,15 +273,17 @@ object CoverFallbackInterceptor : Interceptor {
     private fun getOrFetchSystemBoxarts(
         chain: Interceptor.Chain,
         repoName: String,
+        type: String,
     ): List<BoxartCandidate> {
-        systemBoxartsCache[repoName]?.let { return it }
+        val key = "$repoName/$type"
+        systemBoxartsCache[key]?.takeIf { it.expiresAt > now() }?.let { return it.entries }
 
-        val lock = systemFetchLocks.getOrPut(repoName) { Any() }
+        val lock = systemFetchLocks[(key.hashCode() and Int.MAX_VALUE) % systemFetchLocks.size]
         synchronized(lock) {
-            systemBoxartsCache[repoName]?.let { return it }
+            systemBoxartsCache[key]?.takeIf { it.expiresAt > now() }?.let { return it.entries }
 
-            val fetched = fetchSystemBoxartsFromGitHub(chain, repoName)
-            systemBoxartsCache.put(repoName, fetched)
+            val fetched = fetchSystemBoxartsFromGitHub(chain, repoName, type)
+            systemBoxartsCache.put(key, ArtIndex(fetched, now() + if (fetched.isEmpty()) 30_000L else TimeUnit.HOURS.toMillis(6)))
             return fetched
         }
     }
@@ -311,6 +291,7 @@ object CoverFallbackInterceptor : Interceptor {
     private fun fetchSystemBoxartsFromGitHub(
         chain: Interceptor.Chain,
         repoName: String,
+        type: String,
     ): List<BoxartCandidate> {
         return try {
             val rootUrl = "https://api.github.com/repos/libretro-thumbnails/$repoName/git/trees/master"
@@ -320,7 +301,7 @@ object CoverFallbackInterceptor : Interceptor {
             var boxartsSha: String? = null
             for (i in 0 until rootTree.length()) {
                 val entry = rootTree.optJSONObject(i) ?: continue
-                if (entry.optString("path") == "Named_Boxarts") {
+                if (entry.optString("path") == type) {
                     boxartsSha = entry.optString("sha")
                     break
                 }
@@ -388,8 +369,13 @@ object CoverFallbackInterceptor : Interceptor {
                 .build()
         return chain.proceed(req).use { res ->
             if (!res.isSuccessful) return null
-            val body = res.body?.string() ?: return null
-            JSONObject(body)
+            val body = res.body ?: return null
+            if (body.contentLength() > 2 * 1024 * 1024) return null
+            val source = body.source()
+            source.request(2 * 1024 * 1024L + 1)
+            if (source.buffer.size > 2 * 1024 * 1024L) return null
+            val text = source.buffer.readUtf8()
+            JSONObject(text)
         }
     }
 
@@ -427,45 +413,4 @@ object CoverFallbackInterceptor : Interceptor {
             .trim(' ', '-', '_')
     }
 
-    private fun findWikipediaThumbnail(
-        chain: Interceptor.Chain,
-        host: String,
-        query: String,
-    ): String? {
-        return try {
-            val encoded = Uri.encode(query)
-            val apiUrl =
-                "https://$host/w/api.php?action=query&generator=search" +
-                    "&gsrsearch=$encoded&gsrlimit=3&prop=pageimages" +
-                    "&piprop=thumbnail&pithumbsize=500&format=json"
-
-            val req =
-                Request.Builder()
-                    .url(apiUrl)
-                    .header("User-Agent", "LemuroidCustom/1.0")
-                    .build()
-
-            chain.proceed(req).use { res ->
-                if (!res.isSuccessful) return null
-                val body = res.body?.string() ?: return null
-                val pages = JSONObject(body).optJSONObject("query")?.optJSONObject("pages") ?: return null
-                var bestIndex = Int.MAX_VALUE
-                var bestUrl: String? = null
-                val keys = pages.keys()
-                while (keys.hasNext()) {
-                    val page = pages.optJSONObject(keys.next()) ?: continue
-                    val idx = page.optInt("index", Int.MAX_VALUE)
-                    val thumb = page.optJSONObject("thumbnail")?.optString("source")
-                    if (!thumb.isNullOrBlank() && idx < bestIndex) {
-                        bestIndex = idx
-                        bestUrl = thumb
-                    }
-                }
-                bestUrl
-            }
-        } catch (e: Exception) {
-            Timber.d(e, "Wikipedia thumbnail lookup failed for $query")
-            null
-        }
-    }
 }

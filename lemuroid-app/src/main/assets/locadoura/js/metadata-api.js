@@ -2,20 +2,65 @@
  * Enriched Game Metadata & Hash Verification Engine for Locadoura.
  *
  * Integrates with LocadouraNative.fetchGameMetadata & LocadouraNative.hashLocalFile,
- * with LRU memory caching (max 60 entries) and lightweight Wikipedia fallback (PT->EN).
+ * with bounded TTL/singleflight caching. Android delegates all fallbacks to Jogar;
+ * standalone browser previews retain lightweight Wikipedia fallback (PT->EN).
  */
 
 const MAX_LRU_ENTRIES = 60;
+const SUCCESS_TTL_MS = 5 * 60 * 1000;
+const MISS_TTL_MS = 15 * 1000;
+const NATIVE_TIMEOUT_MS = 30 * 1000;
 const metadataLruCache = new Map();
+const pendingMetadata = new Map();
 
 function putLru(key, value) {
-  if (!key) return;
-  if (metadataLruCache.has(key)) metadataLruCache.delete(key);
-  metadataLruCache.set(key, value);
+  if (!key || value?.cancelled || value?.timedOut) return;
+  metadataLruCache.delete(key);
+  metadataLruCache.set(key, { value, expires: Date.now() + (value?.ok ? SUCCESS_TTL_MS : MISS_TTL_MS) });
   while (metadataLruCache.size > MAX_LRU_ENTRIES) {
-    const oldest = metadataLruCache.keys().next().value;
-    if (oldest === undefined) break;
-    metadataLruCache.delete(oldest);
+    metadataLruCache.delete(metadataLruCache.keys().next().value);
+  }
+}
+
+function nativePlugin() {
+  return typeof window !== "undefined" ? window.Capacitor?.Plugins?.LocadouraNative : null;
+}
+
+function nativeExpected() {
+  return typeof window !== "undefined" && Boolean(window.LemuroidLocadoraNative || window.__lemuroidNativeMedia === true);
+}
+
+// Unknown identity stays unknown: never send a filename, boolean or an
+// incomplete hash as evidence of a ROM match.
+export function normalizeRomHashes(value) {
+  const hashes = {};
+  if (!value || typeof value !== "object" || Array.isArray(value)) return hashes;
+  for (const [name, length] of [["crc32", 8], ["md5", 32], ["sha1", 40]]) {
+    const hash = typeof value[name] === "string" ? value[name].trim() : "";
+    if (hash.length === length && /^[a-f0-9]+$/i.test(hash)) hashes[name] = hash.toLowerCase();
+  }
+  return hashes;
+}
+
+function errorResult(error) {
+  const message = String(error?.message || error?.error || error || "Falha ao consultar metadados");
+  const code = String(error?.code || error?.name || "");
+  const cancelled = error?.cancelled === true || /cancel|abort/i.test(code + " " + message);
+  const timedOut = error?.timedOut === true || /timeout|timed?\s*out|tempo.*esgot/i.test(code + " " + message);
+  return { ok: false, error: message, ...(cancelled ? { cancelled: true } : {}), ...(timedOut ? { timedOut: true } : {}) };
+}
+
+async function withNativeTimeout(request) {
+  let timer;
+  try {
+    return await Promise.race([
+      request,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject({ code: "Timeout", message: "Tempo de consulta esgotado", timedOut: true }), NATIVE_TIMEOUT_MS);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -123,76 +168,80 @@ async function fetchWikipediaSummary(title) {
  */
 export async function fetchEnrichedMetadata(consoleId, game, localMatch) {
   if (!game) return { ok: false, error: "Jogo não informado" };
-
-  const cacheKey = `${consoleId}:${game.title || game.file || game.rom || ""}`;
-  if (metadataLruCache.has(cacheKey)) {
-    return metadataLruCache.get(cacheKey);
+  const native = nativePlugin();
+  const useNative = nativeExpected() || typeof native?.fetchGameMetadata === "function";
+  const hash = normalizeRomHashes(localMatch?.hash || localMatch || game.hash);
+  const request = {
+    consoleId,
+    title: game.title || "",
+    rom: game.rom || "",
+    file: game.file || "",
+    hash,
+    docUri: localMatch?.docId || localMatch?.docUri || "",
+    treeUri: localMatch?.treeUri || "",
+  };
+  const cacheKey = JSON.stringify([useNative ? "native" : "web", consoleId, request.file,
+    request.rom, request.title, hash, request.docUri, request.treeUri]);
+  const cached = metadataLruCache.get(cacheKey);
+  if (cached && cached.expires > Date.now()) {
+    metadataLruCache.delete(cacheKey);
+    metadataLruCache.set(cacheKey, cached);
+    return cached.value;
   }
+  metadataLruCache.delete(cacheKey);
+  if (pendingMetadata.has(cacheKey)) return pendingMetadata.get(cacheKey);
 
-  const native = typeof window !== "undefined" ? window.Capacitor?.Plugins?.LocadouraNative : null;
-  if (native && typeof native.fetchGameMetadata === "function") {
-    try {
-      const res = await native.fetchGameMetadata({
-        consoleId,
-        title: game.title || "",
-        rom: game.rom || "",
-        file: game.file || "",
-        hash: localMatch?.sha1 || localMatch?.md5 || localMatch?.crc32 || "",
-      });
-      if (res && res.ok) {
-        const enriched = {
+  const pending = (async () => {
+    if (useNative) {
+      // A failed/closed Android bridge must not launch a second independent
+      // Wikipedia pipeline. The shared native service owns all fallbacks.
+      if (typeof native?.fetchGameMetadata !== "function") {
+        return { ok: false, error: "Ponte nativa de metadados indisponível", cancelled: true };
+      }
+      try {
+        const res = await withNativeTimeout(native.fetchGameMetadata(request));
+        if (!res?.ok) return errorResult(res || "Nenhum metadado adicional encontrado");
+        return {
+          ...res,
           ok: true,
           synopsis: res.synopsis || game.synopsis || "",
-          synopsisSource: res.synopsisSource || "Lemuroid/Hasheous",
-          synopsisLang: res.synopsisLang || "pt",
+          synopsisSource: res.synopsisSource || "",
+          synopsisLang: res.synopsisLang || "",
           year: res.year || game.year,
           genre: res.genre || game.genre,
           developer: res.developer || game.developer,
           publisher: res.publisher || game.publisher,
           players: res.players || game.players,
           rating: res.rating || game.rating,
+          coverUrl: res.coverUrl || null,
+          snapUrl: res.snapUrl || null,
+          titleUrl: res.titleUrl || null,
           heroUrl: res.heroUrl || null,
           logoUrl: res.logoUrl || null,
-          hashMatch: Boolean(res.hashMatch),
+          hashMatch: res.hashMatch?.matched === true,
         };
-        putLru(cacheKey, enriched);
-        return enriched;
+      } catch (error) {
+        return errorResult(error);
       }
-    } catch {
-      // Fallback below
     }
+    // Standalone browser preview has no Android metadata service.
+    if (game.synopsis) {
+      return { ok: true, synopsis: game.synopsis, synopsisSource: "Catálogo", synopsisLang: "pt",
+        year: game.year, developer: game.developer, genre: game.genre };
+    }
+    const wiki = await fetchWikipediaSummary(game.title);
+    return wiki ? { ...wiki, year: game.year, developer: game.developer, genre: game.genre }
+      : { ok: false, error: "Nenhum metadado adicional encontrado" };
+  })();
+  pendingMetadata.set(cacheKey, pending);
+  while (pendingMetadata.size > MAX_LRU_ENTRIES) pendingMetadata.delete(pendingMetadata.keys().next().value);
+  try {
+    const result = await pending;
+    putLru(cacheKey, result);
+    return result;
+  } finally {
+    if (pendingMetadata.get(cacheKey) === pending) pendingMetadata.delete(cacheKey);
   }
-
-  // Web / Node / Offline fallback
-  if (game.synopsis) {
-    const existing = {
-      ok: true,
-      synopsis: game.synopsis,
-      synopsisSource: "Catálogo",
-      synopsisLang: "pt",
-      year: game.year,
-      developer: game.developer,
-      genre: game.genre,
-    };
-    putLru(cacheKey, existing);
-    return existing;
-  }
-
-  const wiki = await fetchWikipediaSummary(game.title);
-  if (wiki) {
-    const enriched = {
-      ...wiki,
-      year: game.year,
-      developer: game.developer,
-      genre: game.genre,
-    };
-    putLru(cacheKey, enriched);
-    return enriched;
-  }
-
-  const fallback = { ok: false, error: "Nenhum metadado adicional encontrado" };
-  putLru(cacheKey, fallback);
-  return fallback;
 }
 
 /**
@@ -203,7 +252,7 @@ export async function verifyLocalRomHash(consoleId, localMatch) {
     return { ok: false, error: "Arquivo local não especificado" };
   }
 
-  const native = typeof window !== "undefined" ? window.Capacitor?.Plugins?.LocadouraNative : null;
+  const native = nativePlugin();
   if (!native || typeof native.hashLocalFile !== "function") {
     return { ok: false, error: "Ponte nativa de hash (LocadouraNative.hashLocalFile) indisponível" };
   }
@@ -222,11 +271,12 @@ export async function verifyLocalRomHash(consoleId, localMatch) {
     let metaRes = null;
     if (typeof native.fetchGameMetadata === "function") {
       try {
-        metaRes = await native.fetchGameMetadata({
+        metaRes = await withNativeTimeout(native.fetchGameMetadata({
           consoleId,
-          title: localMatch.localName,
-          hash: hashRes.sha1 || hashRes.md5 || hashRes.crc32,
-        });
+          title: localMatch.localName || localMatch.name || "",
+          file: localMatch.localName || localMatch.name || "",
+          hash: normalizeRomHashes(hashRes),
+        }));
       } catch {
         // ignore
       }
@@ -238,7 +288,7 @@ export async function verifyLocalRomHash(consoleId, localMatch) {
       crc32: hashRes.crc32 || "",
       md5: hashRes.md5 || "",
       sha1: hashRes.sha1 || "",
-      hashMatch: Boolean(metaRes?.hashMatch || (metaRes && metaRes.ok)),
+      hashMatch: metaRes?.hashMatch?.matched === true,
       metadata: metaRes,
     };
   } catch (err) {

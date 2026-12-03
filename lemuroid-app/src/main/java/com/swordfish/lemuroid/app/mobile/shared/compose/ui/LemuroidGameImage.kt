@@ -63,7 +63,8 @@ fun LemuroidGameImage(
         remember(context, currentUrl, game.fileName) {
             ImageRequest.Builder(context)
                 .data(currentUrl)
-                .setHeader(CoverFallbackInterceptor.HEADER_GAME_FILENAME, Uri.encode(game.fileName))
+                .setHeader(CoverFallbackInterceptor.HEADER_GAME_SYSTEM, game.systemId)
+            .setHeader(CoverFallbackInterceptor.HEADER_GAME_FILENAME, Uri.encode(game.fileName))
                 .build()
         }
 

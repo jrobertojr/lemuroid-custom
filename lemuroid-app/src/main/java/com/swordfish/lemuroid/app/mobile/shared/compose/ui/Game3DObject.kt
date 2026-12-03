@@ -286,7 +286,8 @@ private suspend fun loadCoverBitmapForGL(
                 .data(url)
                 .allowHardware(false)
                 .size(targetSize, targetSize)
-                .setHeader(CoverFallbackInterceptor.HEADER_GAME_FILENAME, encodedFileName)
+                .setHeader(CoverFallbackInterceptor.HEADER_GAME_SYSTEM, game.systemId)
+            .setHeader(CoverFallbackInterceptor.HEADER_GAME_FILENAME, encodedFileName)
                 .build()
         val result = try {
             context.imageLoader.execute(request)

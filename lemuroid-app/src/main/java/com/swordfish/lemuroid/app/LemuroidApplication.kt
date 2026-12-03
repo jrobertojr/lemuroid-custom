@@ -33,6 +33,9 @@ class LemuroidApplication : DaggerApplication(), HasWorkerInjector, ImageLoaderF
     @Inject
     lateinit var workerInjector: DispatchingAndroidInjector<ListenableWorker>
 
+    @Inject
+    lateinit var gameMetadataProvider: dagger.Lazy<com.swordfish.lemuroid.lib.library.metadata.GameMetadataProvider>
+
     private val appStartupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     @SuppressLint("CheckResult")

@@ -481,10 +481,9 @@ private fun MobilePortraitThemedFrontend(
     val selectedGame = selectedEntry?.mobileGame
     val activeSystemTitle = allTabs.firstOrNull { it.key == selectedTabKey }?.label ?: "Jogos"
 
-    val screenshots =
-        remember(selectedGame?.id) {
-            selectedGame?.let { TVGameMetadataHelper.screenshotGalleryUrlsFor(it) } ?: emptyList()
-        }
+    var screenshots by remember(selectedGame?.id, selectedGame?.coverFrontUrl, selectedGame?.customCoverUri) {
+        mutableStateOf(selectedGame?.let { TVGameMetadataHelper.screenshotGalleryUrlsFor(it) } ?: emptyList())
+    }
     var screenshotIdx by remember(selectedGame?.id) { mutableIntStateOf(0) }
     LaunchedEffect(selectedGame?.id, screenshots.size, motion.slideshowMillis) {
         screenshotIdx = 0
@@ -497,10 +496,11 @@ private fun MobilePortraitThemedFrontend(
     }
 
     var description by remember(selectedGame?.id) { mutableStateOf("") }
-    LaunchedEffect(selectedGame?.id) {
+    LaunchedEffect(selectedGame?.id, selectedGame?.coverFrontUrl, selectedGame?.customCoverUri) {
         val target = selectedGame ?: return@LaunchedEffect
         delay(120L)
         description = TVGameMetadataHelper.fetchGameDescription(context, target)
+        screenshots = com.swordfish.lemuroid.app.shared.metadata.GamePresentationRepository.gallery(context, target)
     }
 
     val onConfirmGame: (GroupedGameEntry) -> Unit = { entry ->

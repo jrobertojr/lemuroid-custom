@@ -687,6 +687,7 @@ export function openGameModal(consoleId, game) {
   stopRightStickScroll();
   closePhotoLightbox({ restoreFocus: false });
   activeGameModal = { consoleId, game };
+  const modalRequest = activeGameModal;
   modal.setAttribute("data-focus-scope", "modal");
   modal.classList.remove("hidden");
 
@@ -875,7 +876,7 @@ export function openGameModal(consoleId, game) {
   // Fetch enriched metadata asynchronously
   fetchEnrichedMetadata(consoleId, game, localMatch)
     .then((meta) => {
-      if (activeGameModal?.game !== game || activeGameModal?.consoleId !== consoleId) return;
+      if (activeGameModal !== modalRequest) return;
       const metaContainer = document.getElementById("game-modal-metadata");
       if (!metaContainer) return;
 
@@ -912,7 +913,7 @@ export function openGameModal(consoleId, game) {
       metaContainer.innerHTML = parts.length > 0 ? parts.join("") : `<span class="sb-desc">Sem sinopse adicional.</span>`;
     })
     .catch(() => {
-      if (activeGameModal?.game !== game || activeGameModal?.consoleId !== consoleId) return;
+      if (activeGameModal !== modalRequest) return;
       const metaContainer = document.getElementById("game-modal-metadata");
       if (metaContainer) {
         metaContainer.innerHTML = `<span class="sb-desc">Sinopse indisponível offline.</span>`;
@@ -1289,6 +1290,7 @@ function bindModalEvents() {
         openGameModal(consoleId, game);
         renderMobileGames();
       } else if (act === "hash") {
+        const modalRequest = activeGameModal;
         playConfirm();
         const localMatch = matchLocalRom(consoleId, game);
         const hashResultEl = document.getElementById("game-modal-hash-result");
@@ -1298,7 +1300,7 @@ function bindModalEvents() {
         }
         try {
           const res = await verifyLocalRomHash(consoleId, localMatch);
-          if (activeGameModal?.game !== game || activeGameModal?.consoleId !== consoleId) return;
+          if (activeGameModal !== modalRequest) return;
           if (!hashResultEl) return;
           if (!res || !res.ok) {
             hashResultEl.innerHTML = `<span style="color:#f87171;">Falha ao calcular hash: ${escapeHtml(res?.error || "arquivo inacessível ou > 64 MB")}</span>`;
@@ -1316,6 +1318,7 @@ function bindModalEvents() {
             ${matchNotice}
           `;
         } catch (err) {
+          if (activeGameModal !== modalRequest) return;
           if (hashResultEl) {
             hashResultEl.innerHTML = `<span style="color:#f87171;">Erro: ${escapeHtml(err?.message || "falha na verificação")}</span>`;
           }
