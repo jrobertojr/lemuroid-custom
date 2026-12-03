@@ -175,6 +175,13 @@ class GameLoader(
         context: Context,
         coreID: CoreID,
     ): File? {
+        val fileName = coreID.libretroFileName
+        val directNative = File(context.applicationInfo.nativeLibraryDir, fileName)
+        if (directNative.isFile) return directNative
+
+        val directCore = File(directoriesManager.getCoresDirectory(), fileName)
+        if (directCore.isFile) return directCore
+
         val files =
             sequenceOf(
                 File(context.applicationInfo.nativeLibraryDir),
@@ -183,7 +190,7 @@ class GameLoader(
 
         return files
             .flatMap { it.walkBottomUp() }
-            .firstOrNull { it.name == coreID.libretroFileName }
+            .firstOrNull { it.name == fileName }
     }
 
     @Suppress("ArrayInDataClass")

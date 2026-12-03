@@ -3,6 +3,7 @@ package com.swordfish.lemuroid.app.tv.shared
 import android.content.Context
 import android.net.Uri
 import android.util.LruCache
+import com.swordfish.lemuroid.app.shared.network.SharedHttpClient
 import com.swordfish.lemuroid.lib.library.GameSystem
 import com.swordfish.lemuroid.lib.library.db.entity.Game
 import kotlinx.coroutines.CancellationException
@@ -38,11 +39,14 @@ object TVGameMetadataHelper {
 
     private val TAG_REGEX = Regex("""\(([^)]+)\)|\[([^\]]+)]""")
     private val WHITESPACE_REGEX = Regex("""\s+""")
+    private val DIACRITICS_REGEX = Regex("\\p{M}+")
+    private val NON_ALNUM_REGEX = Regex("[^\\p{L}\\p{N}]+")
+    private val TITLE_STOP_WORDS = setOf("the", "a", "an")
 
     private val descriptionCache = LruCache<Int, String>(CACHE_SIZE)
 
     private val httpClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
+        SharedHttpClient.newBuilder()
             .connectTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .readTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .build()
@@ -206,10 +210,10 @@ object TVGameMetadataHelper {
     private fun matchesGameTitle(gameTitle: String, articleTitle: String): Boolean {
         fun words(title: String): Set<String> =
             Normalizer.normalize(cleanGameTitle(title), Normalizer.Form.NFD)
-                .replace(Regex("\\p{M}+"), "")
+                .replace(DIACRITICS_REGEX, "")
                 .lowercase(Locale.ROOT)
-                .split(Regex("[^\\p{L}\\p{N}]+"))
-                .filter { it.isNotEmpty() && it !in setOf("the", "a", "an") }
+                .split(NON_ALNUM_REGEX)
+                .filter { it.isNotEmpty() && it !in TITLE_STOP_WORDS }
                 .toSet()
 
         val expected = words(gameTitle)

@@ -496,7 +496,7 @@ fun MultiplayerChatScreen(
                                     verticalArrangement = Arrangement.spacedBy(6.dp),
                                     modifier = Modifier.weight(1f),
                                 ) {
-                                    itemsIndexed(CONSOLE_QUICK_PHRASES) { idx, phrase ->
+                                    itemsIndexed(CONSOLE_QUICK_PHRASES, key = { idx, _ -> "quick_phrase_$idx" }) { idx, phrase ->
                                         val selected = idx == selectedPhraseIndex
                                         Surface(
                                             color =
@@ -596,7 +596,7 @@ fun MultiplayerChatScreen(
                         contentPadding = PaddingValues(horizontal = 2.dp),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        itemsIndexed(CONSOLE_QUICK_PHRASES) { idx, phrase ->
+                        itemsIndexed(CONSOLE_QUICK_PHRASES, key = { idx, _ -> "quick_phrase_mobile_$idx" }) { idx, phrase ->
                             Surface(
                                 color = Color(0xCC1E293B),
                                 shape = RoundedCornerShape(50),

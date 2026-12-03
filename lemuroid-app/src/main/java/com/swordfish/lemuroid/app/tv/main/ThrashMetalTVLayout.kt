@@ -21,7 +21,6 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -59,13 +58,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -269,46 +267,56 @@ private fun ThrashVinylShowcase(
                     contentAlignment = Alignment.CenterStart,
                 ) {
                     // Spinning 12" Vinyl LP peeking to the right
-                    Canvas(
+                    Box(
                         modifier =
                             Modifier
                                 .align(Alignment.CenterEnd)
-                                .size(134.dp),
-                    ) {
-                        val r = size.minDimension / 2f
-                        val c = Offset(size.width / 2f, size.height / 2f)
-                        rotate(degrees = vinylAngle, pivot = c) {
-                            drawCircle(color = Color(0xFF0A0A0D), radius = r, center = c)
-                            // Concentric grooves
-                            for (g in 1..6) {
-                                drawCircle(
-                                    color = Color.White.copy(alpha = if (g % 2 == 0) 0.11f else 0.05f),
-                                    radius = r * (0.42f + g * 0.085f),
-                                    center = c,
-                                    style = Stroke(width = 1.2f),
-                                )
-                            }
-                            // Specular diagonal vinyl sheen
-                            drawArc(
-                                color = Color.White.copy(alpha = 0.14f),
-                                startAngle = -35f,
-                                sweepAngle = 45f,
-                                useCenter = true,
-                                topLeft = Offset(c.x - r, c.y - r),
-                                size = androidx.compose.ui.geometry.Size(r * 2f, r * 2f),
-                            )
-                            // Crimson center record label
-                            drawCircle(color = MetalCrimson, radius = r * 0.34f, center = c)
-                            drawCircle(
-                                color = MetalFire,
-                                radius = r * 0.24f,
-                                center = c,
-                                style = Stroke(width = 2f),
-                            )
-                            // Spindle hole
-                            drawCircle(color = MetalCharcoal, radius = r * 0.07f, center = c)
-                        }
-                    }
+                                .size(134.dp)
+                                .graphicsLayer { rotationZ = vinylAngle }
+                                .drawWithCache {
+                                    val r = size.minDimension / 2f
+                                    val c = Offset(size.width / 2f, size.height / 2f)
+                                    val vinylBg = Color(0xFF0A0A0D)
+                                    val grooveLight = Color.White.copy(alpha = 0.11f)
+                                    val grooveDark = Color.White.copy(alpha = 0.05f)
+                                    val grooveStroke = Stroke(width = 1.2f)
+                                    val grooveRadii = FloatArray(6) { idx -> r * (0.42f + (idx + 1) * 0.085f) }
+                                    val sheenColor = Color.White.copy(alpha = 0.14f)
+                                    val sheenTopLeft = Offset(c.x - r, c.y - r)
+                                    val sheenSize = androidx.compose.ui.geometry.Size(r * 2f, r * 2f)
+                                    val labelRadius = r * 0.34f
+                                    val fireRadius = r * 0.24f
+                                    val fireStroke = Stroke(width = 2f)
+                                    val spindleRadius = r * 0.07f
+                                    onDrawBehind {
+                                        drawCircle(color = vinylBg, radius = r, center = c)
+                                        for (i in grooveRadii.indices) {
+                                            drawCircle(
+                                                color = if ((i + 1) % 2 == 0) grooveLight else grooveDark,
+                                                radius = grooveRadii[i],
+                                                center = c,
+                                                style = grooveStroke,
+                                            )
+                                        }
+                                        drawArc(
+                                            color = sheenColor,
+                                            startAngle = -35f,
+                                            sweepAngle = 45f,
+                                            useCenter = true,
+                                            topLeft = sheenTopLeft,
+                                            size = sheenSize,
+                                        )
+                                        drawCircle(color = MetalCrimson, radius = labelRadius, center = c)
+                                        drawCircle(
+                                            color = MetalFire,
+                                            radius = fireRadius,
+                                            center = c,
+                                            style = fireStroke,
+                                        )
+                                        drawCircle(color = MetalCharcoal, radius = spindleRadius, center = c)
+                                    }
+                                },
+                    )
 
                     // Square 12" LP Album Sleeve in front
                     Surface(
@@ -357,12 +365,15 @@ private fun ThrashVinylShowcase(
                             animationSpec = tween(motion.mediaMillis),
                             label = "metal_snap",
                         ) { url ->
-                            AsyncImage(
-                                model =
+                            val imageRequest =
+                                remember(context, url) {
                                     ImageRequest.Builder(context)
                                         .data(url)
                                         .crossfade(false)
-                                        .build(),
+                                        .build()
+                                }
+                            AsyncImage(
+                                model = imageRequest,
                                 onError = { mediaFailed = true },
                                 contentDescription = game?.title,
                                 contentScale = ContentScale.Fit,

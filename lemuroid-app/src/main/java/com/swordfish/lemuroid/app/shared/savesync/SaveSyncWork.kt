@@ -111,10 +111,16 @@ class SaveSyncWork(context: Context, workerParams: WorkerParameters) :
             delayMinutes: Long = 0,
         ) {
             val inputData: Data = workDataOf(IS_AUTO to true)
+            val policy =
+                if (delayMinutes > 0L) {
+                    ExistingPeriodicWorkPolicy.REPLACE
+                } else {
+                    ExistingPeriodicWorkPolicy.KEEP
+                }
 
             WorkManager.getInstance(applicationContext).enqueueUniquePeriodicWork(
                 UNIQUE_PERIODIC_WORK_ID,
-                ExistingPeriodicWorkPolicy.REPLACE,
+                policy,
                 PeriodicWorkRequestBuilder<SaveSyncWork>(3, TimeUnit.HOURS)
                     .setConstraints(
                         Constraints.Builder()

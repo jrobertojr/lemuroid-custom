@@ -74,6 +74,7 @@ let consoleIndexes = new Map(); // consoleId -> FolderIndex
 let defaultIndex = null;
 const syncListeners = new Set();
 let libraryRevision = 0;
+let lastNativeRevision = -1;
 let localMatchCache = new WeakMap();
 let unifiedViewCache = null;
 
@@ -249,6 +250,7 @@ function recountFiles() {
 
 export function registerLocalFile(consoleId, filename, size = 0, docId = "", treeUri = "") {
   if (!consoleId || !filename) return;
+  lastNativeRevision = -1;
   const mutation = { kind: "register", consoleId, filename, size, docId, treeUri, sequence: ++mutationSequence };
   pendingFileMutations.set(`${consoleId}:${fileIdentity({ name: filename, docId, treeUri })}`, mutation);
   addRegisteredFile(consoleId, filename, size, docId, treeUri);
@@ -339,18 +341,36 @@ async function runLocalLibraryScan(options = {}) {
   }
 
   const scanStartedAtMutation = mutationSequence;
+  const triggerRescan = Boolean(options && options.triggerRescan);
+  const canSkipIfUnchanged = !triggerRescan && pendingFileMutations.size === 0 && lastNativeRevision > 0;
+  let unchangedShortCircuit = false;
   isSyncing = true;
   lastSyncError = "";
-  notifySyncListeners();
+  if (!canSkipIfUnchanged) {
+    notifySyncListeners();
+  }
 
   try {
-    const res = await native.scanFolders({
+    const scanOpts = {
       folders: consoleUris,
       folderPaths: consolePaths,
       defaultUri: effectiveDefaultUri,
       defaultPath,
-      triggerRescan: Boolean(options && options.triggerRescan),
-    });
+      triggerRescan,
+    };
+    if (canSkipIfUnchanged) {
+      scanOpts.knownRevision = lastNativeRevision;
+    }
+    const res = await native.scanFolders(scanOpts);
+
+    if (res?.unchanged === true) {
+      if (typeof res.revision === "number" && Number.isFinite(res.revision)) {
+        lastNativeRevision = res.revision;
+      }
+      lastSyncAt = Date.now();
+      unchangedShortCircuit = true;
+      return getSyncStatus();
+    }
 
     if (res?.folderPlan && typeof window !== "undefined") {
       window.__lemuroidFolderPlan = res.folderPlan;
@@ -399,6 +419,11 @@ async function runLocalLibraryScan(options = {}) {
     recountFiles();
     lastSyncError = String(res.error || (complete ? "" : "Sincronização parcial; arquivos anteriores preservados."));
     lastSyncAt = Date.now();
+    if (complete && pendingFileMutations.size === 0 && typeof res.revision === "number" && Number.isFinite(res.revision)) {
+      lastNativeRevision = res.revision;
+    } else if (!complete) {
+      lastNativeRevision = -1;
+    }
     if (indexFingerprint() !== previousFingerprint) {
       invalidateLocalMatches();
     } else {
@@ -408,10 +433,13 @@ async function runLocalLibraryScan(options = {}) {
     }
   } catch (error) {
     // Keep the previous index and local mutations on any incomplete/failed response.
+    lastNativeRevision = -1;
     lastSyncError = error?.message || "Falha ao sincronizar a biblioteca.";
   } finally {
     isSyncing = false;
-    notifySyncListeners();
+    if (!unchangedShortCircuit) {
+      notifySyncListeners();
+    }
   }
 
   return getSyncStatus();
@@ -613,6 +641,7 @@ export async function deleteLocalRom(consoleId, match) {
 
   if (!res?.deleted) return false;
 
+  lastNativeRevision = -1;
   pendingFileMutations.set(`${consoleId}:${fileIdentity({ name: match.localName, ...match })}`, {
     kind: "delete", consoleId, match: { ...match }, sequence: ++mutationSequence,
   });

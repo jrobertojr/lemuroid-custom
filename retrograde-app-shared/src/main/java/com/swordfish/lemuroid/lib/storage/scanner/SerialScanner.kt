@@ -141,6 +141,12 @@ object SerialScanner {
             "NPUX",
         )
 
+    fun supportsExtension(fileName: String): Boolean =
+        when (FileUtils.extractExtension(fileName)) {
+            "pbp", "iso", "bin", "3ds" -> true
+            else -> false
+        }
+
     fun extractInfo(
         fileName: String,
         inputStream: InputStream,

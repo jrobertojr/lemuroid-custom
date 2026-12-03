@@ -1,12 +1,14 @@
 package com.swordfish.lemuroid.app
 
 import android.annotation.SuppressLint
+import android.content.ComponentCallbacks2
 import android.content.Context
 import androidx.startup.AppInitializer
 import androidx.work.ListenableWorker
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import com.google.android.material.color.DynamicColors
+import com.swordfish.lemuroid.app.shared.covers.CoverFallbackInterceptor
 import com.swordfish.lemuroid.app.shared.covers.CoverUtils
 import com.swordfish.lemuroid.app.shared.hub.AppEntrySessionTracker
 import com.swordfish.lemuroid.app.shared.startup.GameProcessInitializer
@@ -18,11 +20,18 @@ import com.swordfish.lemuroid.lib.preferences.PerformanceProfileManager
 import dagger.android.AndroidInjector
 import dagger.android.DispatchingAndroidInjector
 import dagger.android.support.DaggerApplication
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 class LemuroidApplication : DaggerApplication(), HasWorkerInjector, ImageLoaderFactory {
     @Inject
     lateinit var workerInjector: DispatchingAndroidInjector<ListenableWorker>
+
+    private val appStartupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     @SuppressLint("CheckResult")
     override fun onCreate() {
@@ -31,19 +40,27 @@ class LemuroidApplication : DaggerApplication(), HasWorkerInjector, ImageLoaderF
         val mainProcess = isMainProcess()
         if (mainProcess) {
             AppEntrySessionTracker.install(this)
-        }
-        val initializeComponent =
-            if (mainProcess) {
-                MainProcessInitializer::class.java
-            } else {
-                GameProcessInitializer::class.java
+            appStartupScope.launch {
+                delay(1500L)
+                runCatching {
+                    AppInitializer.getInstance(this@LemuroidApplication)
+                        .initializeComponent(MainProcessInitializer::class.java)
+                }
             }
-
-        AppInitializer.getInstance(this).initializeComponent(initializeComponent)
+        } else {
+            AppInitializer.getInstance(this).initializeComponent(GameProcessInitializer::class.java)
+        }
 
         runCatching { PerformanceProfileManager.ensureInitialized(this) }
 
         DynamicColors.applyToActivitiesIfAvailable(this)
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW || level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            CoverFallbackInterceptor.clearCaches()
+        }
     }
 
     override fun attachBaseContext(base: Context) {

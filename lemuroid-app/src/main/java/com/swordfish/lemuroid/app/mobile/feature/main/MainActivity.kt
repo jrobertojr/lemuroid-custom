@@ -23,6 +23,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -85,8 +86,12 @@ import com.swordfish.lemuroid.lib.storage.DirectoriesManager
 import dagger.Provides
 import de.charlex.compose.material3.HtmlText
 import kotlinx.coroutines.DelicateCoroutinesApi
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 @OptIn(DelicateCoroutinesApi::class)
@@ -257,19 +262,46 @@ class MainActivity : RetrogradeComponentActivity(), BusyActivity, DescriptionScr
             var openHubSettingsOnEnter by rememberSaveable { mutableStateOf(false) }
             var visitedHubSettings by rememberSaveable { mutableStateOf(false) }
             val allSystemIds = remember { SystemID.entries.map { it.dbname } }
-            val systemCounts by remember {
-                retrogradeDb.gameDao().selectSystemsWithCount()
-                    .flowWithLifecycle(lifecycle, Lifecycle.State.STARTED)
+            val needsHubCounts = activeHubSection == "HUB"
+            val needsFullLibrary = activeHubSection == "MULTIPLAYER"
+            val systemCounts by remember(needsHubCounts) {
+                if (needsHubCounts) {
+                    retrogradeDb.gameDao().selectSystemsWithCount()
+                        .distinctUntilChanged()
+                        .flowWithLifecycle(lifecycle, Lifecycle.State.STARTED)
+                } else {
+                    flowOf(emptyList())
+                }
             }.collectAsState(initial = emptyList())
-            val librarySnapshot by remember {
-                retrogradeDb.gameDao().selectBySystemsList(allSystemIds)
-                    .flowWithLifecycle(lifecycle, Lifecycle.State.STARTED)
-            }.collectAsState<List<Game>, List<Game>?>(initial = null)
+            val librarySnapshot by remember(needsFullLibrary) {
+                if (needsFullLibrary) {
+                    retrogradeDb.gameDao().selectBySystemsList(allSystemIds)
+                        .flowWithLifecycle(lifecycle, Lifecycle.State.STARTED)
+                } else {
+                    flowOf<List<Game>?>(null)
+                }
+            }.collectAsState<List<Game>?, List<Game>?>(initial = null)
             val allGames = librarySnapshot.orEmpty()
 
-            LaunchedEffect(allGames) {
-                com.swordfish.lemuroid.app.shared.hub.HubConfigManager
-                    .updateIndexedGamesSnapshot(allGames)
+            LaunchedEffect(librarySnapshot, needsFullLibrary) {
+                val snapshot = librarySnapshot
+                if (needsFullLibrary && snapshot != null) {
+                    withContext(Dispatchers.IO) {
+                        com.swordfish.lemuroid.app.shared.hub.HubConfigManager
+                            .updateIndexedGamesSnapshot(snapshot)
+                    }
+                }
+            }
+
+            var folderDisplayPath by remember { mutableStateOf("") }
+            LaunchedEffect(mainUIState.operationInProgress, activeHubSection) {
+                if (activeHubSection == "HUB") {
+                    folderDisplayPath =
+                        withContext(Dispatchers.IO) {
+                            com.swordfish.lemuroid.app.shared.hub.HubConfigManager
+                                .getReadableGlobalRomFolder(this@MainActivity)
+                        }
+                }
             }
 
             var showDashboardExit by remember { mutableStateOf(false) }
@@ -300,9 +332,7 @@ class MainActivity : RetrogradeComponentActivity(), BusyActivity, DescriptionScr
                     activeTheme = activeFrontendTheme,
                     totalGames = systemCounts.sumOf { it.count },
                     totalSystems = systemCounts.count { it.count > 0 },
-                    folderDisplayPath =
-                        com.swordfish.lemuroid.app.shared.hub.HubConfigManager
-                            .getReadableGlobalRomFolder(this@MainActivity),
+                    folderDisplayPath = folderDisplayPath,
                     onSelectTheme = { chosen ->
                         com.swordfish.lemuroid.app.shared.hub.HubConfigManager
                             .setActiveTheme(this@MainActivity, chosen)
@@ -346,23 +376,20 @@ class MainActivity : RetrogradeComponentActivity(), BusyActivity, DescriptionScr
                 return@AppTheme
             }
 
-            // A missing emission means the library is still being read, not an empty library.
-            // Back remains active above while the real query is pending.
-            if (librarySnapshot == null && pendingRouteAfterHub == null && currentRoute == MainRoute.HOME) {
-                com.swordfish.lemuroid.app.shared.ui.PixelLoadingScreen(
-                    if (activeHubSection == "MULTIPLAYER") "Preparando o modo online…" else "Carregando sua biblioteca…",
-                )
-                return@AppTheme
-            }
-
             if (activeHubSection == "MULTIPLAYER") {
-                com.swordfish.lemuroid.app.shared.hub.MultiplayerHubScreen(
-                    activeTheme = activeFrontendTheme,
-                    localGames = allGames,
-                    onLaunchGame = { game, token -> gameInteractor.onGamePlay(game, token) },
-                    onBackToHub = { activeHubSection = "HUB" },
-                    isTvMode = false,
-                )
+                // A missing emission means the library is still being read, not an empty library.
+                // Back remains active above while the real query is pending.
+                if (librarySnapshot == null) {
+                    com.swordfish.lemuroid.app.shared.ui.PixelLoadingScreen("Preparando o modo online…")
+                } else {
+                    com.swordfish.lemuroid.app.shared.hub.MultiplayerHubScreen(
+                        activeTheme = activeFrontendTheme,
+                        localGames = allGames,
+                        onLaunchGame = { game, token -> gameInteractor.onGamePlay(game, token) },
+                        onBackToHub = { activeHubSection = "HUB" },
+                        isTvMode = false,
+                    )
+                }
                 return@AppTheme
             }
 

@@ -128,7 +128,7 @@ class StorageReservationManager {
     ): Ticket {
         require(expectedBytes == null || expectedBytes >= 0) { "Tamanho inválido." }
         val initial = probe()
-        val ticket = Ticket(initial.volumeKey, expectedBytes, authoritativeLength, probe)
+        val ticket = Ticket(initial.volumeKey, expectedBytes, authoritativeLength, initial, probe)
         ensureFits(ticket, expectedBytes ?: 0, initial)
         tickets.add(ticket)
         return ticket
@@ -152,13 +152,24 @@ class StorageReservationManager {
         internal var volumeKey: String?,
         private val expectedBytes: Long?,
         val authoritativeLength: Boolean,
+        initialSpace: SafDownloadStorage.VolumeSpace,
         private val probe: () -> SafDownloadStorage.VolumeSpace,
     ) : AutoCloseable {
         private var writtenBytes = 0L
         private var inFlight = 0L
         private var released = false
+        private var lastSpace: SafDownloadStorage.VolumeSpace = initialSpace
+        private var bytesSinceLastProbe = 0L
 
         internal fun remainingReservation(): Long = maxOf((expectedBytes ?: 0L) - writtenBytes, inFlight, 0L)
+
+        private fun shouldProbe(count: Long): Boolean {
+            if (!lastSpace.known) return bytesSinceLastProbe + count >= PROBE_INTERVAL_BYTES
+            val avail = lastSpace.availableBytes ?: return true
+            val estimatedAvail = (avail - bytesSinceLastProbe).coerceAtLeast(0L)
+            return estimatedAvail < LOW_SPACE_PROBE_THRESHOLD_BYTES ||
+                bytesSinceLastProbe + count >= PROBE_INTERVAL_BYTES
+        }
 
         /** Reserve a chunk. Prefer [write] to keep accounting atomic with concurrent physical writes. */
         fun beforeWrite(bytes: Int) = synchronized(this@StorageReservationManager) {
@@ -169,7 +180,17 @@ class StorageReservationManager {
             if (authoritativeLength && expectedBytes != null && count > expectedBytes - writtenBytes) {
                 throw IOException("Servidor enviou mais bytes que o Content-Length final.")
             }
-            ensureFits(this, maxOf(remainingReservation(), count), probe())
+            val spaceToCheck =
+                if (shouldProbe(count)) {
+                    val fresh = probe()
+                    lastSpace = fresh
+                    bytesSinceLastProbe = 0L
+                    fresh
+                } else {
+                    val adjustedAvailable = lastSpace.availableBytes?.let { (it - bytesSinceLastProbe).coerceAtLeast(0L) }
+                    lastSpace.copy(availableBytes = adjustedAvailable)
+                }
+            ensureFits(this, maxOf(remainingReservation(), count), spaceToCheck)
             inFlight = count
         }
 
@@ -177,19 +198,36 @@ class StorageReservationManager {
         fun written(bytes: Int) = synchronized(this@StorageReservationManager) {
             check(!released && bytes.toLong() == inFlight && inFlight > 0L) { "Escrita sem reserva correspondente." }
             writtenBytes += inFlight
+            bytesSinceLastProbe += inFlight
             inFlight = 0
         }
 
-        /** Hold the accounting lock across this local chunk write to avoid counting it twice. */
-        fun write(output: OutputStream, buffer: ByteArray, offset: Int, count: Int) = synchronized(this@StorageReservationManager) {
-            beforeWrite(count)
-            output.write(buffer, offset, count)
-            written(count)
+        /** Hold the accounting lock across probed writes; release it during non-probed blocking I/O. */
+        fun write(output: OutputStream, buffer: ByteArray, offset: Int, count: Int) {
+            val holdLockDuringWrite = synchronized(this@StorageReservationManager) {
+                shouldProbe(count.toLong())
+            }
+            if (holdLockDuringWrite) {
+                synchronized(this@StorageReservationManager) {
+                    beforeWrite(count)
+                    output.write(buffer, offset, count)
+                    written(count)
+                }
+            } else {
+                beforeWrite(count)
+                output.write(buffer, offset, count)
+                written(count)
+            }
         }
 
         override fun close() = synchronized(this@StorageReservationManager) {
             if (!released) { released = true; tickets.remove(this) }
             Unit
         }
+    }
+
+    companion object {
+        private const val PROBE_INTERVAL_BYTES = 4L * 1024L * 1024L
+        private const val LOW_SPACE_PROBE_THRESHOLD_BYTES = 64L * 1024L * 1024L
     }
 }

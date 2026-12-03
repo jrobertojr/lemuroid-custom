@@ -28,7 +28,7 @@ fun LemuroidSmallGameImage(
     game: Game,
 ) {
     val fallbackDrawable =
-        remember(game) {
+        remember(game.id, game.title, game.systemId) {
             CoverUtils.getFallbackDrawable(game)
         }
 
@@ -50,12 +50,17 @@ fun LemuroidSmallGameImage(
     var attemptIndex by remember(baseUrl) { mutableIntStateOf(0) }
     val currentUrl = candidates.getOrNull(attemptIndex)
 
-    AsyncImage(
-        model =
-            ImageRequest.Builder(LocalContext.current)
+    val context = LocalContext.current
+    val imageRequest =
+        remember(context, currentUrl, game.fileName) {
+            ImageRequest.Builder(context)
                 .data(currentUrl)
                 .setHeader(CoverFallbackInterceptor.HEADER_GAME_FILENAME, Uri.encode(game.fileName))
-                .build(),
+                .build()
+        }
+
+    AsyncImage(
+        model = imageRequest,
         contentDescription = game.displayName(),
         modifier =
             modifier

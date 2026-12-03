@@ -17,6 +17,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.sync.Mutex
@@ -27,6 +28,7 @@ import kotlinx.coroutines.withContext
 import java.security.SecureRandom
 import java.io.IOException
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Unified server presets for the Multiplayer module.
@@ -281,23 +283,35 @@ object HubConfigManager {
     private val indexedScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val indexedLoadMutex = Mutex()
     private val indexedObserverLock = Any()
+    private val libraryRevision = AtomicLong(1L)
     private var indexedObserver: Job? = null
+    @Volatile private var initialLoadDeferred: CompletableDeferred<List<com.swordfish.lemuroid.lib.library.db.entity.Game>?>? = null
     @Volatile private var boundDatabase: RetrogradeDatabase? = null
+
+    fun getLibraryRevision(): Long = libraryRevision.get()
 
     // A Room observer remains active while MainActivity is stopped behind the Locadora WebView.
     fun bindDatabase(retrogradeDb: RetrogradeDatabase) {
         synchronized(indexedObserverLock) {
             if (boundDatabase === retrogradeDb && indexedObserver?.isActive == true) return
             indexedObserver?.cancel()
+            initialLoadDeferred?.complete(null)
             boundDatabase = retrogradeDb
+            val loadSignal = if (indexedCache.loaded) null else CompletableDeferred<List<com.swordfish.lemuroid.lib.library.db.entity.Game>?>()
+            initialLoadDeferred = loadSignal
             indexedObserver = indexedScope.launch {
                 try {
                     retrogradeDb.gameDao().selectBySystemsList(SystemID.entries.map { it.dbname }).collect { games ->
-                        if (boundDatabase === retrogradeDb) publishIndexedGames(retrogradeDb, games)
+                        if (boundDatabase === retrogradeDb) {
+                            val published = publishIndexedGames(retrogradeDb, games)
+                            loadSignal?.complete(published)
+                        }
                     }
                 } catch (cancelled: CancellationException) {
+                    loadSignal?.complete(null)
                     throw cancelled
                 } catch (error: Exception) {
+                    loadSignal?.complete(null)
                     timber.log.Timber.e(error, "Could not observe the unified library; preserving the previous snapshot")
                 }
             }
@@ -307,11 +321,24 @@ object HubConfigManager {
     fun updateIndexedGamesSnapshot(games: List<com.swordfish.lemuroid.lib.library.db.entity.Game>) {
         // Legacy UI emissions include an initial nullable.orEmpty placeholder. Once a DB is
         // bound, only its independent observer/query may publish authoritative contents.
-        if (boundDatabase == null) indexedCache.replace(games)
+        if (boundDatabase == null) {
+            val previous = indexedCache.snapshot()
+            val updated = indexedCache.replace(games)
+            if (updated != previous) {
+                libraryRevision.incrementAndGet()
+            }
+        }
     }
 
     suspend fun ensureIndexedGamesLoaded(retrogradeDb: RetrogradeDatabase): List<com.swordfish.lemuroid.lib.library.db.entity.Game> {
         bindDatabase(retrogradeDb)
+        if (indexedCache.loaded) return indexedCache.snapshot()
+        // If bindDatabase's Room observer is already fetching the initial snapshot, await it
+        // instead of firing a duplicate full-table .first() scan.
+        initialLoadDeferred?.let { deferred ->
+            val fromObserver = deferred.await()
+            if (fromObserver != null && indexedCache.loaded) return fromObserver
+        }
         if (indexedCache.loaded) return indexedCache.snapshot()
         return indexedLoadMutex.withLock {
             if (indexedCache.loaded) return@withLock indexedCache.snapshot()
@@ -336,19 +363,25 @@ object HubConfigManager {
     }
 
     private suspend fun publishIndexedGames(db: RetrogradeDatabase, games: List<com.swordfish.lemuroid.lib.library.db.entity.Game>): List<com.swordfish.lemuroid.lib.library.db.entity.Game> {
+        val previous = indexedCache.snapshot()
         // Jogar observes Room directly. Remove a row inserted by an older in-flight scan,
         // not just its cached representation in the Locadora. The SQL timestamp condition
         // protects a re-download indexed after deletion, even if this emission is stale.
         indexedCache.staleDeletionCutoffs(games).forEach { (uri, cutoff) ->
             db.gameDao().deleteStaleByFileUri(uri, cutoff)
         }
-        return indexedCache.replace(games)
+        val updated = indexedCache.replace(games)
+        if (updated != previous) {
+            libraryRevision.incrementAndGet()
+        }
+        return updated
     }
 
     /** Call only after the provider confirmed physical deletion of this exact document URI. */
     suspend fun removeDeletedRomFromIndex(fileUri: String): Int = withContext(Dispatchers.IO) {
         require(fileUri.isNotBlank()) { "URI da ROM excluída ausente." }
         indexedCache.markDeleted(fileUri, System.currentTimeMillis())
+        libraryRevision.incrementAndGet()
         val db = checkNotNull(boundDatabase) { "A biblioteca ainda não foi conectada ao banco de dados." }
         // Foreign-key cascade removes index datafile rows only. SRAM and savestates are untouched.
         val removed = db.gameDao().deleteByFileUri(fileUri)
@@ -491,9 +524,10 @@ object HubConfigManager {
     fun getConsoleFolderPlan(
         context: Context,
         consoleIds: List<String> = DEFAULT_KNOWN_CONSOLES,
+        discoveredFolders: Map<String, String>? = null,
     ): Map<String, Map<String, String>> {
         val rootPath = getReadableGlobalRomFolder(context).trimEnd('/')
-        val discovered = getDiscoveredConsoleFolders(context)
+        val discovered = discoveredFolders ?: getDiscoveredConsoleFolders(context)
         val result = LinkedHashMap<String, Map<String, String>>()
         for (cid in consoleIds) {
             val key = cid.lowercase()

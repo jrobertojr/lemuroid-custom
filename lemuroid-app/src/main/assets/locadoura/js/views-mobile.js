@@ -292,7 +292,12 @@ function recomputeFilters() {
     if (onlyFavorites && !isFavorite(activeConsoleId, getGameKey(activeConsoleId, g))) return false;
     if (regionFilter !== "all" && g.region !== regionFilter) return false;
     if (sourceFilter !== "all" && (g._sourceId || "bundled") !== sourceFilter) return false;
-    if (q && !`${g.title || ""} ${g.rom || ""} ${g.file || ""} ${g.maker || ""}`.toLowerCase().includes(q)) return false;
+    if (q) {
+      if (g._searchKey === undefined) {
+        g._searchKey = `${g.title || ""} ${g.rom || ""} ${g.file || ""} ${g.maker || ""}`.toLowerCase();
+      }
+      if (!g._searchKey.includes(q)) return false;
+    }
     if (visibility !== "all") {
       const downloaded = Boolean(getLocalMatch(g));
       if (visibility === "downloaded" ? !downloaded : downloaded) return false;

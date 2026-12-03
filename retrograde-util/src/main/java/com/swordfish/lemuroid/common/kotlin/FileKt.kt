@@ -37,7 +37,8 @@ import java.util.zip.GZIPOutputStream
 import java.util.zip.ZipInputStream
 
 private const val CRC32_BYTE_ARRAY_SIZE = 16 * 1024
-private const val GZIP_INPUT_STREAM_BUFFER_SIZE = 8 * 1024
+private const val FILE_COPY_BUFFER_SIZE = 64 * 1024
+private const val GZIP_INPUT_STREAM_BUFFER_SIZE = 32 * 1024
 private const val GZIP_OUTPUT_STREAM_BUFFER_SIZE = 32 * 1024
 
 fun InputStream.calculateCrc32(): String =
@@ -62,7 +63,7 @@ fun File.calculateMd5(): String {
 fun InputStream.writeToFile(file: File) {
     this.use { inputStream ->
         file.outputStream().use { outputStream ->
-            inputStream.copyTo(outputStream)
+            inputStream.copyTo(outputStream, FILE_COPY_BUFFER_SIZE)
         }
     }
 }
@@ -98,10 +99,13 @@ private fun InputStream.uncompressedInputStream(): InputStream {
 }
 
 /** Read bytes from input stream. If the stream is compressed with GZIP the uncompressed data is returned.*/
-private fun readBytesUncompressedStream(inputStream: InputStream): ByteArray =
+private fun readBytesUncompressedStream(
+    inputStream: InputStream,
+    initialCapacity: Int = GZIP_INPUT_STREAM_BUFFER_SIZE,
+): ByteArray =
     inputStream.use { input ->
         val b = ByteArray(GZIP_INPUT_STREAM_BUFFER_SIZE)
-        val os = ByteArrayOutputStream()
+        val os = ByteArrayOutputStream(initialCapacity)
         os.use { usedOutputStream ->
             var c: Int
             while (input.read(b).also { c = it } != -1) {
@@ -204,8 +208,9 @@ fun File.writeBytesCompressedAtomic(array: ByteArray) {
 
 /** Read bytes using AtomicFile. If the file is compressed with GZIP the uncompressed data is returned. */
 fun File.readBytesUncompressedAtomic(): ByteArray {
+    val estimatedSize = (length() * 2L).coerceIn(32 * 1024L, 8 * 1024 * 1024L).toInt()
     val atomicFile = AtomicFile(this)
     return atomicFile.openRead().use { input ->
-        readBytesUncompressedStream(input.uncompressedInputStream())
+        readBytesUncompressedStream(input.uncompressedInputStream(), estimatedSize)
     }
 }

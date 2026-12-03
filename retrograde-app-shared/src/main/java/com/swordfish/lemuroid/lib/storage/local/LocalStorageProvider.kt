@@ -36,6 +36,7 @@ import com.swordfish.lemuroid.lib.storage.StorageFile
 import com.swordfish.lemuroid.lib.storage.StorageProvider
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import java.io.BufferedInputStream
 import java.io.File
 import java.io.InputStream
 import java.io.IOException
@@ -106,8 +107,9 @@ class LocalStorageProvider(
         }
 
         if (originalFile.isZipped()) {
-            val stream = ZipInputStream(originalFile.inputStream())
-            stream.extractEntryToFile(game.fileName, cacheFile)
+            ZipInputStream(BufferedInputStream(originalFile.inputStream(), 64 * 1024)).use { stream ->
+                stream.extractEntryToFile(game.fileName, cacheFile)
+            }
         }
 
         return cacheFile

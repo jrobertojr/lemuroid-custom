@@ -13,7 +13,6 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -56,6 +55,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -355,11 +355,6 @@ private val RACING_SPORTS_KEYWORDS =
         "jam",
     )
 
-private fun GroupedGameEntry.matchesKeywords(keywords: List<String>): Boolean {
-    val haystack = "${netflixGame.displayName()} ${netflixGame.title}".lowercase(Locale.ROOT)
-    return keywords.any { keyword -> haystack.contains(keyword) }
-}
-
 fun buildNetflixCategoryRows(
     games: List<GroupedGameEntry>,
     recentGames: List<GroupedGameEntry>,
@@ -428,9 +423,22 @@ fun buildNetflixCategoryRows(
         }
     }
 
-    // 4. Categorized genre rows
+    // 4. Categorized genre rows (single pass, one lowercase haystack per game)
     if (games.isNotEmpty()) {
-        val actionFighting = games.filter { it.matchesKeywords(ACTION_FIGHTING_KEYWORDS) }
+        val actionFighting = ArrayList<GroupedGameEntry>()
+        val adventureRpg = ArrayList<GroupedGameEntry>()
+        val platformClassics = ArrayList<GroupedGameEntry>()
+        val racingSports = ArrayList<GroupedGameEntry>()
+
+        for (entry in games) {
+            val g = entry.netflixGame
+            val haystack = "${g.displayName()} ${g.title}".lowercase(Locale.ROOT)
+            if (ACTION_FIGHTING_KEYWORDS.any { haystack.contains(it) }) actionFighting.add(entry)
+            if (ADVENTURE_RPG_KEYWORDS.any { haystack.contains(it) }) adventureRpg.add(entry)
+            if (PLATFORM_CLASSICS_KEYWORDS.any { haystack.contains(it) }) platformClassics.add(entry)
+            if (RACING_SPORTS_KEYWORDS.any { haystack.contains(it) }) racingSports.add(entry)
+        }
+
         if (actionFighting.isNotEmpty()) {
             rows +=
                 NetflixCategoryRow(
@@ -440,7 +448,6 @@ fun buildNetflixCategoryRows(
                 )
         }
 
-        val adventureRpg = games.filter { it.matchesKeywords(ADVENTURE_RPG_KEYWORDS) }
         if (adventureRpg.isNotEmpty()) {
             rows +=
                 NetflixCategoryRow(
@@ -450,7 +457,6 @@ fun buildNetflixCategoryRows(
                 )
         }
 
-        val platformClassics = games.filter { it.matchesKeywords(PLATFORM_CLASSICS_KEYWORDS) }
         if (platformClassics.isNotEmpty()) {
             rows +=
                 NetflixCategoryRow(
@@ -460,7 +466,6 @@ fun buildNetflixCategoryRows(
                 )
         }
 
-        val racingSports = games.filter { it.matchesKeywords(RACING_SPORTS_KEYWORDS) }
         if (racingSports.isNotEmpty()) {
             rows +=
                 NetflixCategoryRow(
@@ -653,27 +658,37 @@ private fun NetflixLeftVisualRail(
 
 @Composable
 private fun CineArcadeEmblem(modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier) {
-        val unit = size.minDimension
-        val center = Offset(size.width / 2f, size.height / 2f)
-        drawCircle(NetflixRed.copy(alpha = 0.18f), radius = unit / 2f, center = center)
-        drawArc(
-            color = NetflixRed,
-            startAngle = 48f,
-            sweepAngle = 264f,
-            useCenter = false,
-            topLeft = Offset(center.x - unit * 0.43f, center.y - unit * 0.43f),
-            size = androidx.compose.ui.geometry.Size(unit * 0.86f, unit * 0.86f),
-            style = androidx.compose.ui.graphics.drawscope.Stroke(width = unit * 0.12f),
-        )
-        val play = Path().apply {
-            moveTo(center.x - unit * 0.08f, center.y - unit * 0.23f)
-            lineTo(center.x + unit * 0.28f, center.y)
-            lineTo(center.x - unit * 0.08f, center.y + unit * 0.23f)
-            close()
-        }
-        drawPath(play, Color.White)
-    }
+    Box(
+        modifier =
+            modifier.drawWithCache {
+                val unit = size.minDimension
+                val center = Offset(size.width / 2f, size.height / 2f)
+                val bgColor = NetflixRed.copy(alpha = 0.18f)
+                val arcTopLeft = Offset(center.x - unit * 0.43f, center.y - unit * 0.43f)
+                val arcSize = androidx.compose.ui.geometry.Size(unit * 0.86f, unit * 0.86f)
+                val arcStroke = Stroke(width = unit * 0.12f)
+                val play =
+                    Path().apply {
+                        moveTo(center.x - unit * 0.08f, center.y - unit * 0.23f)
+                        lineTo(center.x + unit * 0.28f, center.y)
+                        lineTo(center.x - unit * 0.08f, center.y + unit * 0.23f)
+                        close()
+                    }
+                onDrawBehind {
+                    drawCircle(bgColor, radius = unit / 2f, center = center)
+                    drawArc(
+                        color = NetflixRed,
+                        startAngle = 48f,
+                        sweepAngle = 264f,
+                        useCenter = false,
+                        topLeft = arcTopLeft,
+                        size = arcSize,
+                        style = arcStroke,
+                    )
+                    drawPath(play, Color.White)
+                }
+            },
+    )
 }
 
 @Composable
@@ -746,12 +761,16 @@ private fun NetflixHeroBillboard(
         ) { (mediaGame, mediaUrl) ->
             var mediaFailed by remember(mediaUrl) { mutableStateOf(false) }
             if (mediaUrl != null && !mediaFailed) {
-                AsyncImage(
-                    model =
-                        ImageRequest.Builder(LocalContext.current)
+                val context = LocalContext.current
+                val imageRequest =
+                    remember(context, mediaUrl) {
+                        ImageRequest.Builder(context)
                             .data(mediaUrl)
                             .crossfade(false)
-                            .build(),
+                            .build()
+                    }
+                AsyncImage(
+                    model = imageRequest,
                     onError = { mediaFailed = true },
                     contentDescription = mediaGame.displayName(),
                     contentScale = ContentScale.Crop,

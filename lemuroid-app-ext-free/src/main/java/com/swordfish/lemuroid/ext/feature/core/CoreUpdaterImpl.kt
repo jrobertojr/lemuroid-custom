@@ -132,9 +132,11 @@ class CoreUpdaterImpl(
         coreID: CoreID,
     ): File? =
         withContext(Dispatchers.IO) {
-            File(context.applicationInfo.nativeLibraryDir)
-                .walkBottomUp()
-                .firstOrNull { it.name == coreID.libretroFileName }
+            val nativeLibDir = File(context.applicationInfo.nativeLibraryDir)
+            File(nativeLibDir, coreID.libretroFileName).takeIf { it.isFile }
+                ?: nativeLibDir
+                    .walkBottomUp()
+                    .firstOrNull { it.name == coreID.libretroFileName }
         }
 
     private fun deleteOutdatedCores(

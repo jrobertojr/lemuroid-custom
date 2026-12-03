@@ -7,6 +7,7 @@ import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.opengl.GLUtils
 import android.opengl.Matrix
+import android.util.LruCache
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -20,6 +21,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
+import java.util.IdentityHashMap
 import java.util.Locale
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
@@ -49,7 +51,12 @@ fun Console3DShowcaseView(
         renderer.updateConsole(systemKey)
     }
     LaunchedEffect(profile) { renderer.setSpinning(!profile.isPerformance) }
-    Bind3DFrameClock(glSurfaceViewRef, listOf(systemKey, profile))
+    Bind3DFrameClock(
+        view = glSurfaceViewRef,
+        invalidationKey = listOf(systemKey, profile),
+        profile = profile,
+        shouldRenderFrame = renderer::shouldRenderFrame,
+    )
 
     Bind3DSurfaceLifecycle(glSurfaceViewRef)
 
@@ -58,7 +65,7 @@ fun Console3DShowcaseView(
         factory = { ctx ->
             GLSurfaceView(ctx).apply {
                 setEGLContextClientVersion(2)
-                setEGLConfigChooser(8, 8, 8, 8, 16, 0)
+                setEGLConfigChooser(8, 8, 8, 0, 16, 0)
                 preserveEGLContextOnPause = true
                 setRenderer(renderer)
                 renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
@@ -100,7 +107,12 @@ fun LocadoraRing3DView(
         renderer.updateState(consoleKeys, selectedIndex)
     }
     LaunchedEffect(profile) { renderer.setSpinning(!profile.isPerformance) }
-    Bind3DFrameClock(glSurfaceViewRef, listOf(consoleKeys, selectedIndex, profile))
+    Bind3DFrameClock(
+        view = glSurfaceViewRef,
+        invalidationKey = listOf(consoleKeys, selectedIndex, profile),
+        profile = profile,
+        shouldRenderFrame = renderer::shouldRenderFrame,
+    )
 
     Bind3DSurfaceLifecycle(glSurfaceViewRef)
 
@@ -109,7 +121,7 @@ fun LocadoraRing3DView(
         factory = { ctx ->
             GLSurfaceView(ctx).apply {
                 setEGLContextClientVersion(2)
-                setEGLConfigChooser(8, 8, 8, 8, 16, 0)
+                setEGLConfigChooser(8, 8, 8, 0, 16, 0)
                 preserveEGLContextOnPause = true
                 setRenderer(renderer)
                 renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
@@ -151,7 +163,12 @@ fun ConsoleRoom3DView(
         renderer.updateState(consoleKeys, selectedIndex)
     }
     LaunchedEffect(profile) { renderer.setSpinning(!profile.isPerformance) }
-    Bind3DFrameClock(glSurfaceViewRef, listOf(consoleKeys, selectedIndex, profile))
+    Bind3DFrameClock(
+        view = glSurfaceViewRef,
+        invalidationKey = listOf(consoleKeys, selectedIndex, profile),
+        profile = profile,
+        shouldRenderFrame = renderer::shouldRenderFrame,
+    )
 
     Bind3DSurfaceLifecycle(glSurfaceViewRef)
 
@@ -160,7 +177,7 @@ fun ConsoleRoom3DView(
         factory = { ctx ->
             GLSurfaceView(ctx).apply {
                 setEGLContextClientVersion(2)
-                setEGLConfigChooser(8, 8, 8, 8, 16, 0)
+                setEGLConfigChooser(8, 8, 8, 0, 16, 0)
                 preserveEGLContextOnPause = true
                 setRenderer(renderer)
                 renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
@@ -203,16 +220,21 @@ class Console3DRenderer(
 
     @Volatile private var spinning: Boolean = true
     fun setSpinning(value: Boolean) { spinning = value }
+    fun shouldRenderFrame(): Boolean = spinning || meshDirty
 
     private var activeSystemKey: String? = null
+    @Volatile
     private var meshDirty: Boolean = true
 
-    private val assetProgram = GlProgramHelper(appContext)
+    private val assetProgram = GlProgramHelper(appContext, loadRoomAtlas = false, loadHardwareAtlas = true)
     private val projectionMatrix = FloatArray(16)
     private val viewMatrix = FloatArray(16)
     private val modelMatrix = FloatArray(16)
     private val vpMatrix = FloatArray(16)
     private val mvpMatrix = FloatArray(16)
+    private var vpDirty: Boolean = true
+    private var cachedCameraY: Float = Float.NaN
+    private var cachedCameraZ: Float = Float.NaN
 
     private var viewportAspect: Float = 1f
     private var angleY: Float = -24f
@@ -249,6 +271,7 @@ class Console3DRenderer(
         synchronized(stateLock) {
             meshDirty = true
         }
+        vpDirty = true
         assetProgram.init()
         lastFrameNanos = System.nanoTime()
     }
@@ -263,6 +286,7 @@ class Console3DRenderer(
         GLES20.glViewport(0, 0, safeW, safeH)
         viewportAspect = safeW.toFloat() / safeH.toFloat()
         Matrix.perspectiveM(projectionMatrix, 0, 36f, viewportAspect, 1.0f, 20.0f)
+        vpDirty = true
     }
 
     override fun onDrawFrame(gl: GL10?) {
@@ -306,20 +330,25 @@ class Console3DRenderer(
         val cameraZ = activeCameraSpec.cameraZ * aspectComp
         val cameraY = activeCameraSpec.cameraY
 
-        Matrix.setLookAtM(
-            viewMatrix,
-            0,
-            0f,
-            cameraY,
-            cameraZ,
-            0f,
-            0f,
-            0f,
-            0f,
-            1f,
-            0f,
-        )
-        Matrix.multiplyMM(vpMatrix, 0, projectionMatrix, 0, viewMatrix, 0)
+        if (vpDirty || cameraY != cachedCameraY || cameraZ != cachedCameraZ) {
+            Matrix.setLookAtM(
+                viewMatrix,
+                0,
+                0f,
+                cameraY,
+                cameraZ,
+                0f,
+                0f,
+                0f,
+                0f,
+                1f,
+                0f,
+            )
+            Matrix.multiplyMM(vpMatrix, 0, projectionMatrix, 0, viewMatrix, 0)
+            cachedCameraY = cameraY
+            cachedCameraZ = cameraZ
+            vpDirty = false
+        }
 
         Matrix.setIdentityM(modelMatrix, 0)
         Matrix.rotateM(modelMatrix, 0, activeCameraSpec.pitchX, 1f, 0f, 0f)
@@ -368,62 +397,70 @@ private fun loadConsoleMesh(
     return buildMeshForConsole(key)
 }
 
+private val l3dAssetCache = LruCache<String, List<MeshPart>>(64)
+
 internal fun loadBlenderL3dFromAssets(
     context: Context,
     canonicalKey: String,
-): List<MeshPart>? =
-    runCatching {
-        val bytes = context.assets.open("models3d/$canonicalKey.l3d").use { it.readBytes() }
-        val bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-        val magic = bb.int
-        val hasUV =
-            when (magic) {
-                0x3244334C -> true // L3D2 (px,py,pz,nx,ny,nz,u,v)
-                0x3144334C -> false // L3D1 (px,py,pz,nx,ny,nz)
-                else -> return null
+): List<MeshPart>? {
+    l3dAssetCache.get(canonicalKey)?.let { return it }
+    val parsed =
+        runCatching {
+            val bytes = context.assets.open("models3d/$canonicalKey.l3d").use { it.readBytes() }
+            val bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            val magic = bb.int
+            val hasUV =
+                when (magic) {
+                    0x3244334C -> true // L3D2 (px,py,pz,nx,ny,nz,u,v)
+                    0x3144334C -> false // L3D1 (px,py,pz,nx,ny,nz)
+                    else -> return null
+                }
+            val floatsPerVert = if (hasUV) FLOATS_PER_VERTEX_UV else FLOATS_PER_VERTEX
+            val partCount = bb.int
+            if (partCount <= 0 || partCount > 64) return null
+            val parts = ArrayList<MeshPart>(partCount)
+            for (p in 0 until partCount) {
+                val r = bb.float
+                val g = bb.float
+                val b = bb.float
+                val a = bb.float
+                val shininess = bb.float
+                val specStrength = bb.float
+                val emissive = bb.float
+                val vertexCount = bb.int
+                if (vertexCount <= 0 || vertexCount > 36_000 || vertexCount % 3 != 0) return null
+                val floatCount = vertexCount * floatsPerVert
+                if (bb.remaining() < floatCount * 4) return null
+                val direct =
+                    ByteBuffer.allocateDirect(floatCount * 4)
+                        .order(ByteOrder.nativeOrder())
+                        .asFloatBuffer()
+                for (i in 0 until floatCount) {
+                    val f = bb.float
+                    if (!f.isFinite()) return null
+                    direct.put(f)
+                }
+                direct.position(0)
+                parts.add(
+                    MeshPart(
+                        vertexBuffer = direct,
+                        vertexCount = vertexCount,
+                        color = floatArrayOf(r, g, b, a),
+                        shininess = shininess,
+                        specStrength = specStrength,
+                        emissive = emissive,
+                        hasUV = hasUV,
+                        hardwareAtlas = hasUV,
+                    ),
+                )
             }
-        val floatsPerVert = if (hasUV) FLOATS_PER_VERTEX_UV else FLOATS_PER_VERTEX
-        val partCount = bb.int
-        if (partCount <= 0 || partCount > 64) return null
-        val parts = ArrayList<MeshPart>(partCount)
-        for (p in 0 until partCount) {
-            val r = bb.float
-            val g = bb.float
-            val b = bb.float
-            val a = bb.float
-            val shininess = bb.float
-            val specStrength = bb.float
-            val emissive = bb.float
-            val vertexCount = bb.int
-            if (vertexCount <= 0 || vertexCount > 36_000 || vertexCount % 3 != 0) return null
-            val floatCount = vertexCount * floatsPerVert
-            if (bb.remaining() < floatCount * 4) return null
-            val direct =
-                ByteBuffer.allocateDirect(floatCount * 4)
-                    .order(ByteOrder.nativeOrder())
-                    .asFloatBuffer()
-            val tmp = FloatArray(floatCount)
-            for (i in 0 until floatCount) {
-                tmp[i] = bb.float
-                if (!tmp[i].isFinite()) return null
-            }
-            direct.put(tmp)
-            direct.position(0)
-            parts.add(
-                MeshPart(
-                    vertexBuffer = direct,
-                    vertexCount = vertexCount,
-                    color = floatArrayOf(r, g, b, a),
-                    shininess = shininess,
-                    specStrength = specStrength,
-                    emissive = emissive,
-                    hasUV = hasUV,
-                    hardwareAtlas = hasUV,
-                ),
-            )
-        }
-        parts.takeIf { it.isNotEmpty() && !bb.hasRemaining() }
-    }.getOrNull()
+            parts.takeIf { it.isNotEmpty() && !bb.hasRemaining() }
+        }.getOrNull()
+    if (parsed != null) {
+        l3dAssetCache.put(canonicalKey, parsed)
+    }
+    return parsed
+}
 
 private fun buildMeshForConsole(key: String): List<MeshPart> {
         return when (key) {
@@ -1877,19 +1914,20 @@ private const val FRAGMENT_SHADER = """
         vec3 baseColor = clamp(uColor.rgb * texRgb, 0.0, 1.0);
 
         // Warm 80s/90s cozy room key light + subtle retro stepped shading
-        vec3 keyDir = normalize(vec3(0.45, 0.82, 0.72));
+        const vec3 keyDir = vec3(0.381233, 0.694691, 0.609972);
         float rawDiff = max(dot(N, keyDir), 0.0);
         float steppedDiff = mix(rawDiff, floor(rawDiff * 6.0 + 0.5) / 6.0, 0.30);
         vec3 keyHalf = normalize(keyDir + V);
         float keySpec = pow(max(dot(N, keyHalf), 0.0), uShininess) * uSpecStrength;
 
         // Warm amber bedside/lamp fill + soft moonlight bounce
-        vec3 fillDir = normalize(vec3(-0.75, 0.15, 0.55));
+        const vec3 fillDir = vec3(-0.796117, 0.159223, 0.583819);
         float fillDiff = max(dot(N, fillDir), 0.0) * 0.30;
 
-        vec3 rimDir = normalize(vec3(-0.40, 0.65, -0.80));
+        const vec3 rimDir = vec3(-0.361772, 0.587880, -0.723545);
         float rimDiff = max(dot(N, rimDir), 0.0) * 0.34;
-        float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.0) * 0.24;
+        float fresnelBase = 1.0 - max(dot(N, V), 0.0);
+        float fresnel = (fresnelBase * fresnelBase * fresnelBase) * 0.24;
 
         vec3 ambient = baseColor * 0.38;
         vec3 diffuse = baseColor * vec3(1.04, 0.99, 0.93) * (steppedDiff * 0.74 + fillDiff)
@@ -2055,7 +2093,11 @@ internal fun createPixelArtAtlasTexture(
 // Shared Multi-Object OpenGL ES 2.0 Program Helper (UV Pixel-Art Atlas Enabled)
 // =============================================================================
 
-private class GlProgramHelper(private val context: Context? = null) {
+private class GlProgramHelper(
+    private val context: Context? = null,
+    private val loadRoomAtlas: Boolean = true,
+    private val loadHardwareAtlas: Boolean = true,
+) {
     private var programId: Int = 0
     private var atlasTextureId: Int = 0
     private var hardwareTextureId: Int = 0
@@ -2072,7 +2114,12 @@ private class GlProgramHelper(private val context: Context? = null) {
     private var uTextureLoc: Int = -1
     private var uUseTextureLoc: Int = -1
 
+    private val partVbos = IdentityHashMap<FloatBuffer, Int>()
+    private var boundTextureId: Int = 0
+    private var texCoordEnabled: Boolean = false
+
     fun init() {
+        partVbos.clear()
         programId = createProgram(VERTEX_SHADER, FRAGMENT_SHADER)
         aPositionLoc = GLES20.glGetAttribLocation(programId, "aPosition")
         aNormalLoc = GLES20.glGetAttribLocation(programId, "aNormal")
@@ -2086,8 +2133,12 @@ private class GlProgramHelper(private val context: Context? = null) {
         uCameraPosLoc = GLES20.glGetUniformLocation(programId, "uCameraPos")
         uTextureLoc = GLES20.glGetUniformLocation(programId, "uTexture")
         uUseTextureLoc = GLES20.glGetUniformLocation(programId, "uUseTexture")
-        atlasTextureId = createPixelArtAtlasTexture(context)
-        hardwareTextureId = createPixelArtAtlasTexture(context, "textures/hardware_atlas_v3.png")
+
+        GLES20.glUseProgram(programId)
+        GLES20.glUniform1i(uTextureLoc, 0)
+
+        atlasTextureId = if (loadRoomAtlas) createPixelArtAtlasTexture(context) else 0
+        hardwareTextureId = if (loadHardwareAtlas) createPixelArtAtlasTexture(context, "textures/hardware_atlas_v3.png") else 0
     }
 
     fun beginFrame(
@@ -2098,10 +2149,34 @@ private class GlProgramHelper(private val context: Context? = null) {
         GLES20.glUseProgram(programId)
         GLES20.glUniform3f(uCameraPosLoc, cameraX, cameraY, cameraZ)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, atlasTextureId)
-        GLES20.glUniform1i(uTextureLoc, 0)
+        boundTextureId = 0
+        texCoordEnabled = false
         GLES20.glEnableVertexAttribArray(aPositionLoc)
         GLES20.glEnableVertexAttribArray(aNormalLoc)
+    }
+
+    private fun getOrUploadVbo(
+        part: MeshPart,
+        floatsPerVert: Int,
+    ): Int {
+        val buf = part.vertexBuffer
+        partVbos[buf]?.let { return it }
+        val floatCount = part.vertexCount * floatsPerVert
+        val ids = IntArray(1)
+        GLES20.glGenBuffers(1, ids, 0)
+        val id = ids[0]
+        if (id == 0) return 0
+        val uploadView = buf.duplicate()
+        uploadView.position(0)
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, id)
+        GLES20.glBufferData(
+            GLES20.GL_ARRAY_BUFFER,
+            floatCount * 4,
+            uploadView,
+            GLES20.GL_STATIC_DRAW,
+        )
+        partVbos[buf] = id
+        return id
     }
 
     fun drawParts(
@@ -2113,23 +2188,34 @@ private class GlProgramHelper(private val context: Context? = null) {
         GLES20.glUniformMatrix4fv(uModelMatrixLoc, 1, false, modelMatrix, 0)
 
         for (part in parts) {
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, if (part.hardwareAtlas) hardwareTextureId else atlasTextureId)
-            val buf = part.vertexBuffer
-            val minFloats = if (part.hasUV) FLOATS_PER_VERTEX_UV else FLOATS_PER_VERTEX
-            if (part.vertexCount <= 0 || buf.limit() < minFloats) continue
+            val floatsPerVert = if (part.hasUV) FLOATS_PER_VERTEX_UV else FLOATS_PER_VERTEX
+            val requiredFloats = part.vertexCount * floatsPerVert
+            if (part.vertexCount <= 0 || part.vertexBuffer.limit() < requiredFloats) continue
+
+            val vboId = getOrUploadVbo(part, floatsPerVert)
+            if (vboId == 0) continue
 
             val stride = if (part.hasUV) STRIDE_BYTES_UV else STRIDE_BYTES
-            buf.position(0)
-            GLES20.glVertexAttribPointer(aPositionLoc, 3, GLES20.GL_FLOAT, false, stride, buf)
-            buf.position(3)
-            GLES20.glVertexAttribPointer(aNormalLoc, 3, GLES20.GL_FLOAT, false, stride, buf)
+            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, vboId)
+            GLES20.glVertexAttribPointer(aPositionLoc, 3, GLES20.GL_FLOAT, false, stride, 0)
+            GLES20.glVertexAttribPointer(aNormalLoc, 3, GLES20.GL_FLOAT, false, stride, 12)
             if (part.hasUV && aTexCoordLoc >= 0) {
-                GLES20.glEnableVertexAttribArray(aTexCoordLoc)
-                buf.position(6)
-                GLES20.glVertexAttribPointer(aTexCoordLoc, 2, GLES20.GL_FLOAT, false, stride, buf)
+                val desiredTexId = if (part.hardwareAtlas) hardwareTextureId else atlasTextureId
+                if (boundTextureId != desiredTexId && desiredTexId != 0) {
+                    GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, desiredTexId)
+                    boundTextureId = desiredTexId
+                }
+                if (!texCoordEnabled) {
+                    GLES20.glEnableVertexAttribArray(aTexCoordLoc)
+                    texCoordEnabled = true
+                }
+                GLES20.glVertexAttribPointer(aTexCoordLoc, 2, GLES20.GL_FLOAT, false, stride, 24)
                 GLES20.glUniform1f(uUseTextureLoc, 1.0f)
             } else {
-                if (aTexCoordLoc >= 0) GLES20.glDisableVertexAttribArray(aTexCoordLoc)
+                if (texCoordEnabled && aTexCoordLoc >= 0) {
+                    GLES20.glDisableVertexAttribArray(aTexCoordLoc)
+                    texCoordEnabled = false
+                }
                 GLES20.glUniform1f(uUseTextureLoc, 0.0f)
             }
 
@@ -2143,9 +2229,13 @@ private class GlProgramHelper(private val context: Context? = null) {
     }
 
     fun endFrame() {
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
         GLES20.glDisableVertexAttribArray(aPositionLoc)
         GLES20.glDisableVertexAttribArray(aNormalLoc)
-        if (aTexCoordLoc >= 0) GLES20.glDisableVertexAttribArray(aTexCoordLoc)
+        if (texCoordEnabled && aTexCoordLoc >= 0) {
+            GLES20.glDisableVertexAttribArray(aTexCoordLoc)
+            texCoordEnabled = false
+        }
     }
 }
 
@@ -2160,12 +2250,14 @@ private class LocadoraRing3DRenderer(
 ) : GLSurfaceView.Renderer {
     private val stateLock = Any()
     @Volatile private var spinning: Boolean = true
+    @Volatile private var isConverged: Boolean = false
     fun setSpinning(value: Boolean) { spinning = value }
+    fun shouldRenderFrame(): Boolean = spinning || !isConverged
     private var consoleKeys: List<String> = initialConsoleKeys.map { canonicalRoomKey(it) }
     private var targetSelectedIndex: Int =
         if (consoleKeys.isEmpty()) 0 else initialSelectedIndex.coerceIn(0, consoleKeys.lastIndex)
 
-    private val program = GlProgramHelper(appContext)
+    private val program = GlProgramHelper(appContext, loadRoomAtlas = false, loadHardwareAtlas = true)
     private val meshCache = HashMap<String, List<MeshPart>>()
     private var pedestalParts: List<MeshPart> = emptyList()
 
@@ -2175,6 +2267,8 @@ private class LocadoraRing3DRenderer(
     private val identityMatrix = FloatArray(16)
     private val modelMatrix = FloatArray(16)
     private val mvpMatrix = FloatArray(16)
+    private var vpDirty: Boolean = true
+    private var cachedCamZ: Float = 7.8f
 
     private var viewportAspect: Float = 16f / 9f
     private var lastFrameNanos: Long = 0L
@@ -2192,8 +2286,11 @@ private class LocadoraRing3DRenderer(
         val normalized = newConsoleKeys.map { canonicalRoomKey(it) }
         val clamped = if (normalized.isEmpty()) 0 else newSelectedIndex.coerceIn(0, normalized.lastIndex)
         synchronized(stateLock) {
-            consoleKeys = normalized
-            targetSelectedIndex = clamped
+            if (consoleKeys != normalized || targetSelectedIndex != clamped) {
+                consoleKeys = normalized
+                targetSelectedIndex = clamped
+                isConverged = false
+            }
         }
     }
 
@@ -2210,6 +2307,8 @@ private class LocadoraRing3DRenderer(
         GLES20.glFrontFace(GLES20.GL_CCW)
 
         program.init()
+        vpDirty = true
+        isConverged = false
         Matrix.setIdentityM(identityMatrix, 0)
         pedestalParts = buildLocadoraPedestalMesh()
         lastFrameNanos = System.nanoTime()
@@ -2225,6 +2324,7 @@ private class LocadoraRing3DRenderer(
         GLES20.glViewport(0, 0, safeW, safeH)
         viewportAspect = safeW.toFloat() / safeH.toFloat()
         Matrix.perspectiveM(projectionMatrix, 0, 38f, viewportAspect, 0.5f, 45.0f)
+        vpDirty = true
     }
 
     override fun onDrawFrame(gl: GL10?) {
@@ -2252,6 +2352,7 @@ private class LocadoraRing3DRenderer(
                 lastSelectedIndex = selIdx
                 lastKeyCount = count
                 phaseInitialized = true
+                isConverged = true
             } else {
                 if (selIdx != lastSelectedIndex) {
                     selectedSpinDeg = HERO_ANGLE_DEG
@@ -2261,32 +2362,42 @@ private class LocadoraRing3DRenderer(
                 var delta = (selIdx.toFloat() - currentPhase) % count
                 if (delta > count * 0.5f) delta -= count
                 if (delta < -count * 0.5f) delta += count
-                val smoothFactor = 1f - exp(-dt * 8.5f)
-                currentPhase = ((currentPhase + delta * smoothFactor) % count + count) % count
+                if (abs(delta) < 0.002f) {
+                    currentPhase = selIdx.toFloat()
+                    isConverged = true
+                } else {
+                    val smoothFactor = 1f - exp(-dt * 8.5f)
+                    currentPhase = ((currentPhase + delta * smoothFactor) % count + count) % count
+                    isConverged = false
+                }
             }
             if (spinning) selectedSpinDeg = (selectedSpinDeg + dt * 30f) % 360f
+        } else {
+            isConverged = true
         }
 
-        val aspectComp = if (viewportAspect < 1.0f) 1.0f / viewportAspect else 1f
         val camY = 1.35f
-        val camZ = 7.8f * aspectComp
+        if (vpDirty) {
+            val aspectComp = if (viewportAspect < 1.0f) 1.0f / viewportAspect else 1f
+            cachedCamZ = 7.8f * aspectComp
+            Matrix.setLookAtM(
+                viewMatrix,
+                0,
+                0f,
+                camY,
+                cachedCamZ,
+                0f,
+                -1.05f,
+                0f,
+                0f,
+                1f,
+                0f,
+            )
+            Matrix.multiplyMM(vpMatrix, 0, projectionMatrix, 0, viewMatrix, 0)
+            vpDirty = false
+        }
 
-        Matrix.setLookAtM(
-            viewMatrix,
-            0,
-            0f,
-            camY,
-            camZ,
-            0f,
-            -1.05f,
-            0f,
-            0f,
-            1f,
-            0f,
-        )
-        Matrix.multiplyMM(vpMatrix, 0, projectionMatrix, 0, viewMatrix, 0)
-
-        program.beginFrame(0f, camY, camZ)
+        program.beginFrame(0f, camY, cachedCamZ)
 
         // Draw grounded golden Locadora ring pedestal plane
         program.drawParts(pedestalParts, identityMatrix, vpMatrix)
@@ -2456,6 +2567,8 @@ private val ALL_ROOM_STATIONS: List<RoomConsoleStation> =
         RoomConsoleStation("dos", -5.55f, -0.36f, -0.35f, 90f, 0.92f, 0.48f, 2.35f, 0.82f, -16f),
     )
 
+private val ROOM_STATIONS_BY_KEY: Map<String, RoomConsoleStation> = ALL_ROOM_STATIONS.associateBy { it.key }
+
 private fun canonicalRoomKey(key: String): String =
     when (normalizeKey(key)) {
         "fbneo", "mame2003plus", "arcade" -> "arcade"
@@ -2470,7 +2583,9 @@ private class ConsoleRoom3DRenderer(
     initialSelectedIndex: Int,
 ) : GLSurfaceView.Renderer {
     @Volatile private var spinning: Boolean = true
+    @Volatile private var isConverged: Boolean = false
     fun setSpinning(value: Boolean) { spinning = value }
+    fun shouldRenderFrame(): Boolean = spinning || !isConverged
     private val stateLock = Any()
     private var consoleKeys: List<String> = initialConsoleKeys.map { canonicalRoomKey(it) }
     private var targetSelectedIndex: Int =
@@ -2507,8 +2622,11 @@ private class ConsoleRoom3DRenderer(
         val normalized = newConsoleKeys.map { canonicalRoomKey(it) }
         val clamped = if (normalized.isEmpty()) 0 else newSelectedIndex.coerceIn(0, normalized.lastIndex)
         synchronized(stateLock) {
-            consoleKeys = normalized
-            targetSelectedIndex = clamped
+            if (consoleKeys != normalized || targetSelectedIndex != clamped) {
+                consoleKeys = normalized
+                targetSelectedIndex = clamped
+                isConverged = false
+            }
         }
     }
 
@@ -2524,6 +2642,7 @@ private class ConsoleRoom3DRenderer(
         GLES20.glFrontFace(GLES20.GL_CCW)
 
         program.init()
+        isConverged = false
         Matrix.setIdentityM(identityMatrix, 0)
         pedestalPlateParts = buildGlowPedestalPlateMesh()
         roomParts = buildEnclosedRetroBedroomMesh()
@@ -2561,7 +2680,7 @@ private class ConsoleRoom3DRenderer(
 
         val activeKey = keys.getOrNull(selIdx) ?: "snes"
         val targetStation =
-            ALL_ROOM_STATIONS.firstOrNull { it.key == activeKey }
+            ROOM_STATIONS_BY_KEY[activeKey]
                 ?: ALL_ROOM_STATIONS.first()
 
         // Compute ideal elevated 3/4 hero camera directly in front of the console's +Z front face!
@@ -2581,14 +2700,33 @@ private class ConsoleRoom3DRenderer(
             lookY = desiredLookY
             lookZ = targetStation.z
             cameraInitialized = true
+            isConverged = true
         } else {
-            val lerpFactor = 1f - exp(-dt * 5.2f)
-            camX += (desiredCamX - camX) * lerpFactor
-            camY += (desiredCamY - camY) * lerpFactor
-            camZ += (desiredCamZ - camZ) * lerpFactor
-            lookX += (targetStation.x - lookX) * lerpFactor
-            lookY += (desiredLookY - lookY) * lerpFactor
-            lookZ += (targetStation.z - lookZ) * lerpFactor
+            val dx = desiredCamX - camX
+            val dy = desiredCamY - camY
+            val dz = desiredCamZ - camZ
+            val lx = targetStation.x - lookX
+            val ly = desiredLookY - lookY
+            val lz = targetStation.z - lookZ
+            val maxErr = maxOf(abs(dx), abs(dy), abs(dz), abs(lx), abs(ly), abs(lz))
+            if (maxErr < 0.002f) {
+                camX = desiredCamX
+                camY = desiredCamY
+                camZ = desiredCamZ
+                lookX = targetStation.x
+                lookY = desiredLookY
+                lookZ = targetStation.z
+                isConverged = true
+            } else {
+                val lerpFactor = 1f - exp(-dt * 5.2f)
+                camX += dx * lerpFactor
+                camY += dy * lerpFactor
+                camZ += dz * lerpFactor
+                lookX += lx * lerpFactor
+                lookY += ly * lerpFactor
+                lookZ += lz * lerpFactor
+                isConverged = false
+            }
         }
 
         Matrix.setLookAtM(viewMatrix, 0, camX, camY, camZ, lookX, lookY, lookZ, 0f, 1f, 0f)
@@ -2804,7 +2942,11 @@ fun RetroCrtTv3DView(
     LaunchedEffect(channelIndex) {
         renderer.updateChannel(channelIndex)
     }
-    Bind3DFrameClock(glSurfaceViewRef, channelIndex)
+    Bind3DFrameClock(
+        view = glSurfaceViewRef,
+        invalidationKey = channelIndex,
+        shouldRenderFrame = renderer::shouldRenderFrame,
+    )
 
     Bind3DSurfaceLifecycle(glSurfaceViewRef)
 
@@ -2813,7 +2955,8 @@ fun RetroCrtTv3DView(
         factory = { ctx ->
             GLSurfaceView(ctx).apply {
                 setEGLContextClientVersion(2)
-                setEGLConfigChooser(8, 8, 8, 8, 16, 0)
+                setEGLConfigChooser(8, 8, 8, 0, 16, 0)
+                preserveEGLContextOnPause = true
                 setRenderer(renderer)
                 renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
                 glSurfaceViewRef = this
@@ -2840,9 +2983,10 @@ private class RetroCrtTv3DRenderer(
     private val stateLock = Any()
     private var targetChannelIndex: Int = initialChannelIndex
     private var currentDialAngleDeg: Float = (initialChannelIndex * 32f) % 360f
+    @Volatile private var isDialSettled: Boolean = false
     private var lastFrameNanos: Long = 0L
 
-    private val program = GlProgramHelper(appContext)
+    private val program = GlProgramHelper(appContext, loadRoomAtlas = true, loadHardwareAtlas = false)
     private var staticBodyParts: List<MeshPart> = emptyList()
     private var vhfKnobParts: List<MeshPart> = emptyList()
     private var uhfKnobParts: List<MeshPart> = emptyList()
@@ -2852,10 +2996,16 @@ private class RetroCrtTv3DRenderer(
     private val vpMatrix = FloatArray(16)
     private val modelMatrix = FloatArray(16)
     private val mvpMatrix = FloatArray(16)
+    private var vpDirty: Boolean = true
+
+    fun shouldRenderFrame(): Boolean = !isDialSettled
 
     fun updateChannel(channelIndex: Int) {
         synchronized(stateLock) {
-            targetChannelIndex = channelIndex
+            if (targetChannelIndex != channelIndex) {
+                targetChannelIndex = channelIndex
+                isDialSettled = false
+            }
         }
     }
 
@@ -2868,6 +3018,8 @@ private class RetroCrtTv3DRenderer(
         GLES20.glDepthFunc(GLES20.GL_LEQUAL)
         GLES20.glDisable(GLES20.GL_CULL_FACE)
         program.init()
+        vpDirty = true
+        isDialSettled = false
         staticBodyParts = buildCrtTvStaticBody()
         vhfKnobParts = buildRotaryKnobMesh()
         uhfKnobParts = buildRotaryKnobMesh()
@@ -2884,6 +3036,7 @@ private class RetroCrtTv3DRenderer(
         GLES20.glViewport(0, 0, safeW, safeH)
         val aspect = safeW.toFloat() / safeH.toFloat()
         Matrix.perspectiveM(projectionMatrix, 0, 32f, aspect, 0.4f, 30.0f)
+        vpDirty = true
     }
 
     override fun onDrawFrame(gl: GL10?) {
@@ -2900,15 +3053,28 @@ private class RetroCrtTv3DRenderer(
         lastFrameNanos = now
 
         val targetAngle = (chIdx * 32f)
-        val smooth = 1f - exp(-dt * 12f)
-        currentDialAngleDeg += (targetAngle - currentDialAngleDeg) * smooth
+        val diff = targetAngle - currentDialAngleDeg
+        if (abs(diff) < 0.05f) {
+            currentDialAngleDeg = targetAngle
+            isDialSettled = true
+        } else {
+            val smooth = 1f - exp(-dt * 12f)
+            currentDialAngleDeg += diff * smooth
+            isDialSettled = abs(targetAngle - currentDialAngleDeg) < 0.05f
+            if (isDialSettled) {
+                currentDialAngleDeg = targetAngle
+            }
+        }
 
         // Fixed, rock-solid 3/4 front camera so the CRT never drifts or jumps
         val camX = -0.32f
         val camY = 0.24f
         val camZ = 4.65f
-        Matrix.setLookAtM(viewMatrix, 0, camX, camY, camZ, 0f, 0.02f, 0f, 0f, 1f, 0f)
-        Matrix.multiplyMM(vpMatrix, 0, projectionMatrix, 0, viewMatrix, 0)
+        if (vpDirty) {
+            Matrix.setLookAtM(viewMatrix, 0, camX, camY, camZ, 0f, 0.02f, 0f, 0f, 1f, 0f)
+            Matrix.multiplyMM(vpMatrix, 0, projectionMatrix, 0, viewMatrix, 0)
+            vpDirty = false
+        }
 
         program.beginFrame(camX, camY, camZ)
 

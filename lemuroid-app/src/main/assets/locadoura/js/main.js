@@ -264,8 +264,10 @@ function renderSearchModalResults() {
     if (searchModalRegion !== "all" && g.region !== searchModalRegion) continue;
     if (searchModalSource !== "all" && (g._sourceId || "bundled") !== searchModalSource) continue;
     if (q) {
-      const hay = `${g.title || ""} ${g.rom || ""} ${g.file || ""} ${g.maker || ""}`.toLowerCase();
-      if (!hay.includes(q)) continue;
+      if (g._searchKey === undefined) {
+        g._searchKey = `${g.title || ""} ${g.rom || ""} ${g.file || ""} ${g.maker || ""}`.toLowerCase();
+      }
+      if (!g._searchKey.includes(q)) continue;
     }
     matches.push(g);
     if (matches.length >= 80) break;
@@ -1758,6 +1760,13 @@ async function bootstrap() {
       requestAnimationFrame(() => {
         splashEl.classList.add("is-hidden");
         splashEl.setAttribute("aria-hidden", "true");
+        const hideSplash = () => {
+          if (splashEl.classList.contains("is-hidden")) {
+            splashEl.style.display = "none";
+          }
+        };
+        splashEl.addEventListener("transitionend", hideSplash, { once: true });
+        setTimeout(hideSplash, 350);
       });
     }
   }

@@ -32,6 +32,7 @@ import com.swordfish.lemuroid.app.shared.library.LibraryIndexScheduler
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedInputStream
 import java.io.ByteArrayInputStream
 import java.net.HttpURLConnection
 import java.net.URL
@@ -114,12 +115,11 @@ class LocadoraWebActivity : AppCompatActivity() {
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT,
                     )
-                setLayerType(View.LAYER_TYPE_HARDWARE, null)
                 setBackgroundColor(android.graphics.Color.parseColor(visuals.webBgHex))
                 settings.apply {
                     javaScriptEnabled = true
                     domStorageEnabled = true
-                    databaseEnabled = true
+                    databaseEnabled = false
                     allowFileAccess = false
                     allowContentAccess = true
                     mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
@@ -148,9 +148,12 @@ class LocadoraWebActivity : AppCompatActivity() {
                             if (uri.host != LOCAL_HOST) return null
                             val relPath = uri.path?.trimStart('/')?.ifEmpty { "index.html" } ?: "index.html"
                             return runCatching {
-                                val stream = assets.open("locadoura/$relPath")
+                                val stream = BufferedInputStream(assets.open("locadoura/$relPath"), 64 * 1024)
                                 val mime = guessMimeType(relPath)
-                                val headers = mapOf("Access-Control-Allow-Origin" to "*")
+                                val headers = mapOf(
+                                    "Access-Control-Allow-Origin" to "*",
+                                    "Cache-Control" to "public, max-age=86400",
+                                )
                                 WebResourceResponse(mime, "UTF-8", 200, "OK", headers, stream)
                             }.getOrElse {
                                 WebResourceResponse(
@@ -171,7 +174,7 @@ class LocadoraWebActivity : AppCompatActivity() {
 
                         override fun onPageCommitVisible(view: WebView?, url: String?) {
                             super.onPageCommitVisible(view, url)
-                            loadingView?.visibility = View.GONE
+                            dismissLoadingView()
                             view?.requestFocus()
                         }
 
@@ -182,7 +185,7 @@ class LocadoraWebActivity : AppCompatActivity() {
                         ) {
                             super.onReceivedError(view, request, error)
                             // Let WebView expose the failure instead of trapping Back behind a spinner.
-                            if (request?.isForMainFrame == true) loadingView?.visibility = View.GONE
+                            if (request?.isForMainFrame == true) dismissLoadingView()
                         }
 
                         override fun onReceivedHttpError(
@@ -191,7 +194,7 @@ class LocadoraWebActivity : AppCompatActivity() {
                             errorResponse: WebResourceResponse?,
                         ) {
                             super.onReceivedHttpError(view, request, errorResponse)
-                            if (request?.isForMainFrame == true) loadingView?.visibility = View.GONE
+                            if (request?.isForMainFrame == true) dismissLoadingView()
                         }
 
                         override fun onPageFinished(
@@ -250,166 +253,183 @@ class LocadoraWebActivity : AppCompatActivity() {
         )
     }
 
+    private fun dismissLoadingView() {
+        val view = loadingView ?: return
+        loadingView = null
+        (view.parent as? ViewGroup)?.removeView(view)
+    }
+
     private fun injectBridgeAndTheme(
         view: WebView?,
         visuals: HubThemeVisuals,
         globalFolderUri: String,
     ) {
-        val escapedUri = JSONObject.quote(globalFolderUri)
-        val escapedRootPath = JSONObject.quote(HubConfigManager.getReadableGlobalRomFolder(this))
-        val discoveredFoldersJson =
-            JSONObject(HubConfigManager.getDiscoveredConsoleFolders(this)).toString()
-        val folderPlanJson =
-            JSONObject().apply {
-                HubConfigManager.getConsoleFolderPlan(this@LocadoraWebActivity).forEach { (k, v) ->
-                    put(k, JSONObject(v))
-                }
-            }.toString()
-        timber.log.Timber.i(
-            "LocadoraFolderPlan: games=%d plan=%s",
-            HubConfigManager.getIndexedGamesSnapshot().size,
-            folderPlanJson,
-        )
         val effectiveMode = resolveEffectiveUiMode(resources.configuration)
-        val js =
-            """
-            (function() {
-              try {
-                window.__lemuroidNativeMode = '$effectiveMode';
-                window.__lemuroidHubThemeKey = ${JSONObject.quote(visuals.webThemeKey)};
-                document.documentElement.setAttribute('data-mode', '$effectiveMode');
-                document.documentElement.setAttribute('data-theme', ${JSONObject.quote(visuals.webThemeKey)});
-                var s = document.getElementById('lemuroid-hub-theme-override');
-                if (!s) {
-                  s = document.createElement('style');
-                  s.id = 'lemuroid-hub-theme-override';
-                  document.head.appendChild(s);
-                }
-                s.textContent =
-                  ':root, html, html[data-theme] {' +
-                  ' --bg-app: ${visuals.webBgHex} !important;' +
-                  ' --bg-surface: ${visuals.webSurfaceHex} !important;' +
-                  ' --bg-card: ${visuals.webCardHex} !important;' +
-                  ' --bg-elevated: ${visuals.webCardHex} !important;' +
-                  ' --bg-overlay: rgba(6, 9, 14, 0.84) !important;' +
-                  ' --text-primary: #F8FAFC !important;' +
-                  ' --text-secondary: #CBD5E1 !important;' +
-                  ' --text-muted: #94A3B8 !important;' +
-                  ' --accent: ${visuals.webAccentHex} !important;' +
-                  ' --accent-contrast: #0A0D12 !important;' +
-                  ' --accent-2: ${visuals.webAccent2Hex} !important;' +
-                  ' --border-color: rgba(255, 255, 255, 0.14) !important;' +
-                  ' --focus-ring: ${visuals.webAccentHex} !important;' +
-                  ' --shadow-card: 0 6px 18px rgba(0, 0, 0, 0.42) !important;' +
-                  ' --shadow-focus: 0 0 0 2.5px ${visuals.webAccentHex}, 0 8px 24px rgba(0, 0, 0, 0.55) !important;' +
-                  '}' +
-                  'html[data-theme] .tv-hero-scrim { background: linear-gradient(90deg, ${visuals.webBgHex} 12%, rgba(8,10,16,0.82) 56%, rgba(8,10,16,0.35) 100%) !important; }' +
-                  'html[data-theme] .mobile-game-card { border-top: 1px solid rgba(255,255,255,0.12) !important; border-bottom: 1px solid rgba(255,255,255,0.08) !important; }' +
-                  '#mobile-mode-toggle, #tv-mode-mobile-btn { display: none !important; }' +
-                  // TV geometry and type live in dashboard.css, shared with browser validation.
-                  'html[data-mode="tv"] *, html[data-mode="tv"] *::before, html[data-mode="tv"] *::after { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }' +
-                  'html[data-mode="tv"] .tv-game-card { transition: none !important; box-shadow: none !important; content-visibility: auto !important; contain-intrinsic-size: 128px 192px !important; contain: layout style paint !important; }' +
-                  'html[data-mode="tv"] .tv-console-card, html[data-mode="tv"] .tv-top-btn { transition: none !important; box-shadow: none !important; }' +
-                  'html[data-mode="tv"] .sidebar { width: min(500px, 64vw) !important; max-width: 500px !important; display: flex !important; flex-direction: column !important; }' +
-                  'html[data-mode="tv"] .sidebar-header { padding: 12px 18px !important; }' +
-                  'html[data-mode="tv"] .sidebar-tabs { display: flex !important; align-items: center !important; gap: 6px !important; padding: 8px 14px !important; }' +
-                  'html[data-mode="tv"] .sidebar-tab-btn { flex: 1 !important; padding: 7px 10px !important; font-size: 12px !important; font-weight: 800 !important; border-radius: 999px !important; }' +
-                  'html[data-mode="tv"] .sidebar-body { flex: 1 !important; overflow-y: auto !important; padding: 12px 16px !important; }' +
-                  'html[data-mode="tv"] .sb-console-row { width: 100% !important; text-align: left !important; display: flex !important; flex-direction: column !important; gap: 4px !important; padding: 10px 13px !important; border-radius: 10px !important; border: 1.5px solid rgba(255,255,255,0.12) !important; background: rgba(255,255,255,0.04) !important; color: var(--text-primary) !important; cursor: pointer !important; }' +
-                  'html[data-mode="tv"] .sb-console-row:focus, html[data-mode="tv"] .sb-console-row.is-focused, html[data-mode="tv"] .sb-btn:focus, html[data-mode="tv"] .sb-btn-secondary:focus, html[data-mode="tv"] .sb-theme-card:focus { outline: none !important; border-color: ${visuals.webAccentHex} !important; box-shadow: 0 0 0 2px ${visuals.webAccentHex} !important; background: rgba(255,255,255,0.10) !important; }' +
-                  'html[data-mode="tv"] .sidebar-footer-hints { display: flex !important; align-items: center !important; justify-content: center !important; gap: 12px !important; padding: 8px 14px !important; border-top: 1px solid rgba(255,255,255,0.10) !important; font-size: 11px !important; color: var(--text-secondary) !important; background: rgba(0,0,0,0.28) !important; }';
-              } catch (e) {}
+        runCatching {
+            ioExecutor.execute {
+                val escapedUri = JSONObject.quote(globalFolderUri)
+                val escapedRootPath = JSONObject.quote(HubConfigManager.getReadableGlobalRomFolder(this@LocadoraWebActivity))
+                val discoveredFolders = HubConfigManager.getDiscoveredConsoleFolders(this@LocadoraWebActivity)
+                val discoveredFoldersJson = JSONObject(discoveredFolders).toString()
+                val folderPlanJson =
+                    JSONObject().apply {
+                        HubConfigManager.getConsoleFolderPlan(
+                            this@LocadoraWebActivity,
+                            discoveredFolders = discoveredFolders,
+                        ).forEach { (k, v) ->
+                            put(k, JSONObject(v))
+                        }
+                    }.toString()
+                timber.log.Timber.i(
+                    "LocadoraFolderPlan: games=%d plan=%s",
+                    HubConfigManager.getIndexedGamesSnapshot().size,
+                    folderPlanJson,
+                )
+                val js =
+                    """
+                    (function() {
+                      try {
+                        window.__lemuroidNativeMode = '$effectiveMode';
+                        window.__lemuroidHubThemeKey = ${JSONObject.quote(visuals.webThemeKey)};
+                        document.documentElement.setAttribute('data-mode', '$effectiveMode');
+                        document.documentElement.setAttribute('data-theme', ${JSONObject.quote(visuals.webThemeKey)});
+                        var s = document.getElementById('lemuroid-hub-theme-override');
+                        if (!s) {
+                          s = document.createElement('style');
+                          s.id = 'lemuroid-hub-theme-override';
+                          document.head.appendChild(s);
+                        }
+                        s.textContent =
+                          ':root, html, html[data-theme] {' +
+                          ' --bg-app: ${visuals.webBgHex} !important;' +
+                          ' --bg-surface: ${visuals.webSurfaceHex} !important;' +
+                          ' --bg-card: ${visuals.webCardHex} !important;' +
+                          ' --bg-elevated: ${visuals.webCardHex} !important;' +
+                          ' --bg-overlay: rgba(6, 9, 14, 0.84) !important;' +
+                          ' --text-primary: #F8FAFC !important;' +
+                          ' --text-secondary: #CBD5E1 !important;' +
+                          ' --text-muted: #94A3B8 !important;' +
+                          ' --accent: ${visuals.webAccentHex} !important;' +
+                          ' --accent-contrast: #0A0D12 !important;' +
+                          ' --accent-2: ${visuals.webAccent2Hex} !important;' +
+                          ' --border-color: rgba(255, 255, 255, 0.14) !important;' +
+                          ' --focus-ring: ${visuals.webAccentHex} !important;' +
+                          ' --shadow-card: 0 6px 18px rgba(0, 0, 0, 0.42) !important;' +
+                          ' --shadow-focus: 0 0 0 2.5px ${visuals.webAccentHex}, 0 8px 24px rgba(0, 0, 0, 0.55) !important;' +
+                          '}' +
+                          'html[data-theme] .tv-hero-scrim { background: linear-gradient(90deg, ${visuals.webBgHex} 12%, rgba(8,10,16,0.82) 56%, rgba(8,10,16,0.35) 100%) !important; }' +
+                          'html[data-theme] .mobile-game-card { border-top: 1px solid rgba(255,255,255,0.12) !important; border-bottom: 1px solid rgba(255,255,255,0.08) !important; }' +
+                          '#mobile-mode-toggle, #tv-mode-mobile-btn { display: none !important; }' +
+                          // TV geometry and type live in dashboard.css, shared with browser validation.
+                          'html[data-mode="tv"] *, html[data-mode="tv"] *::before, html[data-mode="tv"] *::after { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }' +
+                          'html[data-mode="tv"] .tv-game-card { transition: none !important; box-shadow: none !important; content-visibility: auto !important; contain-intrinsic-size: 128px 192px !important; contain: layout style paint !important; }' +
+                          'html[data-mode="tv"] .tv-console-card, html[data-mode="tv"] .tv-top-btn { transition: none !important; box-shadow: none !important; }' +
+                          'html[data-mode="tv"] .sidebar { width: min(500px, 64vw) !important; max-width: 500px !important; display: flex !important; flex-direction: column !important; }' +
+                          'html[data-mode="tv"] .sidebar-header { padding: 12px 18px !important; }' +
+                          'html[data-mode="tv"] .sidebar-tabs { display: flex !important; align-items: center !important; gap: 6px !important; padding: 8px 14px !important; }' +
+                          'html[data-mode="tv"] .sidebar-tab-btn { flex: 1 !important; padding: 7px 10px !important; font-size: 12px !important; font-weight: 800 !important; border-radius: 999px !important; }' +
+                          'html[data-mode="tv"] .sidebar-body { flex: 1 !important; overflow-y: auto !important; padding: 12px 16px !important; }' +
+                          'html[data-mode="tv"] .sb-console-row { width: 100% !important; text-align: left !important; display: flex !important; flex-direction: column !important; gap: 4px !important; padding: 10px 13px !important; border-radius: 10px !important; border: 1.5px solid rgba(255,255,255,0.12) !important; background: rgba(255,255,255,0.04) !important; color: var(--text-primary) !important; cursor: pointer !important; }' +
+                          'html[data-mode="tv"] .sb-console-row:focus, html[data-mode="tv"] .sb-console-row.is-focused, html[data-mode="tv"] .sb-btn:focus, html[data-mode="tv"] .sb-btn-secondary:focus, html[data-mode="tv"] .sb-theme-card:focus { outline: none !important; border-color: ${visuals.webAccentHex} !important; box-shadow: 0 0 0 2px ${visuals.webAccentHex} !important; background: rgba(255,255,255,0.10) !important; }' +
+                          'html[data-mode="tv"] .sidebar-footer-hints { display: flex !important; align-items: center !important; justify-content: center !important; gap: 12px !important; padding: 8px 14px !important; border-top: 1px solid rgba(255,255,255,0.10) !important; font-size: 11px !important; color: var(--text-secondary) !important; background: rgba(0,0,0,0.28) !important; }';
+                      } catch (e) {}
 
-              if (!window.__lemuroidBridgeReady) {
-                window.__lemuroidBridgeReady = true;
-                window.__lemuroidNativeKeyBridge = true;
-                window.__lemuroidCbs = {};
-                window.__lemuroidListeners = {};
-                window.__lemuroidCbSeq = 1;
-                window.__lemuroidResolve = function(id, jsonStr) {
-                  var cb = window.__lemuroidCbs[id];
-                  if (cb) { delete window.__lemuroidCbs[id]; cb.resolve(JSON.parse(jsonStr)); }
-                };
-                window.__lemuroidReject = function(id, msg) {
-                  var cb = window.__lemuroidCbs[id];
-                  if (cb) { delete window.__lemuroidCbs[id]; cb.reject(new Error(msg)); }
-                };
-                window.__lemuroidEmit = function(eventName, jsonStr) {
-                  var list = window.__lemuroidListeners[eventName] || [];
-                  var payload = JSON.parse(jsonStr);
-                  list.forEach(function(fn) { try { fn(payload); } catch(e) {} });
-                };
-                function callNative(method, args) {
-                  return new Promise(function(resolve, reject) {
-                    var id = 'cb_' + (window.__lemuroidCbSeq++);
-                    window.__lemuroidCbs[id] = { resolve: resolve, reject: reject };
-                    window.LemuroidLocadoraNative.invoke(method, id, JSON.stringify(args || {}));
-                  });
-                }
-                window.__lemuroidExit = function() { return callNative('closeLocadora'); };
-                window.Capacitor = window.Capacitor || {};
-                window.Capacitor.isNativePlatform = function() { return true; };
-                window.Capacitor.Plugins = window.Capacitor.Plugins || {};
-                window.Capacitor.Plugins.LocadouraNative = {
-                  pickFolder: function(opts) { return callNative('pickFolder', opts); },
-                  downloadFile: function(opts) { return callNative('downloadFile', opts); },
-                  cancelDownload: function(opts) { return callNative('cancelDownload', opts); },
-                  scanFolders: function(opts) { return callNative('scanFolders', opts); },
-                  getStorageInfo: function(opts) { return callNative('getStorageInfo', opts); },
-                  deleteLocalFile: function(opts) { return callNative('deleteLocalFile', opts); },
-                  closeLocadora: function() { return callNative('closeLocadora'); },
-                  httpRequest: function(opts) { return callNative('httpRequest', opts); },
-                  getRepoConfig: function(opts) { return callNative('getRepoConfig', opts); },
-                  toggleRepoSource: function(opts) { return callNative('toggleRepoSource', opts); },
-                  saveCustomSource: function(opts) { return callNative('saveCustomSource', opts); },
-                  deleteCustomSource: function(opts) { return callNative('deleteCustomSource', opts); },
-                  saveApiCredentials: function(opts) { return callNative('saveApiCredentials', opts); },
-                  clearHttpCache: function(opts) { return callNative('clearHttpCache', opts); },
-                  fetchWebDavDir: function(opts) { return callNative('fetchWebDavDir', opts); },
-                  fetchGamelistXml: function(opts) { return callNative('fetchGamelistXml', opts); },
-                  hashLocalFile: function(opts) { return callNative('hashLocalFile', opts); },
-                  fetchGameMetadata: function(opts) { return callNative('fetchGameMetadata', opts); },
-                  addListener: function(eventName, fn) {
-                    window.__lemuroidListeners[eventName] = window.__lemuroidListeners[eventName] || [];
-                    window.__lemuroidListeners[eventName].push(fn);
-                    return Promise.resolve({ remove: function() {
-                      var list = window.__lemuroidListeners[eventName] || [];
-                      var index = list.indexOf(fn);
-                      if (index >= 0) list.splice(index, 1);
-                    } });
-                  }
-                };
-                window.__lemuroidGlobalRomUri = $escapedUri;
-                window.__lemuroidGlobalRomPath = $escapedRootPath;
-                window.__lemuroidDiscoveredFolders = $discoveredFoldersJson;
-                window.__lemuroidFolderPlan = $folderPlanJson;
-                window.Capacitor.Plugins.LocadouraNative.setConsoleFolderOverride = function(consoleId, uri) {
-                  return callNative('setConsoleFolderOverride', { consoleId: consoleId, uri: uri || '' });
-                };
-                try {
-                  var rawCfg = localStorage.getItem('locadoura_settings_v1');
-                  var cfg = rawCfg ? JSON.parse(rawCfg) : {};
-                  cfg.folderUris = cfg.folderUris || {};
-                  if ($escapedUri) cfg.folderUris.games = $escapedUri;
-                  cfg.consoleFolders = Object.assign({}, cfg.consoleFolders || {}, window.__lemuroidDiscoveredFolders || {});
-                  localStorage.setItem('locadoura_settings_v1', JSON.stringify(cfg));
-                  if (typeof window.__lemuroidReloadSettings === 'function') {
-                    window.__lemuroidReloadSettings();
-                  }
-                } catch (e) {}
-                if (typeof window.__lemuroidSyncLibrary === 'function') {
-                  window.__lemuroidSyncLibrary();
-                } else {
-                  setTimeout(function() {
-                    if (typeof window.__lemuroidSyncLibrary === 'function') {
-                      window.__lemuroidSyncLibrary();
+                      if (!window.__lemuroidBridgeReady) {
+                        window.__lemuroidBridgeReady = true;
+                        window.__lemuroidNativeKeyBridge = true;
+                        window.__lemuroidCbs = {};
+                        window.__lemuroidListeners = {};
+                        window.__lemuroidCbSeq = 1;
+                        window.__lemuroidResolve = function(id, jsonStr) {
+                          var cb = window.__lemuroidCbs[id];
+                          if (cb) { delete window.__lemuroidCbs[id]; cb.resolve(JSON.parse(jsonStr)); }
+                        };
+                        window.__lemuroidReject = function(id, msg) {
+                          var cb = window.__lemuroidCbs[id];
+                          if (cb) { delete window.__lemuroidCbs[id]; cb.reject(new Error(msg)); }
+                        };
+                        window.__lemuroidEmit = function(eventName, jsonStr) {
+                          var list = window.__lemuroidListeners[eventName] || [];
+                          var payload = JSON.parse(jsonStr);
+                          list.forEach(function(fn) { try { fn(payload); } catch(e) {} });
+                        };
+                        function callNative(method, args) {
+                          return new Promise(function(resolve, reject) {
+                            var id = 'cb_' + (window.__lemuroidCbSeq++);
+                            window.__lemuroidCbs[id] = { resolve: resolve, reject: reject };
+                            window.LemuroidLocadoraNative.invoke(method, id, JSON.stringify(args || {}));
+                          });
+                        }
+                        window.__lemuroidExit = function() { return callNative('closeLocadora'); };
+                        window.Capacitor = window.Capacitor || {};
+                        window.Capacitor.isNativePlatform = function() { return true; };
+                        window.Capacitor.Plugins = window.Capacitor.Plugins || {};
+                        window.Capacitor.Plugins.LocadouraNative = {
+                          pickFolder: function(opts) { return callNative('pickFolder', opts); },
+                          downloadFile: function(opts) { return callNative('downloadFile', opts); },
+                          cancelDownload: function(opts) { return callNative('cancelDownload', opts); },
+                          scanFolders: function(opts) { return callNative('scanFolders', opts); },
+                          getStorageInfo: function(opts) { return callNative('getStorageInfo', opts); },
+                          deleteLocalFile: function(opts) { return callNative('deleteLocalFile', opts); },
+                          closeLocadora: function() { return callNative('closeLocadora'); },
+                          httpRequest: function(opts) { return callNative('httpRequest', opts); },
+                          getRepoConfig: function(opts) { return callNative('getRepoConfig', opts); },
+                          toggleRepoSource: function(opts) { return callNative('toggleRepoSource', opts); },
+                          saveCustomSource: function(opts) { return callNative('saveCustomSource', opts); },
+                          deleteCustomSource: function(opts) { return callNative('deleteCustomSource', opts); },
+                          saveApiCredentials: function(opts) { return callNative('saveApiCredentials', opts); },
+                          clearHttpCache: function(opts) { return callNative('clearHttpCache', opts); },
+                          fetchWebDavDir: function(opts) { return callNative('fetchWebDavDir', opts); },
+                          fetchGamelistXml: function(opts) { return callNative('fetchGamelistXml', opts); },
+                          hashLocalFile: function(opts) { return callNative('hashLocalFile', opts); },
+                          fetchGameMetadata: function(opts) { return callNative('fetchGameMetadata', opts); },
+                          addListener: function(eventName, fn) {
+                            window.__lemuroidListeners[eventName] = window.__lemuroidListeners[eventName] || [];
+                            window.__lemuroidListeners[eventName].push(fn);
+                            return Promise.resolve({ remove: function() {
+                              var list = window.__lemuroidListeners[eventName] || [];
+                              var index = list.indexOf(fn);
+                              if (index >= 0) list.splice(index, 1);
+                            } });
+                          }
+                        };
+                        window.__lemuroidGlobalRomUri = $escapedUri;
+                        window.__lemuroidGlobalRomPath = $escapedRootPath;
+                        window.__lemuroidDiscoveredFolders = $discoveredFoldersJson;
+                        window.__lemuroidFolderPlan = $folderPlanJson;
+                        window.Capacitor.Plugins.LocadouraNative.setConsoleFolderOverride = function(consoleId, uri) {
+                          return callNative('setConsoleFolderOverride', { consoleId: consoleId, uri: uri || '' });
+                        };
+                        try {
+                          var rawCfg = localStorage.getItem('locadoura_settings_v1');
+                          var cfg = rawCfg ? JSON.parse(rawCfg) : {};
+                          cfg.folderUris = cfg.folderUris || {};
+                          if ($escapedUri) cfg.folderUris.games = $escapedUri;
+                          cfg.consoleFolders = Object.assign({}, cfg.consoleFolders || {}, window.__lemuroidDiscoveredFolders || {});
+                          localStorage.setItem('locadoura_settings_v1', JSON.stringify(cfg));
+                          if (typeof window.__lemuroidReloadSettings === 'function') {
+                            window.__lemuroidReloadSettings();
+                          }
+                        } catch (e) {}
+                        if (typeof window.__lemuroidSyncLibrary === 'function') {
+                          window.__lemuroidSyncLibrary();
+                        } else {
+                          setTimeout(function() {
+                            if (typeof window.__lemuroidSyncLibrary === 'function') {
+                              window.__lemuroidSyncLibrary();
+                            }
+                          }, 450);
+                        }
+                      }
+                    })();
+                    """.trimIndent()
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        (view ?: webView)?.evaluateJavascript(js, null)
                     }
-                  }, 450);
                 }
-              }
-            })();
-            """.trimIndent()
-        view?.evaluateJavascript(js, null)
+            }
+        }
     }
 
     private inner class NativeBridge {
@@ -539,12 +559,33 @@ class LocadoraWebActivity : AppCompatActivity() {
                 }
 
                 "scanFolders" -> {
-                    if (args.optBoolean("triggerRescan", false)) {
+                    val triggerRescan = args.optBoolean("triggerRescan", false)
+                    val knownRevision = args.optLong("knownRevision", -1L)
+                    if (triggerRescan) {
                         runCatching { LibraryIndexScheduler.scheduleLibrarySync(applicationContext) }
+                    }
+                    if (!triggerRescan && knownRevision > 0L && knownRevision == HubConfigManager.getLibraryRevision()) {
+                        resolveJsPromise(
+                            cbId,
+                            JSONObject()
+                                .put("unchanged", true)
+                                .put("revision", knownRevision),
+                        )
+                        return
                     }
                     ioExecutor.execute {
                         try {
                             val games = runBlocking { HubConfigManager.refreshIndexedGamesSnapshot() }
+                            val currentRevision = HubConfigManager.getLibraryRevision()
+                            if (!triggerRescan && knownRevision > 0L && knownRevision == currentRevision) {
+                                resolveJsPromise(
+                                    cbId,
+                                    JSONObject()
+                                        .put("unchanged", true)
+                                        .put("revision", currentRevision),
+                                )
+                                return@execute
+                            }
                             val result = JSONObject()
                             games.forEach { game ->
                                 val consoleId = mapLemuroidSystemToLocadora(game.systemId)
@@ -563,7 +604,8 @@ class LocadoraWebActivity : AppCompatActivity() {
                             // as every requested console, or treat an unreadable tree as empty.
                             resolveJsPromise(cbId, JSONObject()
                                 .put("filesByConsole", result).put("defaultFiles", JSONArray())
-                                .put("totalScanned", games.size).put("complete", true))
+                                .put("totalScanned", games.size).put("complete", true)
+                                .put("revision", currentRevision))
                         } catch (error: Exception) {
                             resolveJsPromise(cbId, JSONObject().put("complete", false)
                                 .put("error", "Não foi possível consultar a biblioteca local. Tente sincronizar novamente."))
@@ -1144,6 +1186,7 @@ class LocadoraWebActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        dismissLoadingView()
         exitDialog?.dismiss()
         synchronized(cancelFlags) {
             exitCommitted = true

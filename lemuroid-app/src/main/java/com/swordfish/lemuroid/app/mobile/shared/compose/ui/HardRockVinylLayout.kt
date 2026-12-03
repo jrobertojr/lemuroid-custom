@@ -2,8 +2,6 @@ package com.swordfish.lemuroid.app.mobile.shared.compose.ui
 
 import android.os.SystemClock
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,24 +25,27 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.swordfish.lemuroid.R
 import com.swordfish.lemuroid.app.shared.games.GroupedGameEntry
 import com.swordfish.lemuroid.lib.library.db.entity.Game
@@ -78,12 +79,21 @@ fun HardRockVinylLayout(
 ) {
     val index = if (games.isEmpty()) 0 else selectedIndex.coerceIn(games.indices)
     val entry = games.getOrNull(index)
+    val context = LocalContext.current
+    val backstageRequest =
+        remember(context) {
+            ImageRequest.Builder(context)
+                .data(R.drawable.hard_rock_backstage)
+                .allowHardware(true)
+                .crossfade(false)
+                .build()
+        }
     BoxWithConstraints(modifier.background(RecordBlack)) {
-        Image(
-            painterResource(R.drawable.hard_rock_backstage),
+        AsyncImage(
+            model = backstageRequest,
             contentDescription = null,
             contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().clipToBounds(),
         )
         if (maxWidth > maxHeight) {
             Row(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 14.dp)) {
@@ -175,19 +185,17 @@ private fun SleeveNotes(
                 letterSpacing = 2.sp,
                 modifier = Modifier.padding(vertical = 8.dp),
             )
-            key(entry?.vinylGame?.id) {
-                GameDescriptionText(
-                    description?.takeIf {
-                        it.isNotBlank()
-                    } ?: "Selecione um jogo no vinil para explorar a coleção. " +
-                        "As informações disponíveis aparecem neste encarte.",
-                    color = SleeveCream.copy(alpha = 0.88f),
-                    fontSize = 13.sp,
-                    lineHeight = 19.sp,
-                    modifier = Modifier.weight(1f),
-                    visibleLines = 20,
-                )
-            }
+            GameDescriptionText(
+                description?.takeIf {
+                    it.isNotBlank()
+                } ?: "Selecione um jogo no vinil para explorar a coleção. " +
+                    "As informações disponíveis aparecem neste encarte.",
+                color = SleeveCream.copy(alpha = 0.88f),
+                fontSize = 13.sp,
+                lineHeight = 19.sp,
+                modifier = Modifier.weight(1f),
+                visibleLines = 20,
+            )
             Text(
                 "← → TROCAR FAIXA    •    A ABRIR",
                 color = SleeveCream,
@@ -244,37 +252,58 @@ private fun RecordSelector(
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             val diameter = minOf(maxWidth, maxHeight)
             Box(Modifier.size(diameter), contentAlignment = Alignment.Center) {
-                Canvas(Modifier.fillMaxSize().graphicsLayer { rotationZ = rotation.value }) {
-                    val r = size.minDimension * 0.48f
-                    drawCircle(Color(0xFF020205), r)
-                    drawCircle(Color(0xFF42414B), r, style = Stroke(2.dp.toPx()))
-                    for (groove in 0..34) {
-                        drawCircle(
-                            if (groove % 4 == 0) Color(0xFF32313A) else Color(0xFF1C1B24),
-                            r * (0.40f + groove * 0.0165f),
-                            style = Stroke(0.65.dp.toPx()),
-                        )
-                    }
-                    drawArc(
-                        Color(0xFF8B8196).copy(alpha = 0.20f),
-                        215f,
-                        24f,
-                        false,
-                        Offset(center.x - r * 0.94f, center.y - r * 0.94f),
-                        Size(r * 1.88f, r * 1.88f),
-                        style = Stroke(r * 0.29f),
-                    )
-                    drawArc(
-                        StageAmber.copy(alpha = 0.12f),
-                        35f,
-                        18f,
-                        false,
-                        Offset(center.x - r * 0.94f, center.y - r * 0.94f),
-                        Size(r * 1.88f, r * 1.88f),
-                        style = Stroke(r * 0.29f),
-                    )
-                    drawCircle(ScarfRed, r * 0.38f)
-                }
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { rotationZ = rotation.value }
+                        .drawWithCache {
+                            val r = size.minDimension * 0.48f
+                            val vinylBg = Color(0xFF020205)
+                            val rimColor = Color(0xFF42414B)
+                            val grooveMajor = Color(0xFF32313A)
+                            val grooveMinor = Color(0xFF1C1B24)
+                            val arc1Color = Color(0xFF8B8196).copy(alpha = 0.20f)
+                            val arc2Color = StageAmber.copy(alpha = 0.12f)
+                            val rimStroke = Stroke(2.dp.toPx())
+                            val grooveStroke = Stroke(0.65.dp.toPx())
+                            val arcStroke = Stroke(r * 0.29f)
+                            val centerOffset = Offset(size.width * 0.5f, size.height * 0.5f)
+                            val arcTopLeft = Offset(centerOffset.x - r * 0.94f, centerOffset.y - r * 0.94f)
+                            val arcSize = Size(r * 1.88f, r * 1.88f)
+                            val grooveRadii = FloatArray(35) { groove -> r * (0.40f + groove * 0.0165f) }
+                            val labelRadius = r * 0.38f
+                            onDrawBehind {
+                                drawCircle(vinylBg, r)
+                                drawCircle(rimColor, r, style = rimStroke)
+                                for (groove in grooveRadii.indices) {
+                                    drawCircle(
+                                        if (groove % 4 == 0) grooveMajor else grooveMinor,
+                                        grooveRadii[groove],
+                                        style = grooveStroke,
+                                    )
+                                }
+                                drawArc(
+                                    arc1Color,
+                                    215f,
+                                    24f,
+                                    false,
+                                    arcTopLeft,
+                                    arcSize,
+                                    style = arcStroke,
+                                )
+                                drawArc(
+                                    arc2Color,
+                                    35f,
+                                    18f,
+                                    false,
+                                    arcTopLeft,
+                                    arcSize,
+                                    style = arcStroke,
+                                )
+                                drawCircle(ScarfRed, labelRadius)
+                            }
+                        },
+                )
                 games.getOrNull(index)?.let { entry ->
                     Column(
                         Modifier.size(diameter * 0.34f).clip(CircleShape).background(SleeveCream).clickable {

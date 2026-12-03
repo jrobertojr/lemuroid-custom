@@ -16,7 +16,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -53,7 +52,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.CornerRadius
@@ -438,12 +437,15 @@ private fun LocadoraLeftDetailsStage(
                 ) { (url, _) ->
                     when {
                         !url.isNullOrBlank() && !mediaFailed -> {
-                            AsyncImage(
-                                model =
+                            val imageRequest =
+                                remember(context, url) {
                                     ImageRequest.Builder(context)
                                         .data(url)
                                         .crossfade(false)
-                                        .build(),
+                                        .build()
+                                }
+                            AsyncImage(
+                                model = imageRequest,
                                 onError = { mediaFailed = true },
                                 contentDescription = entry?.shelfTitle,
                                 contentScale = ContentScale.Crop,
@@ -692,43 +694,48 @@ private fun LocadoraWoodenBookshelfStage(
                 ),
     ) {
         // Warm wood grain backboard
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            drawRect(
-                brush =
-                    Brush.verticalGradient(
-                        colors = listOf(Color(0xFF2A170D), ShelfWoodBack, Color(0xFF190D07)),
-                    ),
-            )
-            // Subtle vertical wood grain slats
-            val plankCount = 9
-            val plankWidth = w / plankCount
-            for (i in 1 until plankCount) {
-                val x = i * plankWidth
-                drawLine(
-                    color = Color(0x1C000000),
-                    start = Offset(x, 0f),
-                    end = Offset(x, h),
-                    strokeWidth = 2f,
-                )
-                drawLine(
-                    color = Color(0x10D9A066),
-                    start = Offset(x + 2f, 0f),
-                    end = Offset(x + 2f, h),
-                    strokeWidth = 1f,
-                )
-            }
-            // Warm top shelf spotlight glow
-            drawRect(
-                brush =
-                    Brush.radialGradient(
-                        colors = listOf(ShelfGold.copy(alpha = 0.14f), Color.Transparent),
-                        center = Offset(w * 0.5f, h * 0.08f),
-                        radius = w * 0.72f,
-                    ),
-            )
-        }
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .drawWithCache {
+                        val w = size.width
+                        val h = size.height
+                        val bgBrush =
+                            Brush.verticalGradient(
+                                colors = listOf(Color(0xFF2A170D), ShelfWoodBack, Color(0xFF190D07)),
+                            )
+                        val glowBrush =
+                            Brush.radialGradient(
+                                colors = listOf(ShelfGold.copy(alpha = 0.14f), Color.Transparent),
+                                center = Offset(w * 0.5f, h * 0.08f),
+                                radius = w * 0.72f,
+                            )
+                        val plankCount = 9
+                        val plankWidth = w / plankCount
+                        val plankXs = FloatArray(plankCount - 1) { idx -> (idx + 1) * plankWidth }
+                        val darkSlat = Color(0x1C000000)
+                        val lightSlat = Color(0x10D9A066)
+                        onDrawBehind {
+                            drawRect(brush = bgBrush)
+                            for (x in plankXs) {
+                                drawLine(
+                                    color = darkSlat,
+                                    start = Offset(x, 0f),
+                                    end = Offset(x, h),
+                                    strokeWidth = 2f,
+                                )
+                                drawLine(
+                                    color = lightSlat,
+                                    start = Offset(x + 2f, 0f),
+                                    end = Offset(x + 2f, h),
+                                    strokeWidth = 1f,
+                                )
+                            }
+                            drawRect(brush = glowBrush)
+                        }
+                    },
+        )
 
         // Left & Right 3D vertical wooden side planks
         Box(
@@ -825,10 +832,16 @@ private fun LocadoraWoodenBookshelfStage(
                             },
                         ) { rowIndex, rowGames ->
                             val baseIndex = rowIndex * SHELF_COLUMNS
+                            val selectedSlot =
+                                if (selectedIndex in baseIndex until baseIndex + SHELF_COLUMNS) {
+                                    selectedIndex - baseIndex
+                                } else {
+                                    -1
+                                }
                             WoodenShelfRow(
                                 rowGames = rowGames,
                                 baseIndex = baseIndex,
-                                selectedIndex = selectedIndex,
+                                selectedSlot = selectedSlot,
                                 fallbackSystemKey = fallbackSystemKey,
                                 onSelectIndex = onSelectIndex,
                             )
@@ -860,7 +873,7 @@ private fun LocadoraWoodenBookshelfStage(
 private fun WoodenShelfRow(
     rowGames: List<GroupedGameEntry>,
     baseIndex: Int,
-    selectedIndex: Int,
+    selectedSlot: Int,
     fallbackSystemKey: String,
     onSelectIndex: (Int) -> Unit,
 ) {
@@ -895,7 +908,7 @@ private fun WoodenShelfRow(
                     val item = rowGames.getOrNull(slot)
                     if (item != null) {
                         val globalIndex = baseIndex + slot
-                        val isSelected = globalIndex == selectedIndex
+                        val isSelected = slot == selectedSlot
                         val style =
                             remember(item.shelfGame.systemId, fallbackSystemKey) {
                                 resolveBoxStyle(item.shelfGame.systemId.ifBlank { fallbackSystemKey })
@@ -925,65 +938,58 @@ private fun WoodenShelfRow(
 private fun WoodenShelfPlank3D(
     modifier: Modifier = Modifier,
 ) {
-    Canvas(
-        modifier = modifier.height(26.dp),
-    ) {
-        val w = size.width
-        val topBevelH = 7.dp.toPx()
-        val frontFaceH = 11.dp.toPx()
-        val shadowH = size.height - topBevelH - frontFaceH
+    Box(
+        modifier =
+            modifier
+                .height(26.dp)
+                .drawWithCache {
+                    val w = size.width
+                    val topBevelH = 7.dp.toPx()
+                    val frontFaceH = 11.dp.toPx()
+                    val shadowH = size.height - topBevelH - frontFaceH
 
-        // Top receding horizontal shelf surface (lighter warm walnut)
-        val topPath =
-            Path().apply {
-                moveTo(4f, 0f)
-                lineTo(w - 4f, 0f)
-                lineTo(w, topBevelH)
-                lineTo(0f, topBevelH)
-                close()
-            }
-        drawPath(
-            path = topPath,
-            brush =
-                Brush.verticalGradient(
-                    colors = listOf(Color(0xFF3E2313), ShelfWoodLight, ShelfWoodHighlight),
-                    startY = 0f,
-                    endY = topBevelH,
-                ),
-        )
+                    val topPath =
+                        Path().apply {
+                            moveTo(4f, 0f)
+                            lineTo(w - 4f, 0f)
+                            lineTo(w, topBevelH)
+                            lineTo(0f, topBevelH)
+                            close()
+                        }
+                    val topBrush =
+                        Brush.verticalGradient(
+                            colors = listOf(Color(0xFF3E2313), ShelfWoodLight, ShelfWoodHighlight),
+                            startY = 0f,
+                            endY = topBevelH,
+                        )
+                    val frontBrush =
+                        Brush.verticalGradient(
+                            colors = listOf(ShelfWoodLight, ShelfWoodMid, Color(0xFF28150B)),
+                            startY = topBevelH,
+                            endY = topBevelH + frontFaceH,
+                        )
+                    val edgeColor = ShelfGoldSoft.copy(alpha = 0.25f)
+                    val shadowBrush =
+                        Brush.verticalGradient(
+                            colors = listOf(Color(0x99000000), Color.Transparent),
+                            startY = topBevelH + frontFaceH,
+                            endY = topBevelH + frontFaceH + shadowH,
+                        )
+                    val frontTopLeft = Offset(0f, topBevelH)
+                    val frontSize = Size(w, frontFaceH)
+                    val edgeStart = Offset(0f, topBevelH + 0.8f)
+                    val edgeEnd = Offset(w, topBevelH + 0.8f)
+                    val shadowTopLeft = Offset(0f, topBevelH + frontFaceH)
+                    val shadowSize = Size(w, shadowH)
 
-        // Front thick plank face
-        drawRect(
-            brush =
-                Brush.verticalGradient(
-                    colors = listOf(ShelfWoodLight, ShelfWoodMid, Color(0xFF28150B)),
-                    startY = topBevelH,
-                    endY = topBevelH + frontFaceH,
-                ),
-            topLeft = Offset(0f, topBevelH),
-            size = Size(w, frontFaceH),
-        )
-
-        // Specular wood edge highlight along the front lip
-        drawLine(
-            color = ShelfGoldSoft.copy(alpha = 0.25f),
-            start = Offset(0f, topBevelH + 0.8f),
-            end = Offset(w, topBevelH + 0.8f),
-            strokeWidth = 1.4f,
-        )
-
-        // Cast drop shadow onto the shelf cubby underneath
-        drawRect(
-            brush =
-                Brush.verticalGradient(
-                    colors = listOf(Color(0x99000000), Color.Transparent),
-                    startY = topBevelH + frontFaceH,
-                    endY = topBevelH + frontFaceH + shadowH,
-                ),
-            topLeft = Offset(0f, topBevelH + frontFaceH),
-            size = Size(w, shadowH),
-        )
-    }
+                    onDrawBehind {
+                        drawPath(path = topPath, brush = topBrush)
+                        drawRect(brush = frontBrush, topLeft = frontTopLeft, size = frontSize)
+                        drawLine(color = edgeColor, start = edgeStart, end = edgeEnd, strokeWidth = 1.4f)
+                        drawRect(brush = shadowBrush, topLeft = shadowTopLeft, size = shadowSize)
+                    }
+                },
+    )
 }
 
 @Composable
@@ -994,9 +1000,10 @@ private fun GameBoxSpineSlot(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val motion = LocalFrontendMotion.current
     val slotPullAlpha by animateFloatAsState(
         targetValue = if (isSelected) 0.26f else 1f,
-        animationSpec = tween(durationMillis = 220),
+        animationSpec = tween(durationMillis = motion.focusMillis),
         label = "spinePullAlpha",
     )
     val spineHeight =
@@ -1047,27 +1054,73 @@ private fun GameBoxSpineSlot(
                     .graphicsLayer { alpha = slotPullAlpha }
                     .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp))
                     .background(boxStyle.spinePrimaryColor)
-                    .drawBehind {
-                        drawSpinePattern(boxStyle)
-                        // Realistic 3D cylindrical spine bevel shading (left highlight, right shadow)
-                        drawRect(
-                            brush =
-                                Brush.horizontalGradient(
-                                    colors =
-                                        listOf(
-                                            Color.White.copy(alpha = 0.22f),
-                                            Color.Transparent,
-                                            Color.Transparent,
-                                            Color.Black.copy(alpha = 0.42f),
-                                        ),
-                                ),
-                        )
-                        // Subtle top thickness edge
-                        drawRect(
-                            color = Color.White.copy(alpha = 0.16f),
-                            topLeft = Offset.Zero,
-                            size = Size(size.width, 2.5f),
-                        )
+                    .drawWithCache {
+                        val bevelBrush =
+                            Brush.horizontalGradient(
+                                colors =
+                                    listOf(
+                                        Color.White.copy(alpha = 0.22f),
+                                        Color.Transparent,
+                                        Color.Transparent,
+                                        Color.Black.copy(alpha = 0.42f),
+                                    ),
+                            )
+                        val topEdgeColor = Color.White.copy(alpha = 0.16f)
+                        val topEdgeSize = Size(size.width, 2.5f)
+                        val arcadeBrush =
+                            if (boxStyle.patternType == BoxPatternType.ARCADE_NEON) {
+                                Brush.verticalGradient(
+                                    colors = listOf(Color(0xFFFF1744), Color(0xFFFF9100), Color(0xFF00E5FF)),
+                                )
+                            } else {
+                                null
+                            }
+                        val gridColor = boxStyle.spineAccentColor.copy(alpha = 0.28f)
+                        val gridStep = 7.dp.toPx()
+                        val nesStripeColor = Color(0xFFCFD8DC).copy(alpha = 0.35f)
+                        val nesStripeTopLeft = Offset(size.width * 0.14f, 0f)
+                        val nesStripeSize = Size(3.dp.toPx(), size.height)
+                        val sealColor = ShelfGold.copy(alpha = 0.75f)
+                        val sealRadius = 3.5.dp.toPx()
+                        val sealCenter = Offset(size.width * 0.5f, size.height - 14.dp.toPx())
+                        val psxLeftColor = Color.White.copy(alpha = 0.38f)
+                        val psxRightColor = Color.White.copy(alpha = 0.22f)
+                        val arcadeTopLeft = Offset(size.width - 4.dp.toPx(), 0f)
+                        val arcadeSize = Size(3.dp.toPx(), size.height)
+                        onDrawBehind {
+                            when (boxStyle.patternType) {
+                                BoxPatternType.SEGA_GRID -> {
+                                    var y = 0f
+                                    while (y < size.height) {
+                                        drawLine(gridColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
+                                        y += gridStep
+                                    }
+                                    var x = 0f
+                                    while (x < size.width) {
+                                        drawLine(gridColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
+                                        x += gridStep
+                                    }
+                                }
+                                BoxPatternType.NES_SILVER_STRIPE -> {
+                                    drawRect(color = nesStripeColor, topLeft = nesStripeTopLeft, size = nesStripeSize)
+                                }
+                                BoxPatternType.NINTENDO_RED_GOLD -> {
+                                    drawCircle(color = sealColor, radius = sealRadius, center = sealCenter)
+                                }
+                                BoxPatternType.PSX_JEWEL -> {
+                                    drawLine(psxLeftColor, Offset(1.5f, 0f), Offset(1.5f, size.height), strokeWidth = 2f)
+                                    drawLine(psxRightColor, Offset(size.width - 1.5f, 0f), Offset(size.width - 1.5f, size.height), strokeWidth = 1.5f)
+                                }
+                                BoxPatternType.ARCADE_NEON -> {
+                                    if (arcadeBrush != null) {
+                                        drawRect(brush = arcadeBrush, topLeft = arcadeTopLeft, size = arcadeSize)
+                                    }
+                                }
+                                else -> Unit
+                            }
+                            drawRect(brush = bevelBrush)
+                            drawRect(color = topEdgeColor, topLeft = Offset.Zero, size = topEdgeSize)
+                        }
                     },
         ) {
             Column(
@@ -1130,76 +1183,6 @@ private fun GameBoxSpineSlot(
                 )
             }
         }
-    }
-}
-
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawSpinePattern(
-    boxStyle: ConsoleBoxStyle,
-) {
-    when (boxStyle.patternType) {
-        BoxPatternType.SEGA_GRID -> {
-            // Iconic Sega blue/red grid pattern on spine
-            val gridColor = boxStyle.spineAccentColor.copy(alpha = 0.28f)
-            val step = 7.dp.toPx()
-            var y = 0f
-            while (y < size.height) {
-                drawLine(gridColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
-                y += step
-            }
-            var x = 0f
-            while (x < size.width) {
-                drawLine(gridColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
-                x += step
-            }
-        }
-
-        BoxPatternType.NES_SILVER_STRIPE -> {
-            // Classic NES vertical silver stripe
-            drawRect(
-                color = Color(0xFFCFD8DC).copy(alpha = 0.35f),
-                topLeft = Offset(size.width * 0.14f, 0f),
-                size = Size(3.dp.toPx(), size.height),
-            )
-        }
-
-        BoxPatternType.NINTENDO_RED_GOLD -> {
-            // Gold Nintendo seal dot near bottom
-            drawCircle(
-                color = ShelfGold.copy(alpha = 0.75f),
-                radius = 3.5.dp.toPx(),
-                center = Offset(size.width * 0.5f, size.height - 14.dp.toPx()),
-            )
-        }
-
-        BoxPatternType.PSX_JEWEL -> {
-            // Translucent acrylic jewel edge highlights
-            drawLine(
-                color = Color.White.copy(alpha = 0.38f),
-                start = Offset(1.5f, 0f),
-                end = Offset(1.5f, size.height),
-                strokeWidth = 2f,
-            )
-            drawLine(
-                color = Color.White.copy(alpha = 0.22f),
-                start = Offset(size.width - 1.5f, 0f),
-                end = Offset(size.width - 1.5f, size.height),
-                strokeWidth = 1.5f,
-            )
-        }
-
-        BoxPatternType.ARCADE_NEON -> {
-            // Bright vertical neon collector stripe
-            drawRect(
-                brush =
-                    Brush.verticalGradient(
-                        colors = listOf(Color(0xFFFF1744), Color(0xFFFF9100), Color(0xFF00E5FF)),
-                    ),
-                topLeft = Offset(size.width - 4.dp.toPx(), 0f),
-                size = Size(3.dp.toPx(), size.height),
-            )
-        }
-
-        else -> Unit
     }
 }
 
@@ -1425,20 +1408,27 @@ private fun AuthenticFrontGameBox3D(
                     contentAlignment = Alignment.Center,
                 ) {
                     if (boxStyle.patternType == BoxPatternType.SEGA_GRID) {
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            val gridColor = boxStyle.spineAccentColor.copy(alpha = 0.22f)
-                            val step = 12.dp.toPx()
-                            var x = 0f
-                            while (x < size.width) {
-                                drawLine(gridColor, Offset(x, 0f), Offset(x, size.height), 1f)
-                                x += step
-                            }
-                            var y = 0f
-                            while (y < size.height) {
-                                drawLine(gridColor, Offset(0f, y), Offset(size.width, y), 1f)
-                                y += step
-                            }
-                        }
+                        Box(
+                            modifier =
+                                Modifier
+                                    .fillMaxSize()
+                                    .drawWithCache {
+                                        val gridColor = boxStyle.spineAccentColor.copy(alpha = 0.22f)
+                                        val step = 12.dp.toPx()
+                                        onDrawBehind {
+                                            var x = 0f
+                                            while (x < size.width) {
+                                                drawLine(gridColor, Offset(x, 0f), Offset(x, size.height), 1f)
+                                                x += step
+                                            }
+                                            var y = 0f
+                                            while (y < size.height) {
+                                                drawLine(gridColor, Offset(0f, y), Offset(size.width, y), 1f)
+                                                y += step
+                                            }
+                                        }
+                                    },
+                        )
                     }
 
                     LemuroidGameImage(
@@ -1451,49 +1441,51 @@ private fun AuthenticFrontGameBox3D(
 
             // Nintendo Gold Seal of Quality accent on SNES / N64 boxes
             if (boxStyle.patternType == BoxPatternType.NINTENDO_RED_GOLD) {
-                Canvas(
+                Box(
                     modifier =
                         Modifier
                             .align(Alignment.BottomEnd)
                             .padding(8.dp)
-                            .size(width = 24.dp, height = 16.dp),
-                ) {
-                    drawRoundRect(
-                        color = ShelfGold,
-                        cornerRadius = CornerRadius(size.height / 2f, size.height / 2f),
-                    )
-                    drawRoundRect(
-                        color = Color(0xFF5D3A00),
-                        topLeft = Offset(2f, 2f),
-                        size = Size(size.width - 4f, size.height - 4f),
-                        cornerRadius = CornerRadius(size.height / 2f, size.height / 2f),
-                    )
-                    drawRoundRect(
-                        color = ShelfGoldSoft,
-                        topLeft = Offset(4f, 4f),
-                        size = Size(size.width - 8f, size.height - 8f),
-                        cornerRadius = CornerRadius(size.height / 2f, size.height / 2f),
-                    )
-                }
+                            .size(width = 24.dp, height = 16.dp)
+                            .drawWithCache {
+                                val r = CornerRadius(size.height / 2f, size.height / 2f)
+                                val innerColor = Color(0xFF5D3A00)
+                                val midTopLeft = Offset(2f, 2f)
+                                val midSize = Size(size.width - 4f, size.height - 4f)
+                                val inTopLeft = Offset(4f, 4f)
+                                val inSize = Size(size.width - 8f, size.height - 8f)
+                                onDrawBehind {
+                                    drawRoundRect(color = ShelfGold, cornerRadius = r)
+                                    drawRoundRect(color = innerColor, topLeft = midTopLeft, size = midSize, cornerRadius = r)
+                                    drawRoundRect(color = ShelfGoldSoft, topLeft = inTopLeft, size = inSize, cornerRadius = r)
+                                }
+                            },
+                )
             }
 
             // Realistic glossy plastic / cardboard diagonal light sheen
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                drawRect(
-                    brush =
-                        Brush.linearGradient(
-                            colors =
-                                listOf(
-                                    Color.White.copy(alpha = 0.16f),
-                                    Color.Transparent,
-                                    Color.Transparent,
-                                    Color.Black.copy(alpha = 0.18f),
-                                ),
-                            start = Offset.Zero,
-                            end = Offset(size.width, size.height),
-                        ),
-                )
-            }
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .drawWithCache {
+                            val sheenBrush =
+                                Brush.linearGradient(
+                                    colors =
+                                        listOf(
+                                            Color.White.copy(alpha = 0.16f),
+                                            Color.Transparent,
+                                            Color.Transparent,
+                                            Color.Black.copy(alpha = 0.18f),
+                                        ),
+                                    start = Offset.Zero,
+                                    end = Offset(size.width, size.height),
+                                )
+                            onDrawBehind {
+                                drawRect(brush = sheenBrush)
+                            }
+                        },
+            )
         }
     }
 }

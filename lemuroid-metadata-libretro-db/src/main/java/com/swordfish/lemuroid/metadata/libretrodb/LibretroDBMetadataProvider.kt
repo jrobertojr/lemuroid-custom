@@ -1,6 +1,5 @@
 package com.swordfish.lemuroid.metadata.libretrodb
 
-import com.swordfish.lemuroid.common.kotlin.filterNullable
 import com.swordfish.lemuroid.lib.library.GameSystem
 import com.swordfish.lemuroid.lib.library.SystemID
 import com.swordfish.lemuroid.lib.library.metadata.GameMetadata
@@ -21,6 +20,7 @@ class LibretroDBMetadataProvider(private val ovgdbManager: LibretroDBManager) :
         private val VERSION_SUFFIX = Regex("\\s+v\\d+(?:\\.\\d+)*$", RegexOption.IGNORE_CASE)
         private val LEADING_ARTICLE = Regex("^(?:The|A|An)\\s+", RegexOption.IGNORE_CASE)
         private val TRAILING_ARTICLE = Regex(",\\s*(?:The|A|An)\\b", RegexOption.IGNORE_CASE)
+        private val NON_ALNUM_REGEX = Regex("[^a-z0-9]+")
         private val EXTRA_TAG_WORDS = setOf("ultimate", "pt", "br", "unl", "hack", "remastered")
         private val STOP_WORDS = setOf("the", "and", "for", "of")
         private val TOKEN_NORMALIZATIONS =
@@ -83,8 +83,7 @@ class LibretroDBMetadataProvider(private val ovgdbManager: LibretroDBManager) :
                 } else {
                     findByCRC(storageFile, db)
                         ?: findBySerial(storageFile, db)
-                        ?: findByFilename(db, storageFile)
-                        ?: findByPathAndFilename(db, storageFile)
+                        ?: findByFilenameOrPath(db, storageFile)
                         ?: findByUniqueExtension(db, storageFile)
                         ?: findByKnownSystem(db, storageFile)
                         ?: findByPathAndSupportedExtension(db, storageFile)
@@ -110,23 +109,19 @@ class LibretroDBMetadataProvider(private val ovgdbManager: LibretroDBManager) :
         )
     }
 
-    private suspend fun findByFilename(
+    private suspend fun findByFilenameOrPath(
         db: LibretroDatabase,
         file: StorageFile,
     ): GameMetadata? {
-        return db.gameDao().findByFileName(file.name)
-            .filterNullable { extractGameSystem(it).scanOptions.scanByFilename }
-            ?.let { convertToGameMetadata(it) }
-    }
-
-    private suspend fun findByPathAndFilename(
-        db: LibretroDatabase,
-        file: StorageFile,
-    ): GameMetadata? {
-        return db.gameDao().findByFileName(file.name)
-            .filterNullable { extractGameSystem(it).scanOptions.scanByPathAndFilename }
-            .filterNullable { parentContainsSystem(file.path, extractGameSystem(it).id.dbname) }
-            ?.let { convertToGameMetadata(it) }
+        val rom = db.gameDao().findByFileName(file.name) ?: return null
+        val system = extractGameSystem(rom)
+        if (system.scanOptions.scanByFilename) {
+            return convertToGameMetadata(rom)
+        }
+        if (system.scanOptions.scanByPathAndFilename && parentContainsSystem(file.path, system.id.dbname)) {
+            return convertToGameMetadata(rom)
+        }
+        return null
     }
 
     private suspend fun findByPathAndSupportedExtension(
@@ -289,7 +284,7 @@ class LibretroDBMetadataProvider(private val ovgdbManager: LibretroDBManager) :
     private fun tokenizeTitle(title: String): List<String> {
         return title
             .lowercase(Locale.ROOT)
-            .split(Regex("[^a-z0-9]+"))
+            .split(NON_ALNUM_REGEX)
             .map { TOKEN_NORMALIZATIONS[it] ?: it }
             .filter {
                 (it.length >= 2 || (it.isNotEmpty() && it.all { ch -> ch.isDigit() })) &&

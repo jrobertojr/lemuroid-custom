@@ -13,7 +13,9 @@ import com.swordfish.lemuroid.common.displayToast
 import com.swordfish.lemuroid.lib.library.covers.CustomCoverManager
 import com.swordfish.lemuroid.lib.library.db.RetrogradeDatabase
 import com.swordfish.lemuroid.lib.library.db.entity.Game
-import kotlinx.coroutines.GlobalScope
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 class GameInteractor(
@@ -24,6 +26,10 @@ class GameInteractor(
     private val gameLauncher: GameLauncher,
     private val customCoverManager: CustomCoverManager,
 ) {
+    companion object {
+        private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    }
+
     fun onGamePreferences(game: Game) {
         if (ensureNotBusy()) com.swordfish.lemuroid.app.shared.gamepreferences.GamePreferencesActivity.open(activity.activity(), game)
     }
@@ -63,14 +69,16 @@ class GameInteractor(
         game: Game,
         isFavorite: Boolean,
     ) {
-        GlobalScope.launch {
-            retrogradeDb.gameDao().update(game.copy(isFavorite = isFavorite))
+        val db = retrogradeDb
+        ioScope.launch {
+            db.gameDao().update(game.copy(isFavorite = isFavorite))
         }
     }
 
     fun onCreateShortcut(game: Game) {
-        GlobalScope.launch {
-            shortcutsGenerator.pinShortcutForGame(game)
+        val shortcuts = shortcutsGenerator
+        ioScope.launch {
+            shortcuts.pinShortcutForGame(game)
         }
     }
 
@@ -79,14 +87,16 @@ class GameInteractor(
     }
 
     fun onSetCustomName(game: Game, customName: String) {
-        GlobalScope.launch {
-            retrogradeDb.gameDao().update(game.copy(customName = customName))
+        val db = retrogradeDb
+        ioScope.launch {
+            db.gameDao().update(game.copy(customName = customName))
         }
     }
 
     fun onClearCustomName(game: Game) {
-        GlobalScope.launch {
-            retrogradeDb.gameDao().update(game.copy(customName = null))
+        val db = retrogradeDb
+        ioScope.launch {
+            db.gameDao().update(game.copy(customName = null))
         }
     }
 
@@ -96,9 +106,11 @@ class GameInteractor(
      * app restarts regardless of where the user picked the file from.
      */
     fun onSetCustomCoverUri(game: Game, sourceUri: String) {
-        GlobalScope.launch {
-            val localUri = customCoverManager.importCover(game.id, Uri.parse(sourceUri))
-            retrogradeDb.gameDao().update(game.copy(customCoverUri = localUri))
+        val db = retrogradeDb
+        val covers = customCoverManager
+        ioScope.launch {
+            val localUri = covers.importCover(game.id, Uri.parse(sourceUri))
+            db.gameDao().update(game.copy(customCoverUri = localUri))
         }
     }
 
@@ -107,9 +119,11 @@ class GameInteractor(
      * clears the database field.
      */
     fun onClearCustomCoverUri(game: Game) {
-        GlobalScope.launch {
-            customCoverManager.deleteCover(game.id)
-            retrogradeDb.gameDao().update(game.copy(customCoverUri = null))
+        val db = retrogradeDb
+        val covers = customCoverManager
+        ioScope.launch {
+            covers.deleteCover(game.id)
+            db.gameDao().update(game.copy(customCoverUri = null))
         }
     }
 

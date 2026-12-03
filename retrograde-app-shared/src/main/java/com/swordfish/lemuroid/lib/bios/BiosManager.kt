@@ -23,6 +23,16 @@ import java.util.Locale
 class BiosManager(private val directoriesManager: DirectoriesManager) {
     private val crcLookup = SUPPORTED_BIOS.associateByNotNull { it.externalCRC32 }
     private val nameLookup = SUPPORTED_BIOS.associateByNotNull { it.externalName }
+    private val arcadeBiosSyncLock = Any()
+
+    @Volatile
+    private var lastSyncedArcadeBiosKey: Pair<String, Int>? = null
+
+    fun invalidateArcadeBiosSyncCache() {
+        synchronized(arcadeBiosSyncLock) {
+            lastSyncedArcadeBiosKey = null
+        }
+    }
 
     fun getMissingBiosFiles(
         coreConfig: SystemCoreConfig,
@@ -81,18 +91,20 @@ class BiosManager(private val directoriesManager: DirectoriesManager) {
         inputStream: InputStream,
         timestampMs: Long,
     ): Boolean {
-        val bios = findByCRC(storageFile) ?: findByName(storageFile) ?: return false
+        return inputStream.use { stream ->
+            val bios = findByCRC(storageFile) ?: findByName(storageFile) ?: return@use false
 
-        Timber.i("Importing bios file: $bios")
+            Timber.i("Importing bios file: $bios")
 
-        val biosFile = File(directoriesManager.getSystemDirectory(), bios.libretroFileName)
-        if (biosFile.exists() && biosFile.setLastModified(normalizeTimestamp(timestampMs))) {
-            Timber.d("Bios file already present. Updated last modification date.")
-        } else {
-            Timber.d("Bios file not available. Copying new file.")
-            inputStream.writeToFile(biosFile)
+            val biosFile = File(directoriesManager.getSystemDirectory(), bios.libretroFileName)
+            if (biosFile.exists() && biosFile.setLastModified(normalizeTimestamp(timestampMs))) {
+                Timber.d("Bios file already present. Updated last modification date.")
+            } else {
+                Timber.d("Bios file not available. Copying new file.")
+                stream.writeToFile(biosFile)
+            }
+            true
         }
-        return true
     }
 
     private fun findByCRC(storageFile: StorageFile): Bios? {
@@ -131,13 +143,32 @@ class BiosManager(private val directoriesManager: DirectoriesManager) {
         withContext(Dispatchers.IO) {
             val treeUri = getCustomBiosFolderUri(context) ?: return@withContext
             val systemDir = directoriesManager.getSystemDirectory()
-            val targetByLowerName =
-                ARCADE_BIOS_FILES
-                    .filter { !File(systemDir, it).exists() }
-                    .associateBy { it.lowercase(Locale.ROOT) }
+            val missingFiles = ArrayList<String>()
+            var existingFilesHash = 1
+            for (fileName in ARCADE_BIOS_FILES) {
+                val exists = File(systemDir, fileName).exists()
+                existingFilesHash = 31 * existingFilesHash + if (exists) 1 else 0
+                if (!exists) {
+                    missingFiles.add(fileName)
+                }
+            }
 
-            if (targetByLowerName.isEmpty()) return@withContext
+            if (missingFiles.isEmpty()) return@withContext
+
+            val uriString = treeUri.toString()
+            val cacheKey = uriString to existingFilesHash
+            if (lastSyncedArcadeBiosKey == cacheKey) return@withContext
+
+            val targetByLowerName = missingFiles.associateBy { it.lowercase(Locale.ROOT) }
             copyMatchingBiosFromSafTree(context, treeUri, targetByLowerName)
+
+            var updatedHash = 1
+            for (fileName in ARCADE_BIOS_FILES) {
+                updatedHash = 31 * updatedHash + if (File(systemDir, fileName).exists()) 1 else 0
+            }
+            synchronized(arcadeBiosSyncLock) {
+                lastSyncedArcadeBiosKey = uriString to updatedHash
+            }
         }
 
     private fun getCustomBiosFolderUri(context: Context): Uri? {
