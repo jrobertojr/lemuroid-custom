@@ -5,6 +5,7 @@
 
 import {
   ALL_SYSTEMS,
+  PUBLIC_ARCHIVE_SOURCES,
   isMameConsole,
   getSystemMeta,
   getRepoConfigSafe,
@@ -168,7 +169,10 @@ export async function loadConsoles() {
       if (["ia-psp-cso", "ia-psp-psn"].some((id) => builtIns[id] !== false)) {
         activeSystems.add("psp");
       }
-      if (["ia-ps1-rip-chd-ck", "ia-ps1-arquivista"].some((id) => builtIns[id] !== false)) activeSystems.add("psx");
+      if (builtIns["ia-ps1-rip-chd-ck"] !== false) activeSystems.add("psx");
+      for (const source of PUBLIC_ARCHIVE_SOURCES) {
+        if (builtIns[source.id] !== false) activeSystems.add(source.systemId);
+      }
       if (builtIns["libretro-buildbot"] !== false) {
         ["nes", "snes", "gb", "gbc", "gba", "megadrive", "atari2600", "atari7800", "lynx", "pce", "dos"].forEach((s) =>
           activeSystems.add(s)

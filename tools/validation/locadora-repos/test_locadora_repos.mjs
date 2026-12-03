@@ -102,6 +102,7 @@ const {
 const {
   ALL_SYSTEMS,
   BUILTIN_SOURCES,
+  PUBLIC_ARCHIVE_SOURCES,
   getBuiltInSourceMeta,
   getRepoConfigSafe,
   nativeFetchJson,
@@ -120,6 +121,16 @@ const {
 const quietBuiltIns = { bundled: true, "homebrew-hub": false, "universal-db": false,
   "pspdev-homebrew": false, "ppsspp-store": false, "libretro-buildbot": false,
   "ia-psp-cso": false, "ia-psp-psn": false, "ia-psx-chd-usa": false, "ia-ps1-rip-chd-ck": false, "ia-ps1-arquivista": false, "ia-exodos": false,
+  "ia-gg-public": false,
+  "ia-segacd-chd": false,
+  "ia-ngp-public": false,
+  "ia-ngc-public": false,
+  "ia-ws-public": false,
+  "ia-wsc-public": false,
+  "ia-fbneo-parent": false,
+  "ia-mame2003plus-public": false,
+  "ia-ps1-chd-public": false,
+
   "ia-dos-shareware": false, "freedos-games": false, "pouet-dos": false };
 function deferred() { let resolve; const promise = new Promise((r) => { resolve = r; }); return {promise, resolve}; }
 function repoResponse(title, file = "demo.sfc", baseUrl = "https://roms.example/") {
@@ -812,28 +823,28 @@ describe("Locadora Multi-Repository & Catalog Test Suite", () => {
     assert.deepEqual(catalog.games.map(g => g._sourceId), ["ia-ps1-rip-chd-ck"]);
     assert.equal(catalog.games[0].url, "https://archive.org/download/ps1-rip-chd-ck/Nested/Public.chd");
     assert.equal(requests.length, 1);
-    assert.deepEqual(getBuiltInSourceMeta().filter(s => s.systems.includes("psx")).map(s => s.id), ["ia-ps1-rip-chd-ck", "ia-ps1-arquivista"]);
+    assert.deepEqual(getBuiltInSourceMeta().filter(s => s.systems.includes("psx")).map(s => s.id), ["ia-ps1-rip-chd-ck", "ia-ps1-chd-public"]);
     enabled = false;
     invalidateCatalogCache();
     assert.ok(!(await loadConsoles()).some(c => c.id === "psx"));
     assert.equal((await loadConsoleGames("psx")).games.length, 0);
   });
 
-  test("19. both PS1 collections retain distinct identities, restrictions and independent toggles", async () => {
+  test("19. public PS1 replacement retains distinct identities and independent toggles", async () => {
     let rip = true;
     nativeMocks.getRepoConfig = async () => ({enabledBuiltIns: {...quietBuiltIns, bundled: false,
-      "ia-ps1-rip-chd-ck": rip, "ia-ps1-arquivista": true}});
+      "ia-ps1-rip-chd-ck": rip, "ia-ps1-chd-public": true}});
     mockFetchRegistry.set("https://archive.org/metadata/ps1-rip-chd-ck", async () => ({ok:true,json:async()=>({files:[{name:"Shared (US).chd"}]})}));
-    mockFetchRegistry.set("https://archive.org/metadata/PS1_US_CHD_Arquivista", async () => ({ok:true,json:async()=>({metadata:{"access-restricted-item":"true"}, files:[{name:"Shared (US).chd",private:"true"}]})}));
+    mockFetchRegistry.set("https://archive.org/metadata/psx_chd_torrent_2_20220105", async () => ({ok:true,json:async()=>({files:[{name:"Shared (US).chd"},{name:"Private.chd",private:"true"}]})}));
     const catalog=await loadConsoleGames("psx");
     assert.equal(catalog.games.length,2);
     assert.notEqual(catalog.games[0]._key,catalog.games[1]._key);
     assert.equal(catalog.games[0]._downloadBlockedReason,undefined);
-    assert.match(catalog.games[1]._downloadBlockedReason,/acesso restrito/);
-    assert.equal(catalog.games[1].url,"https://archive.org/download/PS1_US_CHD_Arquivista/Shared%20(US).chd");
+    assert.equal(catalog.games[1]._downloadBlockedReason,undefined);
+    assert.equal(catalog.games[1].url,"https://archive.org/download/psx_chd_torrent_2_20220105/Shared%20(US).chd");
     rip=false;invalidateCatalogCache();
     assert.ok((await loadConsoles()).some(c=>c.id==="psx"));
-    assert.deepEqual((await loadConsoleGames("psx")).games.map(g=>g._sourceId),["ia-ps1-arquivista"]);
+    assert.deepEqual((await loadConsoleGames("psx")).games.map(g=>g._sourceId),["ia-ps1-chd-public"]);
   });
 
   test("20. eXoDOS lists only individual ZIPs under its exact subtree and keeps direct targets", async () => {
@@ -864,10 +875,54 @@ describe("Locadora Multi-Repository & Catalog Test Suite", () => {
       return {ok:true,body:JSON.stringify({files:[{name:args.url.endsWith("exov5_2")?"eXo/eXoDOS/Demo.zip":"Demo.chd"}],padding:" ".repeat(2*1024*1024)})};
     };
     await BUILTIN_SOURCES.find(s=>s.id==="ia-exodos").fetchGames("dos");
-    await BUILTIN_SOURCES.find(s=>s.id==="ia-ps1-arquivista").fetchGames("psx");
+    await BUILTIN_SOURCES.find(s=>s.id==="ia-ps1-chd-public").fetchGames("psx");
     assert.equal(calls[0].maxBytes,4*1024*1024);
     assert.equal(calls[1].maxBytes,2*1024*1024);
     assert.equal(calls[0].cacheTtlSec,3600);
+  });
+
+  test("22. public sources isolate each system, exact subtree, format and private files", async () => {
+    for (const source of PUBLIC_ARCHIVE_SOURCES) {
+      const file=source.prefix+"Demo & Game"+source.extension;
+      mockFetchRegistry.set("https://archive.org/metadata/"+source.identifier,async()=>({ok:true,json:async()=>({files:[
+        {name:file,size:"456"},{name:source.prefix+"Private"+source.extension,private:"true"},
+        {name:source.prefix+"../Escape"+source.extension},{name:source.prefix+"Manual.pdf"},
+        ...(source.prefix?[{name:"Elsewhere/Game"+source.extension}]:[]),
+      ]})}));
+      const builtin=BUILTIN_SOURCES.find(s=>s.id===source.id);
+      assert.deepEqual(builtin.systems,[source.systemId]);
+      assert.deepEqual(await builtin.fetchGames("not-this-system"),[]);
+      const games=await builtin.fetchGames(source.systemId);
+      assert.equal(games.length,1,source.id);
+      assert.equal(games[0].file,file);
+      assert.equal(games[0].size,456);
+      assert.equal(games[0]._downloadBlockedReason,undefined);
+      assert.equal(games[0].archiveIdentifier,undefined);
+      const target=await resolveDownloadTarget(source.systemId,games[0]);
+      assert.equal(target.filename,"Demo & Game"+source.extension);
+      assert.equal(target.url,"https://archive.org/download/"+source.identifier+"/"+file.split("/").map(encodeURIComponent).join("/"));
+    }
+  });
+
+  test("23. public collections disappear when the whole Archive item becomes restricted", async () => {
+    for (const source of PUBLIC_ARCHIVE_SOURCES) {
+      mockFetchRegistry.set("https://archive.org/metadata/"+source.identifier,async()=>({ok:true,json:async()=>({
+        metadata:{"access-restricted-item":"true"},files:[{name:source.prefix+"Blocked"+source.extension}],
+      })}));
+      assert.deepEqual(await BUILTIN_SOURCES.find(s=>s.id===source.id).fetchGames(source.systemId),[]);
+    }
+    assert.ok(!getBuiltInSourceMeta().some(s=>s.id==="ia-ps1-arquivista"));
+  });
+
+  test("24. each newly covered console is discovered only while its public source is enabled", async () => {
+    for (const source of PUBLIC_ARCHIVE_SOURCES) {
+      nativeMocks.getRepoConfig=async()=>({enabledBuiltIns:{...quietBuiltIns,bundled:false,[source.id]:true}});
+      invalidateCatalogCache();
+      assert.deepEqual((await loadConsoles()).map(c=>c.id),[source.systemId]);
+    }
+    nativeMocks.getRepoConfig=async()=>({enabledBuiltIns:{...quietBuiltIns,bundled:false,"ia-ps1-arquivista":true}});
+    invalidateCatalogCache();
+    assert.deepEqual(await loadConsoles(),[]);
   });
 
 });

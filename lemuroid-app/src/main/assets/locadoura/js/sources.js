@@ -112,8 +112,17 @@ const DEFAULT_REPO_CONFIG = {
     "ia-psp-psn": true,
     "ia-psx-chd-usa": false,
     "ia-ps1-rip-chd-ck": true,
-    "ia-ps1-arquivista": true,
+    "ia-ps1-arquivista": false,
     "ia-exodos": true,
+    "ia-gg-public": true,
+    "ia-segacd-chd": true,
+    "ia-ngp-public": true,
+    "ia-ngc-public": true,
+    "ia-ws-public": true,
+    "ia-wsc-public": true,
+    "ia-fbneo-parent": true,
+    "ia-mame2003plus-public": true,
+    "ia-ps1-chd-public": true,
     "libretro-buildbot": true,
     "ia-dos-shareware": true,
     "freedos-games": true,
@@ -644,6 +653,7 @@ async function fetchArchiveFiles(consoleId, systemId, identifier, extension, sou
     cacheTtlSec: 3600,
     maxBytes,
   });
+  if (!exposeRestricted && [true, 1, "true", "1"].includes(metadata?.metadata?.["access-restricted-item"])) return [];
   const files = Array.isArray(metadata?.files) ? metadata.files : [];
   return files.flatMap((entry) => {
     const filename = String(entry?.name || "");
@@ -673,6 +683,82 @@ async function fetchArchiveFiles(consoleId, systemId, identifier, extension, sou
     }];
   });
 }
+
+// Verified public individual-file collections. Restricted items are excluded at refresh.
+export const PUBLIC_ARCHIVE_SOURCES = [
+  {
+    "id": "ia-gg-public",
+    "systemId": "gg",
+    "name": "Game Gear ZIP",
+    "identifier": "sega-game-gear-romset-ultra-us",
+    "extension": ".zip",
+    "prefix": ""
+  },
+  {
+    "id": "ia-segacd-chd",
+    "systemId": "segacd",
+    "name": "Sega CD CHD",
+    "identifier": "sega-mega-sega-cd-redump-collection",
+    "extension": ".chd",
+    "prefix": ""
+  },
+  {
+    "id": "ia-ngp-public",
+    "systemId": "ngp",
+    "name": "Neo Geo Pocket",
+    "identifier": "CentralArquivista-NEOGEOPOCKET",
+    "extension": ".ngp",
+    "prefix": ""
+  },
+  {
+    "id": "ia-ngc-public",
+    "systemId": "ngc",
+    "name": "Neo Geo Pocket Color",
+    "identifier": "CentralArquivista-NEOGEO-POCKETCOLOR",
+    "extension": ".ngc",
+    "prefix": ""
+  },
+  {
+    "id": "ia-ws-public",
+    "systemId": "ws",
+    "name": "WonderSwan",
+    "identifier": "CentralArquivista-BandaiWonderSwan",
+    "extension": ".ws",
+    "prefix": ""
+  },
+  {
+    "id": "ia-wsc-public",
+    "systemId": "wsc",
+    "name": "WonderSwan Color ZIP",
+    "identifier": "ef_bandai_wonderswan_color_no-intro_2024-04-08",
+    "extension": ".zip",
+    "prefix": ""
+  },
+  {
+    "id": "ia-fbneo-parent",
+    "systemId": "fbneo",
+    "name": "FBNeo 1.0.0.3 Parent",
+    "identifier": "fbneo-parent",
+    "extension": ".zip",
+    "prefix": "fbneo_1_0_0_3_Parent/Parent games/"
+  },
+  {
+    "id": "ia-mame2003plus-public",
+    "systemId": "mame2003plus",
+    "name": "MAME 2003-Plus Non-Merged",
+    "identifier": "MAME_2003-Plus_Reference",
+    "extension": ".zip",
+    "prefix": "roms/"
+  },
+  {
+    "id": "ia-ps1-chd-public",
+    "systemId": "psx",
+    "name": "PS1 CHD Complementar",
+    "identifier": "psx_chd_torrent_2_20220105",
+    "extension": ".chd",
+    "prefix": ""
+  }
+];
 
 export const BUILTIN_SOURCES = [
   {
@@ -730,15 +816,6 @@ export const BUILTIN_SOURCES = [
     fetchGames: (consoleId) => fetchArchiveFiles(consoleId, "psx", "ps1-rip-chd-ck", ".chd", "ia-ps1-rip-chd-ck", "PS1 Rip CHD", "", true),
   },
   {
-    id: "ia-ps1-arquivista",
-    name: "PS1 Arquivista",
-    description: "Coleção PS1_US_CHD_Arquivista em CHD. Arquivos restritos são sinalizados antes do download.",
-    license: "Conforme cada item",
-    systems: ["psx"],
-    defaultEnabled: true,
-    fetchGames: (consoleId) => fetchArchiveFiles(consoleId, "psx", "PS1_US_CHD_Arquivista", ".chd", "ia-ps1-arquivista", "PS1 Arquivista", "", true),
-  },
-  {
     id: "ia-exodos",
     name: "eXoDOS v5.2",
     description: "Pacotes ZIP individuais da pasta eXo/eXoDOS de exov5_2. A compatibilidade de cada pacote depende de seu conteúdo.",
@@ -748,6 +825,17 @@ export const BUILTIN_SOURCES = [
     // Metadata currently exceeds 2 MiB; retain a bounded limit for this larger item only.
     fetchGames: (consoleId) => fetchArchiveFiles(consoleId, "dos", "exov5_2", ".zip", "ia-exodos", "eXoDOS v5.2", "eXo/eXoDOS/", true, 4 * 1024 * 1024),
   },
+  ...PUBLIC_ARCHIVE_SOURCES.map((source) => ({
+    id: source.id,
+    name: source.name,
+    description: source.systemId === "fbneo" || source.systemId === "mame2003plus"
+      ? `Arquivos individuais de ${source.identifier}. O ROMset deve corresponder à versão do núcleo escolhido.`
+      : `Arquivos individuais de ${source.identifier} no Internet Archive.`,
+    license: "Conforme cada item",
+    systems: [source.systemId],
+    defaultEnabled: true,
+    fetchGames: (consoleId) => fetchArchiveFiles(consoleId, source.systemId, source.identifier, source.extension, source.id, source.name, source.prefix),
+  })),
   {
     id: "libretro-buildbot",
     name: "Libretro Buildbot Content",
@@ -1399,7 +1487,7 @@ export async function fetchGamesFromExternalSources(consoleId, onUpdate = null) 
   for (const src of BUILTIN_SOURCES) {
     if (src.id === "bundled") continue;
     if (consoleId === "psp" && !["ia-psp-cso", "ia-psp-psn"].includes(src.id)) continue;
-    if (consoleId === "psx" && !["ia-ps1-rip-chd-ck", "ia-ps1-arquivista"].includes(src.id)) continue;
+    if (consoleId === "psx" && !["ia-ps1-rip-chd-ck", "ia-ps1-chd-public"].includes(src.id)) continue;
     if (config.enabledBuiltIns?.[src.id] === false) continue;
     if (Array.isArray(src.systems) && src.systems.includes(consoleId) && typeof src.fetchGames === "function") {
       tasks.push(src.fetchGames(consoleId));

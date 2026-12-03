@@ -10,8 +10,8 @@ plugins {
 
 android {
     defaultConfig {
-        versionCode = 266
-        versionName = "1.17.14" // Always remember to update Cores Tag!
+        versionCode = 267
+        versionName = "1.17.15" // Always remember to update Cores Tag!
         applicationId = "com.swordfish.lemuroid"
 
         // Optional device APK: avoid unused native ABIs on storage-limited TVs.
