@@ -110,7 +110,8 @@ const DEFAULT_REPO_CONFIG = {
     "ppsspp-store": false,
     "ia-psp-cso": true,
     "ia-psp-psn": true,
-    "ia-psx-chd-usa": true,
+    "ia-psx-chd-usa": false,
+    "ia-ps1-rip-chd-ck": true,
     "libretro-buildbot": true,
     "ia-dos-shareware": true,
     "freedos-games": true,
@@ -718,20 +719,20 @@ export const BUILTIN_SOURCES = [
     fetchGames: (consoleId) => fetchArchiveFiles(consoleId, "psp", "PSNCollectionByGhostware", ".iso", "ia-psp-psn", "PSP PSN"),
   },
   {
-    id: "ia-psx-chd-usa",
-    name: "PS1 CHD USA",
-    description: "Coleção chd_psx / CHD-PSX-USA. Arquivos restritos são identificados e não podem ser baixados pelo app.",
+    id: "ia-ps1-rip-chd-ck",
+    name: "PS1 Rip CHD",
+    description: "Coleção ps1-rip-chd-ck em arquivos CHD para PlayStation.",
     license: "Conforme cada item",
     systems: ["psx"],
     defaultEnabled: true,
-    fetchGames: (consoleId) => fetchArchiveFiles(consoleId, "psx", "chd_psx", ".chd", "ia-psx-chd-usa", "PS1 CHD USA", "CHD-PSX-USA/", true),
+    fetchGames: (consoleId) => fetchArchiveFiles(consoleId, "psx", "ps1-rip-chd-ck", ".chd", "ia-ps1-rip-chd-ck", "PS1 Rip CHD", "", true),
   },
   {
     id: "libretro-buildbot",
     name: "Libretro Buildbot Content",
     description: "Conteúdo livre, demos e ferramentas do repositório oficial Libretro.",
     license: "Public Domain / Open Source",
-    systems: ["nes", "snes", "gb", "gbc", "gba", "megadrive", "atari2600", "atari7800", "lynx", "psx", "pce", "dos"],
+    systems: ["nes", "snes", "gb", "gbc", "gba", "megadrive", "atari2600", "atari7800", "lynx", "pce", "dos"],
     defaultEnabled: true,
     fetchGames: fetchLibretroBuildbotGames,
   },
@@ -1377,6 +1378,7 @@ export async function fetchGamesFromExternalSources(consoleId, onUpdate = null) 
   for (const src of BUILTIN_SOURCES) {
     if (src.id === "bundled") continue;
     if (consoleId === "psp" && !["ia-psp-cso", "ia-psp-psn"].includes(src.id)) continue;
+    if (consoleId === "psx" && src.id !== "ia-ps1-rip-chd-ck") continue;
     if (config.enabledBuiltIns?.[src.id] === false) continue;
     if (Array.isArray(src.systems) && src.systems.includes(consoleId) && typeof src.fetchGames === "function") {
       tasks.push(src.fetchGames(consoleId));
@@ -1384,7 +1386,7 @@ export async function fetchGamesFromExternalSources(consoleId, onUpdate = null) 
   }
 
   // Custom sources
-  for (const custom of consoleId === "psp" ? [] : config.customSources || []) {
+  for (const custom of ["psp", "psx"].includes(consoleId) ? [] : config.customSources || []) {
     if (!custom || !custom.type || !custom.baseUrl) continue;
     if (custom.consoleId && custom.consoleId !== consoleId) continue;
 

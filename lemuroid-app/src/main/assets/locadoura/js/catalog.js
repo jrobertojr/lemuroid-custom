@@ -154,7 +154,7 @@ export async function loadConsoles() {
 
       const activeSystems = new Set();
       if (isBundledEnabled) {
-        for (const c of bundledList) if (c.id !== "psp") activeSystems.add(c.id);
+        for (const c of bundledList) if (!["psp", "psx"].includes(c.id)) activeSystems.add(c.id);
       }
 
       // Check which systems are activated by external built-ins or custom sources
@@ -168,9 +168,9 @@ export async function loadConsoles() {
       if (["ia-psp-cso", "ia-psp-psn"].some((id) => builtIns[id] !== false)) {
         activeSystems.add("psp");
       }
-      if (builtIns["ia-psx-chd-usa"] !== false) activeSystems.add("psx");
+      if (builtIns["ia-ps1-rip-chd-ck"] !== false) activeSystems.add("psx");
       if (builtIns["libretro-buildbot"] !== false) {
-        ["nes", "snes", "gb", "gbc", "gba", "megadrive", "atari2600", "atari7800", "lynx", "psx", "pce", "dos"].forEach((s) =>
+        ["nes", "snes", "gb", "gbc", "gba", "megadrive", "atari2600", "atari7800", "lynx", "pce", "dos"].forEach((s) =>
           activeSystems.add(s)
         );
       }
@@ -180,10 +180,10 @@ export async function loadConsoles() {
 
       for (const custom of config.customSources || []) {
         if (custom?.consoleId) {
-          if (custom.consoleId !== "psp") activeSystems.add(custom.consoleId);
+          if (!["psp", "psx"].includes(custom.consoleId)) activeSystems.add(custom.consoleId);
         } else if (custom?.type) {
           // If custom source has no specific consoleId, keep existing systems or add ALL_SYSTEMS
-          ALL_SYSTEMS.forEach((s) => { if (s.id !== "psp") activeSystems.add(s.id); });
+          ALL_SYSTEMS.forEach((s) => { if (!["psp", "psx"].includes(s.id)) activeSystems.add(s.id); });
         }
       }
 
@@ -259,7 +259,7 @@ export async function loadConsoleGames(consoleId) {
       const consoles = await loadConsoles();
       const meta = consoles.find((c) => c.id === consoleId) || getSystemMeta(consoleId) || null;
       const config = await getRepoConfigSafe();
-      const isBundledEnabled = consoleId !== "psp" && config.enabledBuiltIns?.bundled !== false;
+      const isBundledEnabled = !["psp", "psx"].includes(consoleId) && config.enabledBuiltIns?.bundled !== false;
 
       let bundledGames = [];
       let baseUrl = "";

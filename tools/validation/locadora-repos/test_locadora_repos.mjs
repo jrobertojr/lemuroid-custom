@@ -119,7 +119,7 @@ const {
 
 const quietBuiltIns = { bundled: true, "homebrew-hub": false, "universal-db": false,
   "pspdev-homebrew": false, "ppsspp-store": false, "libretro-buildbot": false,
-  "ia-psp-cso": false, "ia-psp-psn": false, "ia-psx-chd-usa": false,
+  "ia-psp-cso": false, "ia-psp-psn": false, "ia-psx-chd-usa": false, "ia-ps1-rip-chd-ck": false,
   "ia-dos-shareware": false, "freedos-games": false, "pouet-dos": false };
 function deferred() { let resolve; const promise = new Promise((r) => { resolve = r; }); return {promise, resolve}; }
 function repoResponse(title, file = "demo.sfc", baseUrl = "https://roms.example/") {
@@ -549,16 +549,16 @@ describe("Locadora Multi-Repository & Catalog Test Suite", () => {
     assert.equal(inferConsoleFromName("PlayStation Portable"), "psp");
     assert.equal(inferConsoleFromName("NES-Famicom"), "nes");
 
-    mockFetchRegistry.set("http://my-nas.lan/roms/PlayStation/HomebrewGame/", async () => ({
+    mockFetchRegistry.set("http://my-nas.lan/roms/NES/HomebrewGame/", async () => ({
       ok: true,
       status: 200,
-      text: async () => `<html><body><a href="hb_psx.chd">hb_psx.chd</a></body></html>`,
+      text: async () => `<html><body><a href="hb_nes.nes">hb_nes.nes</a></body></html>`,
     }));
-    mockFetchRegistry.set("http://my-nas.lan/roms/PlayStation/", async () => ({
+    mockFetchRegistry.set("http://my-nas.lan/roms/NES/", async () => ({
       ok: true,
       status: 200,
       text: async () =>
-        `<html><body><a href="HomebrewGame/">HomebrewGame/</a><a href="demo.chd">demo.chd</a></body></html>`,
+        `<html><body><a href="HomebrewGame/">HomebrewGame/</a><a href="demo.nes">demo.nes</a></body></html>`,
     }));
     mockFetchRegistry.set("http://my-nas.lan/roms/api/platforms", async () => ({
       ok: false,
@@ -594,12 +594,12 @@ describe("Locadora Multi-Repository & Catalog Test Suite", () => {
       apiConfig: {},
     });
 
-    const psxBundle = await loadConsoleGames("psx");
-    assert.equal(psxBundle.games.length, 2, "Should collect root + depth-2 subfolder CHD files");
-    assert.ok(psxBundle.games.some((g) => g.file === "demo.chd"));
+    const nesBundle = await loadConsoleGames("nes");
+    assert.equal(nesBundle.games.length, 2, "Should collect root + depth-2 subfolder NES files");
+    assert.ok(nesBundle.games.some((g) => g.file === "demo.nes"));
     assert.ok(
-      psxBundle.games.some(
-        (g) => g.file === "hb_psx.chd" && g.url === "http://my-nas.lan/roms/PlayStation/HomebrewGame/hb_psx.chd"
+      nesBundle.games.some(
+        (g) => g.file === "hb_nes.nes" && g.url === "http://my-nas.lan/roms/NES/HomebrewGame/hb_nes.nes"
       )
     );
   });
@@ -731,30 +731,30 @@ describe("Locadora Multi-Repository & Catalog Test Suite", () => {
     }
   });
 
-  test("15. PS1 CHD USA only lists the requested subtree and marks restricted files", async () => {
-    nativeMocks.getRepoConfig = async () => ({enabledBuiltIns: {...quietBuiltIns, bundled: false, "ia-psx-chd-usa": true}});
+  test("15. PS1 Rip CHD lists CHDs safely and marks restricted files", async () => {
+    nativeMocks.getRepoConfig = async () => ({enabledBuiltIns: {...quietBuiltIns, bundled: false, "ia-ps1-rip-chd-ck": true}});
     const requests = [];
-    mockFetchRegistry.set("https://archive.org/metadata/chd_psx", async (url) => {
+    mockFetchRegistry.set("https://archive.org/metadata/ps1-rip-chd-ck", async (url) => {
       requests.push(url);
       return {ok: true, json: async () => ({files: [
-        {name: "CHD-PSX-USA/Sample & Demo (USA).chd", size: "435166207", private: "true"},
-        {name: "CHD-PSX-USA/Public (USA).CHD", size: "777"},
-        {name: "CHD-PSX-JPN/Other.chd"}, {name: "CHD-PSX-USA-copy/Wrong.chd"},
-        {name: "CHD-PSX-USA/../Escape.chd"}, {name: "CHD-PSX-USA/Track.bin"},
+        {name: "Sample & Demo (USA).chd", size: "435166207", private: "true"},
+        {name: "Public (USA).CHD", size: "777"},
+        {name: "Nested/Other.txt"}, {name: "Bad//Wrong.chd"},
+        {name: "../Escape.chd"}, {name: "Track.bin"},
       ]})};
     });
     const catalog = await loadConsoleGames("psx");
     assert.equal(catalog.games.length, 2);
     const restricted = catalog.games[0];
-    assert.equal(restricted._sourceId, "ia-psx-chd-usa");
-    assert.equal(restricted._sourceLabel, "PS1 CHD USA");
+    assert.equal(restricted._sourceId, "ia-ps1-rip-chd-ck");
+    assert.equal(restricted._sourceLabel, "PS1 Rip CHD");
     assert.match(restricted._downloadBlockedReason, /acesso restrito/);
     assert.equal(restricted.size, 435166207);
-    assert.equal(restricted.url, "https://archive.org/download/chd_psx/CHD-PSX-USA/Sample%20%26%20Demo%20(USA).chd");
+    assert.equal(restricted.url, "https://archive.org/download/ps1-rip-chd-ck/Sample%20%26%20Demo%20(USA).chd");
     assert.equal(catalog.games[1]._downloadBlockedReason, undefined);
     assert.equal((await resolveDownloadTarget("psx", restricted)).filename, "Sample & Demo (USA).chd");
     assert.equal(restricted.archiveIdentifier, undefined);
-    assert.deepEqual(requests, ["https://archive.org/metadata/chd_psx"]);
+    assert.deepEqual(requests, ["https://archive.org/metadata/ps1-rip-chd-ck"]);
   });
 
   test("16. PSP ignores legacy built-ins, bundled and custom repositories without changing other consoles", async () => {
@@ -785,14 +785,38 @@ describe("Locadora Multi-Repository & Catalog Test Suite", () => {
   });
 
   test("17. item-level access restriction blocks even unmarked CHD files and catalog deduplicates within a source", async () => {
-    nativeMocks.getRepoConfig = async () => ({enabledBuiltIns: {...quietBuiltIns, bundled: false, "ia-psx-chd-usa": true}});
-    mockFetchRegistry.set("https://archive.org/metadata/chd_psx", async () => ({ok: true, json: async () => ({
+    nativeMocks.getRepoConfig = async () => ({enabledBuiltIns: {...quietBuiltIns, bundled: false, "ia-ps1-rip-chd-ck": true}});
+    mockFetchRegistry.set("https://archive.org/metadata/ps1-rip-chd-ck", async () => ({ok: true, json: async () => ({
       metadata: {"access-restricted-item": "true"},
-      files: [{name: "CHD-PSX-USA/Blocked.chd"}, {name: "CHD-PSX-USA/Blocked.chd"}],
+      files: [{name: "Blocked.chd"}, {name: "Blocked.chd"}],
     })}));
     const catalog = await loadConsoleGames("psx");
     assert.equal(catalog.games.length, 1);
     assert.match(catalog.games[0]._downloadBlockedReason, /acesso restrito/);
+  });
+
+  test("18. PS1 uses only Rip CHD even when legacy and custom sources are enabled", async () => {
+    let enabled = true;
+    nativeMocks.getRepoConfig = async () => ({enabledBuiltIns: {...quietBuiltIns, bundled: true,
+      "libretro-buildbot": true, "ia-psx-chd-usa": true, "ia-ps1-rip-chd-ck": enabled},
+      customSources: [{id: "old", type: "repo_json", consoleId: "psx", baseUrl: "https://old.example/catalog.json"},
+        {id: "generic", type: "repo_json", baseUrl: "https://generic.example/catalog.json"}]});
+    const requests = [];
+    mockFetchRegistry.set("https://archive.org/metadata/ps1-rip-chd-ck", async url => {
+      requests.push(url); return {ok: true, json: async () => ({files: [{name: "Nested/Public.chd", size: "123"}]})};
+    });
+    for (const prefix of ["https://old.example/", "https://generic.example/", "https://archive.org/metadata/chd_psx", "https://buildbot.libretro.com/"]) {
+      mockFetchRegistry.set(prefix, async () => { assert.fail("Unexpected PS1 source: " + prefix); });
+    }
+    const catalog = await loadConsoleGames("psx");
+    assert.deepEqual(catalog.games.map(g => g._sourceId), ["ia-ps1-rip-chd-ck"]);
+    assert.equal(catalog.games[0].url, "https://archive.org/download/ps1-rip-chd-ck/Nested/Public.chd");
+    assert.equal(requests.length, 1);
+    assert.deepEqual(getBuiltInSourceMeta().filter(s => s.systems.includes("psx")).map(s => s.id), ["ia-ps1-rip-chd-ck"]);
+    enabled = false;
+    invalidateCatalogCache();
+    assert.ok(!(await loadConsoles()).some(c => c.id === "psx"));
+    assert.equal((await loadConsoleGames("psx")).games.length, 0);
   });
 
 });
