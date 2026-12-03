@@ -102,6 +102,67 @@ class SafDownloadStorageTest {
         } finally { finishWrite.countDown(); first.close(); second.close() }
     }
 
+    @Test fun cachedSpaceWritesRemainAtomicWhenAnotherTicketReachesItsProbeInterval() {
+        val mebibyte = 1024 * 1024
+        val total = 100L * mebibyte
+        val available = AtomicLong(total)
+        val probes = java.util.concurrent.atomic.AtomicInteger()
+        val manager = StorageReservationManager()
+        val probe = {
+            probes.incrementAndGet()
+            val free = available.get()
+            SafDownloadStorage.VolumeSpace(total, free, total - free, "USB", "usb", true)
+        }
+        val first = manager.reserve(50L * mebibyte, probe = probe)
+        val second = manager.reserve(50L * mebibyte, probe = probe)
+        val allocated = CountDownLatch(1)
+        val finishWrite = CountDownLatch(1)
+        val secondStarted = CountDownLatch(1)
+        val secondFinished = CountDownLatch(1)
+        val failure = AtomicReference<Throwable?>(null)
+        val buffer = ByteArray(mebibyte)
+        val blockedOutput = object : OutputStream() {
+            override fun write(value: Int) = Unit
+            override fun write(bytes: ByteArray, offset: Int, count: Int) {
+                available.addAndGet(-count.toLong())
+                allocated.countDown()
+                check(finishWrite.await(2, TimeUnit.SECONDS))
+            }
+        }
+        val a = Thread {
+            try { first.write(blockedOutput, buffer, 0, buffer.size) }
+            catch (error: Throwable) { failure.compareAndSet(null, error) }
+        }
+        val b = Thread {
+            secondStarted.countDown()
+            try {
+                repeat(4) { second.write(allocatingOutput(available), buffer, 0, buffer.size) }
+            } catch (error: Throwable) { failure.compareAndSet(null, error) }
+            finally { secondFinished.countDown() }
+        }
+        try {
+            a.start()
+            assertTrue(allocated.await(2, TimeUnit.SECONDS))
+            b.start()
+            assertTrue(secondStarted.await(2, TimeUnit.SECONDS))
+            // All free-space samples are above 64 MiB. A's first chunk uses the cache,
+            // while B's fourth chunk crosses 4 MiB and needs a fresh filesystem probe.
+            assertFalse(secondFinished.await(50, TimeUnit.MILLISECONDS))
+            finishWrite.countDown()
+            a.join(2_000)
+            b.join(2_000)
+            assertFalse(a.isAlive)
+            assertFalse(b.isAlive)
+            assertNull(failure.get())
+            assertEquals(95L * mebibyte, available.get())
+            assertEquals("Keep periodic probing rather than probing every chunk", 3, probes.get())
+        } finally {
+            finishWrite.countDown()
+            first.close()
+            second.close()
+        }
+    }
+
     @Test fun authoritativeLengthRejectsExcessWhileCatalogHintAllowsGrowth() {
         val manager = StorageReservationManager()
         val probe = { space(100) }

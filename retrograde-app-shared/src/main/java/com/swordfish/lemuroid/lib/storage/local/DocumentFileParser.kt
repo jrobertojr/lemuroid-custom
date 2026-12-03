@@ -8,6 +8,7 @@ import com.swordfish.lemuroid.lib.storage.StorageFile
 import com.swordfish.lemuroid.lib.storage.scanner.SerialScanner
 import com.swordfish.lemuroid.lib.library.SystemID
 import timber.log.Timber
+import java.io.BufferedInputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 
@@ -44,7 +45,7 @@ object DocumentFileParser {
         baseStorageFile: BaseStorageFile,
     ): StorageFile {
         val inputStream = context.contentResolver.openInputStream(baseStorageFile.uri)
-        return ZipInputStream(inputStream).use {
+        return ZipInputStream(inputStream?.let { BufferedInputStream(it, 64 * 1024) }).use {
             val gameEntry = findGameEntry(it, baseStorageFile.size)
             if (gameEntry != null) {
                 Timber.d("Handing zip file as compressed game: ${baseStorageFile.name}")
@@ -81,8 +82,12 @@ object DocumentFileParser {
         baseStorageFile: BaseStorageFile,
     ): StorageFile {
         val diskInfo =
-            context.contentResolver.openInputStream(baseStorageFile.uri)
-                ?.let { inputStream -> SerialScanner.extractInfo(baseStorageFile.name, inputStream) }
+            if (SerialScanner.supportsExtension(baseStorageFile.name)) {
+                context.contentResolver.openInputStream(baseStorageFile.uri)
+                    ?.let { inputStream -> SerialScanner.extractInfo(baseStorageFile.name, inputStream) }
+            } else {
+                null
+            }
 
         val crc32 =
             if (baseStorageFile.size < MAX_SIZE_CRC32 && diskInfo?.serial == null) {

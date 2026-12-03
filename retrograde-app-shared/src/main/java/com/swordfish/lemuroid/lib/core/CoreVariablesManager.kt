@@ -36,19 +36,41 @@ class CoreVariablesManager(private val sharedPreferences: Lazy<SharedPreferences
             val exposedAdvancedKeys = systemCoreConfig.exposedAdvancedSettings
 
             val requestedKeys =
-                (exposedKeys + exposedAdvancedKeys).map { it.key }
-                    .map { computeSharedPreferenceKey(it, systemID.dbname) }
-
-            sharedPreferences.get().all.filter { it.key in requestedKeys }
-                .map { (key, value) ->
-                    val result =
-                        when (value!!) {
-                            is Boolean -> if (value as Boolean) "enabled" else "disabled"
-                            is String -> value as String
-                            else -> throw InvalidParameterException("Invalid setting in SharedPreferences")
-                        }
-                    CoreVariable(computeOriginalKey(key, systemID.dbname), result)
+                HashSet<String>(exposedKeys.size + exposedAdvancedKeys.size).apply {
+                    for (setting in exposedKeys) {
+                        add(computeSharedPreferenceKey(setting.key, systemID.dbname))
+                    }
+                    for (setting in exposedAdvancedKeys) {
+                        add(computeSharedPreferenceKey(setting.key, systemID.dbname))
+                    }
                 }
+
+            if (requestedKeys.isEmpty()) return@withContext emptyList()
+
+            val prefs = sharedPreferences.get()
+            var hasAny = false
+            for (key in requestedKeys) {
+                if (prefs.contains(key)) {
+                    hasAny = true
+                    break
+                }
+            }
+            if (!hasAny) return@withContext emptyList()
+
+            val allPrefs = prefs.all
+            val variables = ArrayList<CoreVariable>()
+            for (key in requestedKeys) {
+                if (!allPrefs.containsKey(key)) continue
+                val value = allPrefs[key]!!
+                val result =
+                    when (value) {
+                        is Boolean -> if (value) "enabled" else "disabled"
+                        is String -> value
+                        else -> throw InvalidParameterException("Invalid setting in SharedPreferences")
+                    }
+                variables.add(CoreVariable(computeOriginalKey(key, systemID.dbname), result))
+            }
+            variables
         }
 
     companion object {

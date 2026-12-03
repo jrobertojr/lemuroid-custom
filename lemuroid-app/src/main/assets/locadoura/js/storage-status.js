@@ -6,6 +6,7 @@ let sequence = 0;
 let pending = false;
 let rerun = false;
 let lastQuery = 0;
+let lastRenderedKey = "";
 
 function describe(label, volume) {
   if (!volume || volume.known === false || !Number.isFinite(volume.availableBytes) || !Number.isFinite(volume.totalBytes)) {
@@ -42,21 +43,34 @@ export async function refreshStorageStatus() {
     const device = result?.device;
     const destination = result?.destination;
     const same = device?.volumeKey && device.volumeKey === destination?.volumeKey;
-    element.replaceChildren();
-    const first = document.createElement("span");
-    first.textContent = describe(same ? `Dispositivo / ${consoleId.toUpperCase()}` : "Dispositivo", device);
-    element.appendChild(first);
-    if (!same) {
-      const second = document.createElement("span");
-      second.title = destination?.label || "Pasta de destino";
-      second.textContent = result?.configured === false
+    const firstText = describe(same ? `Dispositivo / ${consoleId.toUpperCase()}` : "Dispositivo", device);
+    const secondText = !same
+      ? (result?.configured === false
         ? "Destino: configure a pasta de jogos na Tela Inicial"
-        : describe(`Destino ${consoleId.toUpperCase()}`, destination);
-      element.appendChild(second);
+        : describe(`Destino ${consoleId.toUpperCase()}`, destination))
+      : "";
+    const secondTitle = !same ? (destination?.label || "Pasta de destino") : "";
+    const knownStr = String(Boolean(destination?.known));
+    const renderKey = `${firstText}\n${secondText}\n${secondTitle}\n${knownStr}`;
+    if (renderKey !== lastRenderedKey) {
+      lastRenderedKey = renderKey;
+      element.replaceChildren();
+      const first = document.createElement("span");
+      first.textContent = firstText;
+      element.appendChild(first);
+      if (!same) {
+        const second = document.createElement("span");
+        second.title = secondTitle;
+        second.textContent = secondText;
+        element.appendChild(second);
+      }
+      element.dataset.known = knownStr;
     }
-    element.dataset.known = String(Boolean(destination?.known));
   } catch {
-    if (request === sequence) element.textContent = "Armazenamento: não foi possível consultar o espaço";
+    if (request === sequence) {
+      lastRenderedKey = "";
+      element.textContent = "Armazenamento: não foi possível consultar o espaço";
+    }
   } finally {
     pending = false;
     if (rerun) { rerun = false; lastQuery = 0; refreshStorageStatus(); }
@@ -66,7 +80,7 @@ export async function refreshStorageStatus() {
 export function initStorageStatus() {
   refreshStorageStatus();
   // Also detects space consumed by other applications. No polling while backgrounded.
-  setInterval(refreshStorageStatus, 5000);
+  setInterval(refreshStorageStatus, 30000);
   document.addEventListener("visibilitychange", refreshStorageStatus);
   window.addEventListener("focus", refreshStorageStatus);
 }

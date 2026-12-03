@@ -27,11 +27,20 @@ object MultiDiscGrouper {
     private val MULTI_SPACE = Regex("\\s+")
 
     fun group(games: List<Game>): List<GroupedGameEntry> {
-        val groupedByFolder =
-            games
-                .filter { it.systemId == SystemID.PSX.dbname }
-                .mapNotNull { game -> extractParentFolder(game)?.let { it to game } }
-                .groupBy({ it.first.first }, { it.first.second to it.second })
+        if (games.isEmpty()) return emptyList()
+
+        val parentFolders = arrayOfNulls<Pair<String, String>>(games.size)
+        val groupedByFolder = LinkedHashMap<String, MutableList<Pair<String, Game>>>()
+        for (i in games.indices) {
+            val game = games[i]
+            if (game.systemId == SystemID.PSX.dbname) {
+                val folder = extractParentFolder(game)
+                parentFolders[i] = folder
+                if (folder != null) {
+                    groupedByFolder.getOrPut(folder.first) { ArrayList() }.add(folder.second to game)
+                }
+            }
+        }
 
         val multiDiscFolders =
             groupedByFolder
@@ -46,20 +55,21 @@ object MultiDiscGrouper {
                 .map { it.id }
                 .toHashSet()
 
+        val versionKeys = arrayOfNulls<String>(games.size)
+        val rawVersionGroups = LinkedHashMap<String, MutableList<Pair<String, Game>>>()
+        for (i in games.indices) {
+            val game = games[i]
+            if (game.id in multiDiscGameIds) continue
+            val baseTitle = normalizeTitleForGrouping(game.title)
+            if (baseTitle.isNotBlank()) {
+                val key = "${game.systemId}|${baseTitle.lowercase(Locale.ROOT)}"
+                versionKeys[i] = key
+                rawVersionGroups.getOrPut(key) { ArrayList() }.add(baseTitle to game)
+            }
+        }
+
         val versionGroups =
-            games
-                .asSequence()
-                .filter { it.id !in multiDiscGameIds }
-                .mapNotNull { game ->
-                    val baseTitle = normalizeTitleForGrouping(game.title)
-                    if (baseTitle.isBlank()) {
-                        null
-                    } else {
-                        val key = "${game.systemId}|${baseTitle.lowercase(Locale.ROOT)}"
-                        Triple(key, baseTitle, game)
-                    }
-                }
-                .groupBy({ it.first }, { it.second to it.third })
+            rawVersionGroups
                 .filter { (_, list) -> list.size > 1 }
                 .mapValues { (_, list) ->
                     val displayTitle = list.first().first
@@ -70,13 +80,9 @@ object MultiDiscGrouper {
         val emittedKeys = HashSet<String>()
         val result = ArrayList<GroupedGameEntry>(games.size)
 
-        for (game in games) {
-            val folderKey =
-                if (game.systemId == SystemID.PSX.dbname) {
-                    extractParentFolder(game)?.first
-                } else {
-                    null
-                }
+        for (i in games.indices) {
+            val game = games[i]
+            val folderKey = parentFolders[i]?.first
             val multi = if (folderKey != null) multiDiscFolders[folderKey] else null
             if (folderKey != null && multi != null) {
                 val emitKey = "folder:$folderKey"
@@ -95,13 +101,7 @@ object MultiDiscGrouper {
                 continue
             }
 
-            val baseTitle = normalizeTitleForGrouping(game.title)
-            val versionKey =
-                if (baseTitle.isNotBlank()) {
-                    "${game.systemId}|${baseTitle.lowercase(Locale.ROOT)}"
-                } else {
-                    null
-                }
+            val versionKey = versionKeys[i]
             val versionGroup = if (versionKey != null) versionGroups[versionKey] else null
             if (versionKey != null && versionGroup != null) {
                 val emitKey = "version:$versionKey"

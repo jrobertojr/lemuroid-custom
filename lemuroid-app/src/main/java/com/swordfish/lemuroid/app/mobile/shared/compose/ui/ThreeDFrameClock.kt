@@ -6,9 +6,11 @@ import android.os.SystemClock
 import android.view.Choreographer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
@@ -17,6 +19,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.swordfish.lemuroid.lib.preferences.PerformanceProfile
 import com.swordfish.lemuroid.lib.preferences.PerformanceProfileManager
 import com.swordfish.lemuroid.lib.preferences.SharedPreferencesHelper
+import java.util.concurrent.atomic.AtomicLong
 
 @Composable
 fun rememberFrontend3DProfile(): PerformanceProfile {
@@ -58,10 +61,20 @@ fun Bind3DSurfaceLifecycle(view: GLSurfaceView?) {
 
 /** Requests frames only while resumed; rendering remains owned by the GLSurfaceView's GL thread. */
 @Composable
-fun Bind3DFrameClock(view: GLSurfaceView?, invalidationKey: Any? = Unit, animateInPerformance: Boolean = false) {
+fun Bind3DFrameClock(
+    view: GLSurfaceView?,
+    invalidationKey: Any? = Unit,
+    animateInPerformance: Boolean = false,
+    profile: PerformanceProfile? = null,
+    shouldRenderFrame: (() -> Boolean)? = null,
+) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val profile = rememberFrontend3DProfile()
+    val resolvedProfile = profile ?: rememberFrontend3DProfile()
+    val currentShouldRenderFrame by rememberUpdatedState(shouldRenderFrame)
     var resumed by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
+    val activeUntil = remember { AtomicLong(SystemClock.uptimeMillis() + 900L) }
+    var wakeClock by remember { mutableStateOf<(() -> Unit)?>(null) }
+
     DisposableEffect(lifecycle) {
         val observer = LifecycleEventObserver { _, _ ->
             resumed = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
@@ -69,24 +82,32 @@ fun Bind3DFrameClock(view: GLSurfaceView?, invalidationKey: Any? = Unit, animate
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    DisposableEffect(view, invalidationKey, profile, resumed, animateInPerformance) {
+
+    DisposableEffect(view, resolvedProfile, resumed, animateInPerformance) {
         val surface = view
         if (surface == null || !resumed) {
+            wakeClock = null
             onDispose { }
         } else {
             surface.renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
             val choreographer = Choreographer.getInstance()
-            val activeUntil = SystemClock.uptimeMillis() + 900L
+            activeUntil.set(SystemClock.uptimeMillis() + 900L)
             var lastFrameNanos = 0L
+            var scheduled = false
             val callback = object : Choreographer.FrameCallback {
                 override fun doFrame(frameTimeNanos: Long) {
-                    val fps = when (profile) {
+                    val keepRunning = currentShouldRenderFrame?.invoke() ?: true
+                    if (!keepRunning) {
+                        scheduled = false
+                        return
+                    }
+                    val fps = when (resolvedProfile) {
                         PerformanceProfile.QUALITY, PerformanceProfile.MAX_QUALITY -> 60
                         PerformanceProfile.BALANCED -> 30
                         PerformanceProfile.PERFORMANCE ->
-                            if (animateInPerformance) 20 else if (SystemClock.uptimeMillis() < activeUntil) 30 else 4
+                            if (animateInPerformance) 20 else if (SystemClock.uptimeMillis() < activeUntil.get()) 30 else 4
                         PerformanceProfile.MAX_PERFORMANCE ->
-                            if (animateInPerformance) 15 else if (SystemClock.uptimeMillis() < activeUntil) 20 else 4
+                            if (animateInPerformance) 15 else if (SystemClock.uptimeMillis() < activeUntil.get()) 20 else 4
                     }
                     // Native vsync does not invalidate Compose or redraw the Android view tree.
                     if (fps == 60 || frameTimeNanos - lastFrameNanos >= 1_000_000_000L / fps - 1_000_000L) {
@@ -96,9 +117,31 @@ fun Bind3DFrameClock(view: GLSurfaceView?, invalidationKey: Any? = Unit, animate
                     choreographer.postFrameCallback(this)
                 }
             }
+            val wake: () -> Unit = {
+                activeUntil.set(SystemClock.uptimeMillis() + 900L)
+                surface.requestRender()
+                if (!scheduled) {
+                    scheduled = true
+                    lastFrameNanos = 0L
+                    choreographer.postFrameCallback(callback)
+                }
+            }
+            wakeClock = wake
             surface.requestRender()
+            scheduled = true
             choreographer.postFrameCallback(callback)
-            onDispose { choreographer.removeFrameCallback(callback) }
+            onDispose {
+                if (wakeClock === wake) {
+                    wakeClock = null
+                }
+                scheduled = false
+                choreographer.removeFrameCallback(callback)
+            }
         }
+    }
+
+    LaunchedEffect(invalidationKey) {
+        activeUntil.set(SystemClock.uptimeMillis() + 900L)
+        wakeClock?.invoke()
     }
 }

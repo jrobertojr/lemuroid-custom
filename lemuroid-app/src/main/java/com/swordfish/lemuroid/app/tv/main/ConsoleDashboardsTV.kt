@@ -15,7 +15,6 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -45,9 +44,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -222,12 +223,16 @@ private fun DashboardScreenshotMedia(
                 label = "dashboardScreenshotCrossfade",
                 modifier = Modifier.fillMaxSize(),
             ) { url ->
-                AsyncImage(
-                    model =
-                        ImageRequest.Builder(LocalContext.current)
+                val context = LocalContext.current
+                val imageRequest =
+                    remember(context, url) {
+                        ImageRequest.Builder(context)
                             .data(url)
                             .crossfade(false)
-                            .build(),
+                            .build()
+                    }
+                AsyncImage(
+                    model = imageRequest,
                     contentDescription = game?.displayName(),
                     contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxSize(),
@@ -243,19 +248,28 @@ private fun DashboardScreenshotMedia(
         }
 
         if (showScanlines) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                var y = 0f
-                val step = 3.5.dp.toPx()
-                while (y < size.height) {
-                    drawLine(
-                        color = Color.Black.copy(alpha = 0.22f),
-                        start = Offset(0f, y),
-                        end = Offset(size.width, y),
-                        strokeWidth = 1.dp.toPx(),
-                    )
-                    y += step
-                }
-            }
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .drawWithCache {
+                            val scanlineColor = Color.Black.copy(alpha = 0.22f)
+                            val step = 3.5.dp.toPx()
+                            val strokeW = 1.dp.toPx()
+                            onDrawBehind {
+                                var y = 0f
+                                while (y < size.height) {
+                                    drawLine(
+                                        color = scanlineColor,
+                                        start = Offset(0f, y),
+                                        end = Offset(size.width, y),
+                                        strokeWidth = strokeW,
+                                    )
+                                    y += step
+                                }
+                            }
+                        },
+            )
         }
     }
 }
@@ -324,7 +338,8 @@ private fun SonyXmbDashboard(
         }
     }
 
-    val wavePhase by rememberFrontendLoop(targetValue = (2.0 * PI).toFloat(), durationMillis = 9000)
+    val wavePhaseState = rememberFrontendLoop(targetValue = (2.0 * PI).toFloat(), durationMillis = 9000)
+    val wavePaths = remember { List(3) { Path() } }
 
     Box(
         modifier =
@@ -337,29 +352,41 @@ private fun SonyXmbDashboard(
                 ).themeArtwork(FrontendTheme.CONSOLE),
     ) {
         // Signature PlayStation XMB flowing silk ribbon wave
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            for (ribbon in 0..2) {
-                val baseY = h * (0.42f + ribbon * 0.11f)
-                val amp = h * (0.045f + ribbon * 0.015f)
-                val path =
-                    Path().apply {
-                        moveTo(0f, baseY)
-                        var x = 0f
-                        while (x <= w) {
-                            val t = (x / w) * 2.2f * PI.toFloat() + wavePhase + ribbon * 1.1f
-                            lineTo(x, baseY + sin(t) * amp)
-                            x += 24f
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .drawWithCache {
+                        val w = size.width
+                        val h = size.height
+                        val twoPointTwoPi = 2.2f * PI.toFloat()
+                        val ribbonColors = Array(3) { ribbon -> Color(0xFF56B8FF).copy(alpha = 0.16f - ribbon * 0.035f) }
+                        val ribbonStrokes = Array(3) { ribbon -> Stroke(width = (3.5f - ribbon * 0.8f).dp.toPx()) }
+                        val baseYs = FloatArray(3) { ribbon -> h * (0.42f + ribbon * 0.11f) }
+                        val amps = FloatArray(3) { ribbon -> h * (0.045f + ribbon * 0.015f) }
+                        onDrawBehind {
+                            val phase = wavePhaseState.value
+                            for (ribbon in 0..2) {
+                                val baseY = baseYs[ribbon]
+                                val amp = amps[ribbon]
+                                val path = wavePaths[ribbon]
+                                path.rewind()
+                                path.moveTo(0f, baseY)
+                                var x = 0f
+                                while (x <= w) {
+                                    val t = (x / w) * twoPointTwoPi + phase + ribbon * 1.1f
+                                    path.lineTo(x, baseY + sin(t) * amp)
+                                    x += 24f
+                                }
+                                drawPath(
+                                    path = path,
+                                    color = ribbonColors[ribbon],
+                                    style = ribbonStrokes[ribbon],
+                                )
+                            }
                         }
-                    }
-                drawPath(
-                    path = path,
-                    color = Color(0xFF56B8FF).copy(alpha = 0.16f - ribbon * 0.035f),
-                    style = Stroke(width = (3.5f - ribbon * 0.8f).dp.toPx()),
-                )
-            }
-        }
+                    },
+        )
 
         Column(
             modifier =

@@ -206,7 +206,7 @@ object GitHubReleaseUpdater {
                     var lastPct = -1
                     conn.inputStream.use { input ->
                         FileOutputStream(outFile).use { output ->
-                            val buf = ByteArray(16 * 1024)
+                            val buf = ByteArray(64 * 1024)
                             while (true) {
                                 currentCoroutineContext().ensureActive()
                                 val read = input.read(buf)

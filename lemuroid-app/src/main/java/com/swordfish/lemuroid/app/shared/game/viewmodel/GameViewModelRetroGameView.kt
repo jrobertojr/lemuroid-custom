@@ -48,6 +48,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import timber.log.Timber
 import kotlin.time.Duration.Companion.seconds
 
@@ -78,6 +79,7 @@ class GameViewModelRetroGameView(
     private val gameState: MutableStateFlow<GameState> = MutableStateFlow(GameState.Uninitialized)
     private var launchProfile: PerformanceProfile? = null
     private var sessionCoreVariables: List<CoreVariable> = emptyList()
+    private var lastAppliedCoreVariables: List<CoreVariable>? = null
 
     @Volatile
     var isFinishing: Boolean = false
@@ -85,8 +87,18 @@ class GameViewModelRetroGameView(
     private val retroGameViewFlow = MutableStateFlow<GLRetroView?>(null)
     var retroGameView: GLRetroView? by MutableStateProperty(retroGameViewFlow)
 
+    private data class LaunchSettings(
+        val performanceProfile: PerformanceProfile,
+        val autoSaveEnabled: Boolean,
+        val alignment: String,
+        val userLowLatencyAudio: Boolean,
+        val enableRumble: Boolean,
+        val directLoad: Boolean,
+        val userEnableImmersiveMode: Boolean,
+    )
+
     fun getGameState(): Flow<GameState> {
-        return gameState.debounce(200)
+        return gameState.debounce { if (it is GameState.Loaded || it is GameState.Ready) 0L else 200L }
     }
 
     suspend fun initialize(
@@ -102,17 +114,29 @@ class GameViewModelRetroGameView(
 
         this.sessionCoreVariables = sessionCoreVariables
 
-        val performanceProfile = PerformanceProfileManager.getActiveProfile(applicationContext, game)
+        val launchSettings =
+            withContext(Dispatchers.IO) {
+                LaunchSettings(
+                    performanceProfile = PerformanceProfileManager.getActiveProfile(applicationContext, game),
+                    autoSaveEnabled = settingsManager.autoSave(),
+                    alignment = settingsManager.viewportAlignment(),
+                    userLowLatencyAudio = settingsManager.lowLatencyAudio(),
+                    enableRumble = settingsManager.enableRumble(),
+                    directLoad = settingsManager.allowDirectGameLoad(),
+                    userEnableImmersiveMode = settingsManager.enableImmersiveMode(),
+                )
+            }
+        val performanceProfile = launchSettings.performanceProfile
         launchProfile = performanceProfile
         Timber.i("Game launch settings: game=%s core=%s profile=%s", game.id, systemCoreConfig.coreID.coreName, performanceProfile.prefValue)
-        val autoSaveEnabled = settingsManager.autoSave()
+        val autoSaveEnabled = launchSettings.autoSaveEnabled
         val rendering = GameRenderingPolicy.forProfile(performanceProfile)
         val hdModeQuality = rendering.hdQuality
-        val alignment = settingsManager.viewportAlignment()
-        val userLowLatencyAudio = settingsManager.lowLatencyAudio()
-        val enableRumble = settingsManager.enableRumble()
-        val directLoad = settingsManager.allowDirectGameLoad()
-        val userEnableImmersiveMode = settingsManager.enableImmersiveMode()
+        val alignment = launchSettings.alignment
+        val userLowLatencyAudio = launchSettings.userLowLatencyAudio
+        val enableRumble = launchSettings.enableRumble
+        val directLoad = launchSettings.directLoad
+        val userEnableImmersiveMode = launchSettings.userEnableImmersiveMode
 
         val hdMode = rendering.hdMode
         val lowLatencyAudio = performanceProfile.isQuality && userLowLatencyAudio
@@ -151,7 +175,7 @@ class GameViewModelRetroGameView(
                     }
                 sideEffects.requestFailureFinish(message)
             }
-            .debounce(200)
+            .debounce { if (it is GameLoader.LoadingState.Ready) 0L else 200L }
             .collect { loadingState ->
                 gameState.value =
                     if (loadingState is GameLoader.LoadingState.Ready) {
@@ -271,6 +295,7 @@ class GameViewModelRetroGameView(
                     emptyList(),
                     sessionCoreVariables,
                 )
+            lastAppliedCoreVariables = mergedCoreVariables
             variables = mergedCoreVariables.map { Variable(it.key, it.value) }.toTypedArray()
             saveRAMState = gameData.saveRAMData
             shader =
@@ -356,6 +381,8 @@ class GameViewModelRetroGameView(
             currentNdsScreenLayout =
                 options.firstOrNull { it.key == MELONDS_SCREEN_LAYOUT_KEY }?.value
                     ?: currentNdsScreenLayout
+            if (options == lastAppliedCoreVariables) return
+            lastAppliedCoreVariables = options
             updateCoreVariables(options)
         } catch (e: Exception) {
             Timber.e(e)

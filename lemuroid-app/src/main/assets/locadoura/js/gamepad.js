@@ -33,6 +33,8 @@ function notifyRightStickY(value) {
 
 // Tracks active held state per action: action -> { nextFireAt: number }
 const heldActions = new Map();
+const reusableCombinedActions = new Set();
+const reusablePadActions = new Set();
 
 const REPEATABLE_ACTIONS = new Set(["up", "down", "left", "right"]);
 
@@ -135,9 +137,9 @@ function handleKeyDown(e) {
   }
 }
 
-function readStandardGamepadActions(gp, settings) {
-  const active = new Set();
-  if (!gp || !gp.connected) return active;
+function readStandardGamepadActions(gp, settings, targetSet = reusablePadActions) {
+  targetSet.clear();
+  if (!gp || !gp.connected) return targetSet;
 
   const btns = gp.buttons || [];
   const pressed = (idx) => Boolean(btns[idx] && (btns[idx].pressed || btns[idx].value > 0.5));
@@ -145,22 +147,22 @@ function readStandardGamepadActions(gp, settings) {
   const nativeKeyBridge =
     typeof window !== "undefined" && Boolean(window.__lemuroidNativeKeyBridge);
   if (!nativeKeyBridge) {
-    if (pressed(12)) active.add("up");
-    if (pressed(13)) active.add("down");
-    if (pressed(14)) active.add("left");
-    if (pressed(15)) active.add("right");
+    if (pressed(12)) targetSet.add("up");
+    if (pressed(13)) targetSet.add("down");
+    if (pressed(14)) targetSet.add("left");
+    if (pressed(15)) targetSet.add("right");
 
-    if (pressed(0)) active.add("confirm");
-    if (pressed(1)) active.add("back");
-    if (pressed(2) || pressed(9)) active.add("menu");
-    if (pressed(3)) active.add("search");
-    if (pressed(4)) active.add("prevTab");
-    if (pressed(5)) active.add("nextTab");
-    if (pressed(6)) active.add("library");
-    if (pressed(7)) active.add("downloads");
-    if (pressed(8)) active.add("toggleDownloaded");
-    if (pressed(10)) active.add("zoomPhoto");
-    if (pressed(11)) active.add("cycleRepository");
+    if (pressed(0)) targetSet.add("confirm");
+    if (pressed(1)) targetSet.add("back");
+    if (pressed(2) || pressed(9)) targetSet.add("menu");
+    if (pressed(3)) targetSet.add("search");
+    if (pressed(4)) targetSet.add("prevTab");
+    if (pressed(5)) targetSet.add("nextTab");
+    if (pressed(6)) targetSet.add("library");
+    if (pressed(7)) targetSet.add("downloads");
+    if (pressed(8)) targetSet.add("toggleDownloaded");
+    if (pressed(10)) targetSet.add("zoomPhoto");
+    if (pressed(11)) targetSet.add("cycleRepository");
   }
 
   if (settings.analogAsDpad && Array.isArray(gp.axes) && gp.axes.length >= 2) {
@@ -170,14 +172,15 @@ function readStandardGamepadActions(gp, settings) {
     const ay = Number(gp.axes[1]) || 0;
     // One cardinal action per sample: diagonals must not skip a row and column
     // in the same frame. A held D-pad takes precedence over stick noise.
-    const hasDpad = ["up", "down", "left", "right"].some(action => active.has(action));
+    const hasDpad =
+      targetSet.has("up") || targetSet.has("down") || targetSet.has("left") || targetSet.has("right");
     if (!hasDpad) {
-      if (Math.abs(ax) >= Math.abs(ay) && Math.abs(ax) >= dz) active.add(ax < 0 ? "left" : "right");
-      else if (Math.abs(ay) >= dz) active.add(ay < 0 ? "up" : "down");
+      if (Math.abs(ax) >= Math.abs(ay) && Math.abs(ax) >= dz) targetSet.add(ax < 0 ? "left" : "right");
+      else if (Math.abs(ay) >= dz) targetSet.add(ay < 0 ? "up" : "down");
     }
   }
 
-  return active;
+  return targetSet;
 }
 
 function pollGamepads(now) {
@@ -192,9 +195,33 @@ function pollGamepads(now) {
       : [];
 
   const settings = getSettings();
-  const combinedActive = new Set();
   const nativeKeyBridge =
     typeof window !== "undefined" && Boolean(window.__lemuroidNativeKeyBridge);
+
+  // Fast path: when Android NativeKeyBridge owns all buttons and analog-as-D-pad is off,
+  // skip all button/axis reads and Set/Map updates; only track connection state.
+  if (nativeKeyBridge && !settings.analogAsDpad) {
+    let connectedCount = 0;
+    for (let i = 0; i < pads.length; i++) {
+      if (pads[i] && pads[i].connected) connectedCount++;
+    }
+    if (heldActions.size > 0) heldActions.clear();
+    if (connectedCount !== lastConnectedCount) {
+      lastConnectedCount = connectedCount;
+      const list = getConnectedGamepads();
+      for (const cb of connectionListeners) {
+        try {
+          cb(list);
+        } catch {
+          // Ignore
+        }
+      }
+    }
+    if (connectedCount > 0) rafId = requestAnimationFrame(pollGamepads);
+    return;
+  }
+
+  reusableCombinedActions.clear();
   const configuredDz = Number(settings.deadzone);
   const rightStickDz = Number.isFinite(configuredDz) ? Math.min(0.95, Math.max(0.15, configuredDz)) : 0.25;
   let rightStickY = 0;
@@ -204,8 +231,8 @@ function pollGamepads(now) {
     const gp = pads[i];
     if (gp && gp.connected) {
       connectedCount++;
-      const actions = readStandardGamepadActions(gp, settings);
-      for (const a of actions) combinedActive.add(a);
+      const actions = readStandardGamepadActions(gp, settings, reusablePadActions);
+      for (const a of actions) reusableCombinedActions.add(a);
       if (!nativeKeyBridge && Array.isArray(gp.axes) && gp.axes.length >= 4) {
         const ry = Number(gp.axes[3]) || 0;
         if (Math.abs(ry) >= rightStickDz && Math.abs(ry) > Math.abs(rightStickY)) {
@@ -232,13 +259,13 @@ function pollGamepads(now) {
 
   // Release actions no longer held
   for (const action of heldActions.keys()) {
-    if (!combinedActive.has(action)) {
+    if (!reusableCombinedActions.has(action)) {
       heldActions.delete(action);
     }
   }
 
   // Trigger newly pressed or repeating directional actions
-  for (const action of combinedActive) {
+  for (const action of reusableCombinedActions) {
     const state = heldActions.get(action);
     if (!state) {
       heldActions.set(action, { nextFireAt: now + INITIAL_REPEAT_MS });

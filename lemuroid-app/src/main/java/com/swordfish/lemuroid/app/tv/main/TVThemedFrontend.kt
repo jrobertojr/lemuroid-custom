@@ -13,11 +13,9 @@ import com.swordfish.lemuroid.app.shared.hub.HubDirectionalNavigation
 import android.view.KeyEvent
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -65,6 +63,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
@@ -72,6 +71,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -87,12 +87,16 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.flowWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.swordfish.lemuroid.app.mobile.shared.compose.ui.Game3DObject
@@ -109,9 +113,12 @@ import com.swordfish.lemuroid.lib.library.GameSystem
 import com.swordfish.lemuroid.lib.library.SystemID
 import com.swordfish.lemuroid.lib.library.db.RetrogradeDatabase
 import com.swordfish.lemuroid.lib.library.db.entity.Game
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private const val METADATA_DEBOUNCE_MS = 120L
 private const val ARCADE_GROUP_KEY = "arcade"
@@ -279,19 +286,34 @@ private fun TVThemedFrontendContent(
     val motion = LocalFrontendMotion.current
     val theme = LocalFrontendTheme.current
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val gameDao = remember(retrogradeDb) { retrogradeDb.gameDao() }
 
-    val systemCountsSnapshot by remember(gameDao) { gameDao.selectSystemsWithCount() }.collectAsState(initial = null)
+    val systemCountsSnapshot by remember(gameDao, lifecycleOwner) {
+        gameDao.selectSystemsWithCount()
+            .flowWithLifecycle(lifecycleOwner.lifecycle, Lifecycle.State.STARTED)
+            .distinctUntilChanged()
+    }.collectAsState(initial = null)
     val systemCounts = systemCountsSnapshot.orEmpty()
     val systemIds = remember { SystemID.entries.map { it.dbname } }
 
-    val librarySnapshot by remember(systemIds) {
+    val librarySnapshot by remember(gameDao, systemIds, lifecycleOwner) {
         gameDao.selectBySystemsList(systemIds)
+            .flowWithLifecycle(lifecycleOwner.lifecycle, Lifecycle.State.STARTED)
+            .distinctUntilChanged()
     }.collectAsState<List<Game>, List<Game>?>(initial = null)
     val allGames = librarySnapshot.orEmpty()
 
-    val recentGames by remember(gameDao) { gameDao.selectFirstUnfavoriteRecents(12) }.collectAsState(initial = emptyList())
-    val favoriteGames by remember(gameDao) { gameDao.selectFirstFavorites(20) }.collectAsState(initial = emptyList())
+    val recentGames by remember(gameDao, lifecycleOwner) {
+        gameDao.selectFirstUnfavoriteRecents(12)
+            .flowWithLifecycle(lifecycleOwner.lifecycle, Lifecycle.State.STARTED)
+            .distinctUntilChanged()
+    }.collectAsState(initial = emptyList())
+    val favoriteGames by remember(gameDao, lifecycleOwner) {
+        gameDao.selectFirstFavorites(20)
+            .flowWithLifecycle(lifecycleOwner.lifecycle, Lifecycle.State.STARTED)
+            .distinctUntilChanged()
+    }.collectAsState(initial = emptyList())
 
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
     var selectedTabKey by rememberSaveable { mutableStateOf<String?>(null) }
@@ -364,13 +386,22 @@ private fun TVThemedFrontendContent(
     val selectedFilter = availableFilters.getOrElse(safeTabIndex) { TVFilter.All }
 
     val locadoraConsoles =
-        groupedSystems.map { group ->
-            LocadoraConsoleItem(
-                key = group.key,
-                title = if (group.isArcade) "ARCADE" else resolveSystemTitle(group.key),
-                gameCount = group.count,
-                accentColor = consoleAccentColor(group.key),
-            )
+        remember(groupedSystems, context) {
+            groupedSystems.map { group ->
+                val title =
+                    if (group.isArcade) {
+                        "ARCADE"
+                    } else {
+                        runCatching { context.getString(GameSystem.findById(group.key).titleResId) }
+                            .getOrElse { group.key.uppercase() }
+                    }
+                LocadoraConsoleItem(
+                    key = group.key,
+                    title = title,
+                    gameCount = group.count,
+                    accentColor = consoleAccentColor(group.key),
+                )
+            }
         }
 
     if (theme == FrontendTheme.LOCADORA && locadoraSelectedConsoleKey == null) {
@@ -402,14 +433,23 @@ private fun TVThemedFrontendContent(
 
     if (theme == FrontendTheme.CONSOLE && consoleRoomSelectedKey == null) {
         val roomConsoles =
-            groupedSystems.map { group ->
-                ConsoleRoomItem(
-                    key = group.key,
-                    title = if (group.isArcade) "ARCADE" else resolveSystemTitle(group.key),
-                    company = resolveConsoleCompany(group.key),
-                    gameCount = group.count,
-                    accentColor = consoleAccentColor(group.key),
-                )
+            remember(groupedSystems, context) {
+                groupedSystems.map { group ->
+                    val title =
+                        if (group.isArcade) {
+                            "ARCADE"
+                        } else {
+                            runCatching { context.getString(GameSystem.findById(group.key).titleResId) }
+                                .getOrElse { group.key.uppercase() }
+                        }
+                    ConsoleRoomItem(
+                        key = group.key,
+                        title = title,
+                        company = resolveConsoleCompany(group.key),
+                        gameCount = group.count,
+                        accentColor = consoleAccentColor(group.key),
+                    )
+                }
             }
         ConsoleRoomScreen(
             consoles = roomConsoles,
@@ -437,9 +477,22 @@ private fun TVThemedFrontendContent(
         return
     }
 
-    val groupedAll = remember(allGames) { MultiDiscGrouper.group(allGames) }
-    val groupedRecents = remember(recentGames) { MultiDiscGrouper.group(recentGames) }
-    val groupedFavorites = remember(favoriteGames) { MultiDiscGrouper.group(favoriteGames) }
+    var groupedAllSnapshot by remember { mutableStateOf<List<GroupedGameEntry>?>(null) }
+    LaunchedEffect(librarySnapshot) {
+        val games = librarySnapshot
+        if (games != null) {
+            groupedAllSnapshot = withContext(Dispatchers.Default) { MultiDiscGrouper.group(games) }
+        }
+    }
+    val groupedAll = groupedAllSnapshot.orEmpty()
+    var groupedRecents by remember { mutableStateOf<List<GroupedGameEntry>>(emptyList()) }
+    LaunchedEffect(recentGames) {
+        groupedRecents = withContext(Dispatchers.Default) { MultiDiscGrouper.group(recentGames) }
+    }
+    var groupedFavorites by remember { mutableStateOf<List<GroupedGameEntry>>(emptyList()) }
+    LaunchedEffect(favoriteGames) {
+        groupedFavorites = withContext(Dispatchers.Default) { MultiDiscGrouper.group(favoriteGames) }
+    }
 
     val filteredEntries =
         remember(selectedFilter, groupedAll, groupedRecents, groupedFavorites) {
@@ -470,19 +523,28 @@ private fun TVThemedFrontendContent(
             is TVFilter.System -> resolveSystemTitle(selectedFilter.systemId)
         }
 
-    val netflixRows =
-        remember(theme, filteredEntries, groupedRecents, groupedFavorites, activeSystemTitle) {
+    val netflixRows by produceState<List<NetflixCategoryRow>>(
+        initialValue = emptyList(),
+        theme,
+        filteredEntries,
+        groupedRecents,
+        groupedFavorites,
+        activeSystemTitle,
+    ) {
+        value =
             if (theme == FrontendTheme.NETFLIX) {
-                buildNetflixCategoryRows(
-                    games = filteredEntries,
-                    recentGames = groupedRecents,
-                    favoriteGames = groupedFavorites,
-                    systemTitle = activeSystemTitle,
-                )
+                withContext(Dispatchers.Default) {
+                    buildNetflixCategoryRows(
+                        games = filteredEntries,
+                        recentGames = groupedRecents,
+                        favoriteGames = groupedFavorites,
+                        systemTitle = activeSystemTitle,
+                    )
+                }
             } else {
                 emptyList()
             }
-        }
+    }
 
     // State-driven selection indices: selector can NEVER disappear or lose focus!
     var selectedGameIndex by rememberSaveable { mutableIntStateOf(0) }
@@ -655,7 +717,7 @@ private fun TVThemedFrontendContent(
         (theme == FrontendTheme.LOCADORA && locadoraSelectedConsoleKey != null) ||
             (theme == FrontendTheme.CONSOLE && consoleRoomSelectedKey != null)
 
-    if (systemCountsSnapshot == null || librarySnapshot == null) {
+    if (systemCountsSnapshot == null || librarySnapshot == null || groupedAllSnapshot == null) {
         com.swordfish.lemuroid.app.shared.ui.PixelLoadingScreen("Carregando sua biblioteca…")
         return
     }
@@ -1630,12 +1692,16 @@ private fun TVScreenshotSlideshow(
                 label = "tv_slideshow_crossfade",
                 modifier = Modifier.fillMaxSize(),
             ) { url ->
-                AsyncImage(
-                    model =
-                        ImageRequest.Builder(LocalContext.current)
+                val context = LocalContext.current
+                val imageRequest =
+                    remember(context, url) {
+                        ImageRequest.Builder(context)
                             .data(url)
                             .crossfade(false)
-                            .build(),
+                            .build()
+                    }
+                AsyncImage(
+                    model = imageRequest,
                     onError = { mediaFailed = true },
                     contentDescription = game?.displayName(),
                     contentScale = ContentScale.Fit,
@@ -1658,18 +1724,26 @@ private fun TVScreenshotSlideshow(
         }
 
         if (showScanlines) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                var y = 0f
-                while (y < size.height) {
-                    drawLine(
-                        color = Color.Black.copy(alpha = 0.22f),
-                        start = Offset(0f, y),
-                        end = Offset(size.width, y),
-                        strokeWidth = 1.5f,
-                    )
-                    y += 5f
-                }
-            }
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .drawWithCache {
+                            val scanlineColor = Color.Black.copy(alpha = 0.22f)
+                            onDrawBehind {
+                                var y = 0f
+                                while (y < size.height) {
+                                    drawLine(
+                                        color = scanlineColor,
+                                        start = Offset(0f, y),
+                                        end = Offset(size.width, y),
+                                        strokeWidth = 1.5f,
+                                    )
+                                    y += 5f
+                                }
+                            }
+                        },
+            )
         }
 
         if (galleryUrls.size > 1) {
@@ -1893,10 +1967,17 @@ private fun TVFocusableCard(
     popUpOnFocus: Boolean = false,
 ) {
     val motion = LocalFrontendMotion.current
+    val density = LocalDensity.current
     var isFocused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(if (isFocused) 1.04f else 1f, animationSpec = tween(motion.focusMillis), label = "tv_card_scale")
     val offsetY by animateFloatAsState(if (isFocused && popUpOnFocus) -8f else 0f, animationSpec = tween(motion.focusMillis), label = "tv_card_y")
-    val elevation by animateDpAsState(if (isFocused) 14.dp else 2.dp, animationSpec = tween(motion.focusMillis), label = "tv_card_elev")
+    val focusedElevationPx = remember(density) { with(density) { 14.dp.toPx() } }
+    val unfocusedElevationPx = remember(density) { with(density) { 2.dp.toPx() } }
+    val elevationPx by animateFloatAsState(
+        targetValue = if (isFocused) focusedElevationPx else unfocusedElevationPx,
+        animationSpec = tween(motion.focusMillis),
+        label = "tv_card_elev",
+    )
     val accent = themeAccentColor(theme)
     val cardShape = RoundedCornerShape(12.dp)
     val targetGame = entry.displayGame
@@ -1908,13 +1989,11 @@ private fun TVFocusableCard(
                     scaleX = scale
                     scaleY = scale
                     translationY = offsetY
+                    shadowElevation = elevationPx
+                    shape = cardShape
+                    ambientShadowColor = if (isFocused) accent else Color.Black
+                    spotShadowColor = if (isFocused) accent else Color.Black
                 }
-                .shadow(
-                    elevation = elevation,
-                    shape = cardShape,
-                    ambientColor = if (isFocused) accent else Color.Black,
-                    spotColor = if (isFocused) accent else Color.Black,
-                )
                 .optionalFocusRequester(focusRequester)
                 .onFocusChanged { state ->
                     val nowFocused = state.isFocused

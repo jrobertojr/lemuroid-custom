@@ -6,7 +6,7 @@ import okhttp3.Response
 import java.io.IOException
 
 object ThrottleFailedThumbnailsInterceptor : Interceptor {
-    private val failedThumbnailsStatusCode = LruCache<String, Int>(256 * 1024)
+    private val failedThumbnailsStatusCode = LruCache<String, Int>(1024)
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val requestUrl = chain.request().url.toString()

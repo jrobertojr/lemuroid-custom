@@ -1,6 +1,4 @@
 ## Options
--dontoptimize
--optimizations !code/simplification/arithmetic,!field/*,!class/merging/*,!code/allocation/variable
 -keepattributes Signature,RuntimeVisibleAnnotations,AnnotationDefault
 -keepattributes SourceFile,LineNumberTable,Signature,JavascriptInterface,Exceptions
 -verbose

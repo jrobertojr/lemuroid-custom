@@ -22,9 +22,16 @@ object CoverFallbackInterceptor : Interceptor {
     )
 
     private val notFoundCache = LruCache<String, Boolean>(512)
-    private val systemBoxartsCache = ConcurrentHashMap<String, List<BoxartCandidate>>()
+    private val systemBoxartsCache = LruCache<String, List<BoxartCandidate>>(3)
     private val systemFetchLocks = ConcurrentHashMap<String, Any>()
 
+    fun clearCaches() {
+        systemBoxartsCache.evictAll()
+        notFoundCache.evictAll()
+    }
+
+    private val NON_ALNUM_RUN = Regex("[^a-z0-9]+")
+    private val NON_ALNUM_CHAR = Regex("[^a-z0-9]")
     private val PARENS_OR_BRACKETS = Regex("\\s*[(\\[][^)\\]]*[)\\]]")
     private val DISC_SUFFIX = Regex("\\s+(?:CD|Disc|Disk)\\s*\\d+.*$", RegexOption.IGNORE_CASE)
     private val VERSION_SUFFIX = Regex("\\s+v\\d+(?:\\.\\d+)*$", RegexOption.IGNORE_CASE)
@@ -296,7 +303,7 @@ object CoverFallbackInterceptor : Interceptor {
             systemBoxartsCache[repoName]?.let { return it }
 
             val fetched = fetchSystemBoxartsFromGitHub(chain, repoName)
-            systemBoxartsCache[repoName] = fetched
+            systemBoxartsCache.put(repoName, fetched)
             return fetched
         }
     }
@@ -389,7 +396,7 @@ object CoverFallbackInterceptor : Interceptor {
     private fun tokenizeForMatch(title: String): Set<String> {
         return title
             .lowercase(Locale.ROOT)
-            .split(Regex("[^a-z0-9]+"))
+            .split(NON_ALNUM_RUN)
             .map { TOKEN_NORMALIZATIONS[it] ?: it }
             .filter {
                 (it.length >= 2 || (it.isNotEmpty() && it.all(Char::isDigit))) &&
@@ -399,7 +406,7 @@ object CoverFallbackInterceptor : Interceptor {
     }
 
     private fun collapseAlphaNum(title: String): String {
-        return title.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9]"), "")
+        return title.lowercase(Locale.ROOT).replace(NON_ALNUM_CHAR, "")
     }
 
     private fun sanitizeThumbName(name: String): String {

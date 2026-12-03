@@ -34,6 +34,7 @@ import com.swordfish.lemuroid.app.shared.game.ExternalGameLauncherActivity
 import com.swordfish.lemuroid.app.shared.game.GameLauncher
 import com.swordfish.lemuroid.app.shared.input.InputDeviceManager
 import com.swordfish.lemuroid.app.shared.main.GameLaunchTaskHandler
+import com.swordfish.lemuroid.app.shared.network.SharedHttpClient
 import com.swordfish.lemuroid.app.shared.rumble.RumbleManager
 import com.swordfish.lemuroid.app.shared.settings.ControllerConfigsManager
 import com.swordfish.lemuroid.app.shared.settings.StorageFrameworkPickerLauncher
@@ -82,7 +83,6 @@ import retrofit2.Converter
 import retrofit2.Retrofit
 import java.io.InputStream
 import java.lang.reflect.Type
-import java.util.concurrent.TimeUnit
 import java.util.zip.ZipInputStream
 
 @Module
@@ -194,18 +194,15 @@ abstract class LemuroidApplicationModule {
         @Provides
         @PerApp
         @JvmStatic
-        fun okHttpClient(): OkHttpClient =
-            OkHttpClient.Builder()
-                .connectTimeout(1, TimeUnit.MINUTES)
-                .readTimeout(1, TimeUnit.MINUTES)
-                .build()
+        fun okHttpClient(): OkHttpClient = SharedHttpClient.base
 
         @Provides
         @PerApp
         @JvmStatic
-        fun retrofit(): Retrofit =
+        fun retrofit(okHttpClient: OkHttpClient): Retrofit =
             Retrofit.Builder()
                 .baseUrl("https://example.com")
+                .client(okHttpClient)
                 .addConverterFactory(
                     object : Converter.Factory() {
                         override fun responseBodyConverter(

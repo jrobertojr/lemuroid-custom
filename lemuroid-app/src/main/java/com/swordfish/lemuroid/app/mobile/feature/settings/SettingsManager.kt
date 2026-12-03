@@ -2,7 +2,6 @@ package com.swordfish.lemuroid.app.mobile.feature.settings
 
 import android.content.Context
 import android.content.SharedPreferences
-import com.fredporciuncula.flow.preferences.FlowSharedPreferences
 import com.swordfish.lemuroid.R
 import com.swordfish.lemuroid.app.shared.settings.HDModeQuality
 import com.swordfish.lemuroid.common.math.Fraction
@@ -11,12 +10,12 @@ import com.swordfish.lemuroid.lib.preferences.PerformanceProfileManager
 import com.swordfish.lemuroid.lib.storage.cache.CacheCleaner
 import dagger.Lazy
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
-class SettingsManager(private val context: Context, sharedPreferences: Lazy<SharedPreferences>) {
-    private val sharedPreferences by lazy { FlowSharedPreferences(sharedPreferences.get()) }
+class SettingsManager(
+    private val context: Context,
+    private val sharedPreferences: Lazy<SharedPreferences>,
+) {
 
     private fun getString(resId: Int) = context.getString(resId)
 
@@ -70,9 +69,7 @@ class SettingsManager(private val context: Context, sharedPreferences: Lazy<Shar
         default: Boolean,
     ): Boolean =
         withContext(Dispatchers.IO) {
-            sharedPreferences.getBoolean(getString(keyId), default)
-                .asFlow()
-                .first()
+            sharedPreferences.get().getBoolean(getString(keyId), default)
         }
 
     private suspend fun stringPreference(
@@ -80,9 +77,7 @@ class SettingsManager(private val context: Context, sharedPreferences: Lazy<Shar
         default: String,
     ): String =
         withContext(Dispatchers.IO) {
-            sharedPreferences.getString(getString(keyId), default)
-                .asFlow()
-                .first()
+            sharedPreferences.get().getString(getString(keyId), default) ?: default
         }
 
     private suspend fun stringSetPreference(
@@ -90,9 +85,7 @@ class SettingsManager(private val context: Context, sharedPreferences: Lazy<Shar
         default: Set<String>,
     ): Set<String> =
         withContext(Dispatchers.IO) {
-            sharedPreferences.getStringSet(getString(keyId), default)
-                .asFlow()
-                .first()
+            sharedPreferences.get().getStringSet(getString(keyId), default) ?: default
         }
 
     private suspend fun floatPreference(
@@ -101,10 +94,8 @@ class SettingsManager(private val context: Context, sharedPreferences: Lazy<Shar
         defaultNumerator: Int,
     ): Float =
         withContext(Dispatchers.IO) {
-            sharedPreferences.getInt(getString(keyId), defaultNumerator)
-                .asFlow()
-                .map { Fraction(it, denominator).floatValue }
-                .first()
+            val value = sharedPreferences.get().getInt(getString(keyId), defaultNumerator)
+            Fraction(value, denominator).floatValue
         }
 
     private suspend fun intPreference(
@@ -112,8 +103,6 @@ class SettingsManager(private val context: Context, sharedPreferences: Lazy<Shar
         default: Int,
     ): Int =
         withContext(Dispatchers.IO) {
-            sharedPreferences.getInt(getString(keyId), default)
-                .asFlow()
-                .first()
+            sharedPreferences.get().getInt(getString(keyId), default)
         }
 }

@@ -18,12 +18,17 @@ const LIBRETRO_GITHUB_ROOT = "https://raw.githubusercontent.com/libretro-thumbna
 let consolesCache = null;
 let consolesPromise = null;
 
-const MAX_CACHED_CONSOLES = 4;
+function getMaxCachedConsoles() {
+  const isTv = typeof document !== "undefined" && document.documentElement?.dataset?.mode === "tv";
+  const lowRam = typeof navigator !== "undefined" && typeof navigator.deviceMemory === "number" && navigator.deviceMemory <= 2;
+  return isTv || lowRam ? 2 : 4;
+}
 
 function putWithEviction(cache, key, value) {
   if (cache.has(key)) cache.delete(key);
   cache.set(key, value);
-  while (cache.size > MAX_CACHED_CONSOLES) {
+  const maxCached = getMaxCachedConsoles();
+  while (cache.size > maxCached) {
     const oldestKey = cache.keys().next().value;
     if (oldestKey === undefined) break;
     cache.delete(oldestKey);
@@ -282,40 +287,37 @@ export async function loadConsoleGames(consoleId) {
         }
       }
 
+      const isMame = isMameConsole(consoleId);
       const preparedExternalGames = new WeakMap();
       function mergeGames(externalGames) {
-        const games = [...bundledGames];
-        const seenKeys = new Set();
-        const isMame = isMameConsole(consoleId);
-
-        for (const bg of bundledGames) {
-          const k = isMame ? bg.rom : bg.file || bg.rom || bg.title;
-          if (k) seenKeys.add(`bundled:${String(k).toLowerCase()}`);
-        }
-
-        for (const eg of externalGames) {
+        if (!externalGames || externalGames.length === 0) return bundledGames;
+        const seenExternal = new Set();
+        const added = [];
+        for (let i = 0; i < externalGames.length; i++) {
+          const eg = externalGames[i];
           if (!eg || typeof eg !== "object") continue;
           const k = isMame ? eg.rom || eg.file : eg.file || eg.rom || eg.title;
           const lowerK = k ? `${eg._sourceId || "external"}:${String(k).toLowerCase()}` : "";
-          if (lowerK && seenKeys.has(lowerK)) continue;
-          if (lowerK) seenKeys.add(lowerK);
-
+          if (lowerK && seenExternal.has(lowerK)) continue;
+          if (lowerK) seenExternal.add(lowerK);
           let prepared = preparedExternalGames.get(eg);
-          if (!prepared) prepared = {
-            ...eg,
-            _key: `${eg._sourceId || "external"}:${eg._key || k}`,
-            // Keep the persisted favorite identity while focus distinguishes repository copies.
-            _favoriteKey: eg._key || k,
-            _sourceId: eg._sourceId || "external",
-            _sourceLabel: eg._sourceLabel || "Externo",
-            url: eg.url || "",
-            boxUrl: eg.boxUrl || null,
-            snapUrl: eg.snapUrl || null,
-          };
-          preparedExternalGames.set(eg, prepared);
-          games.push(prepared);
+          if (!prepared) {
+            prepared = {
+              ...eg,
+              _key: `${eg._sourceId || "external"}:${eg._key || k}`,
+              // Persisted favorites retain their identity; focus distinguishes repository copies.
+              _favoriteKey: eg._key || k,
+              _sourceId: eg._sourceId || "external",
+              _sourceLabel: eg._sourceLabel || "Externo",
+              url: eg.url || "",
+              boxUrl: eg.boxUrl || null,
+              snapUrl: eg.snapUrl || null,
+            };
+            preparedExternalGames.set(eg, prepared);
+          }
+          added.push(prepared);
         }
-        return games;
+        return added.length > 0 ? bundledGames.concat(added) : bundledGames;
       }
 
       const makeBundle = (games, loadingSources) => ({

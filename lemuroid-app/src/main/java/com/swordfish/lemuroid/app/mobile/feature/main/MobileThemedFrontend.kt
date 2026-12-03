@@ -26,7 +26,6 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -78,12 +77,14 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.KeyEventType
@@ -111,6 +112,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.flowWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.swordfish.lemuroid.app.mobile.shared.compose.ui.ConsoleRoom3DView
@@ -130,8 +134,11 @@ import com.swordfish.lemuroid.lib.library.GameSystem
 import com.swordfish.lemuroid.lib.library.SystemID
 import com.swordfish.lemuroid.lib.library.db.RetrogradeDatabase
 import com.swordfish.lemuroid.lib.library.db.entity.Game
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.withContext
 
 private const val MOBILE_ARCADE_KEY = "arcade"
 private val MOBILE_ARCADE_IDS = setOf(SystemID.FBNEO.dbname, SystemID.MAME2003PLUS.dbname)
@@ -274,19 +281,47 @@ private fun MobilePortraitThemedFrontend(
     val motion = LocalFrontendMotion.current
     val theme = LocalFrontendTheme.current
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val gameDao = remember(retrogradeDb) { retrogradeDb.gameDao() }
 
-    val systemCounts by remember(gameDao) { gameDao.selectSystemsWithCount() }.collectAsState(initial = emptyList())
-    val systemIds = remember(systemCounts) { systemCounts.map { it.systemId } }
-    val allGames by remember(systemIds) {
-        if (systemIds.isEmpty()) flowOf(emptyList()) else gameDao.selectBySystemsList(systemIds)
+    val systemCounts by remember(gameDao, lifecycleOwner) {
+        gameDao.selectSystemsWithCount()
+            .flowWithLifecycle(lifecycleOwner.lifecycle, Lifecycle.State.STARTED)
+            .distinctUntilChanged()
     }.collectAsState(initial = emptyList())
-    val recentGames by remember(gameDao) { gameDao.selectFirstUnfavoriteRecents(12) }.collectAsState(initial = emptyList())
-    val favoriteGames by remember(gameDao) { gameDao.selectFirstFavorites(20) }.collectAsState(initial = emptyList())
+    val systemIds = remember(systemCounts) { systemCounts.map { it.systemId } }
+    val allGames by remember(gameDao, systemIds, lifecycleOwner) {
+        if (systemIds.isEmpty()) {
+            flowOf(emptyList())
+        } else {
+            gameDao.selectBySystemsList(systemIds)
+                .flowWithLifecycle(lifecycleOwner.lifecycle, Lifecycle.State.STARTED)
+                .distinctUntilChanged()
+        }
+    }.collectAsState(initial = emptyList())
+    val recentGames by remember(gameDao, lifecycleOwner) {
+        gameDao.selectFirstUnfavoriteRecents(12)
+            .flowWithLifecycle(lifecycleOwner.lifecycle, Lifecycle.State.STARTED)
+            .distinctUntilChanged()
+    }.collectAsState(initial = emptyList())
+    val favoriteGames by remember(gameDao, lifecycleOwner) {
+        gameDao.selectFirstFavorites(20)
+            .flowWithLifecycle(lifecycleOwner.lifecycle, Lifecycle.State.STARTED)
+            .distinctUntilChanged()
+    }.collectAsState(initial = emptyList())
 
-    val groupedAll = remember(allGames) { MultiDiscGrouper.group(allGames) }
-    val groupedRecents = remember(recentGames) { MultiDiscGrouper.group(recentGames) }
-    val groupedFavorites = remember(favoriteGames) { MultiDiscGrouper.group(favoriteGames) }
+    var groupedAll by remember { mutableStateOf<List<GroupedGameEntry>>(emptyList()) }
+    LaunchedEffect(allGames) {
+        groupedAll = withContext(Dispatchers.Default) { MultiDiscGrouper.group(allGames) }
+    }
+    var groupedRecents by remember { mutableStateOf<List<GroupedGameEntry>>(emptyList()) }
+    LaunchedEffect(recentGames) {
+        groupedRecents = withContext(Dispatchers.Default) { MultiDiscGrouper.group(recentGames) }
+    }
+    var groupedFavorites by remember { mutableStateOf<List<GroupedGameEntry>>(emptyList()) }
+    LaunchedEffect(favoriteGames) {
+        groupedFavorites = withContext(Dispatchers.Default) { MultiDiscGrouper.group(favoriteGames) }
+    }
 
     val consoleTabs =
         remember(systemCounts) {
@@ -339,6 +374,8 @@ private fun MobilePortraitThemedFrontend(
         }
     }
 
+    val consoleTabKeys = remember(consoleTabs) { consoleTabs.map { it.key } }
+
     // SCREEN 1: 3D Console Selector for LOCADORA (Ring) & CONSOLE (80s/90s Bedroom)
     if (theme == FrontendTheme.LOCADORA && !locadoraConsoleEntered && consoleTabs.isNotEmpty()) {
         val safeIdx = locadoraRingIndex.coerceIn(0, consoleTabs.lastIndex)
@@ -369,7 +406,7 @@ private fun MobilePortraitThemedFrontend(
             onRescan = onRescan,
             scene3D = {
                 LocadoraRing3DView(
-                    consoleKeys = consoleTabs.map { it.key },
+                    consoleKeys = consoleTabKeys,
                     selectedIndex = safeIdx,
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -407,7 +444,7 @@ private fun MobilePortraitThemedFrontend(
             onRescan = onRescan,
             scene3D = {
                 ConsoleRoom3DView(
-                    consoleKeys = consoleTabs.map { it.key },
+                    consoleKeys = consoleTabKeys,
                     selectedIndex = safeIdx,
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -552,7 +589,7 @@ private fun MobilePortraitThemedFrontend(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
             ) {
-                itemsIndexed(allTabs) { _, tab ->
+                itemsIndexed(allTabs, key = { _, tab -> tab.key }) { _, tab ->
                     val active = tab.key == selectedTabKey
                     Surface(
                         shape = RoundedCornerShape(16.dp),
@@ -598,15 +635,23 @@ private fun MobilePortraitThemedFrontend(
                         )
                     }
                     FrontendTheme.NETFLIX -> {
-                        val rows =
-                            remember(filteredGames, groupedRecents, groupedFavorites, activeSystemTitle) {
-                                buildNetflixCategoryRows(
-                                    games = filteredGames,
-                                    recentGames = groupedRecents,
-                                    favoriteGames = groupedFavorites,
-                                    systemTitle = activeSystemTitle,
-                                )
-                            }
+                        val rows by produceState<List<NetflixCategoryRow>>(
+                            initialValue = emptyList(),
+                            filteredGames,
+                            groupedRecents,
+                            groupedFavorites,
+                            activeSystemTitle,
+                        ) {
+                            value =
+                                withContext(Dispatchers.Default) {
+                                    buildNetflixCategoryRows(
+                                        games = filteredGames,
+                                        recentGames = groupedRecents,
+                                        favoriteGames = groupedFavorites,
+                                        systemTitle = activeSystemTitle,
+                                    )
+                                }
+                        }
                         MobileNetflixPortrait(
                             heroEntry = selectedEntry,
                             rows = rows,
@@ -866,6 +911,7 @@ private fun MobileNetflixPortrait(
     onToggleFavorite: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val motion = LocalFrontendMotion.current
     val context = LocalContext.current
     val heroGame = heroEntry.mobileGame
 
@@ -885,9 +931,17 @@ private fun MobileNetflixPortrait(
                 Box(modifier = Modifier.fillMaxSize()) {
                     val activeUrl = screenshots.getOrNull(screenshotIdx % screenshots.size.coerceAtLeast(1))
                     if (activeUrl != null) {
-                        Crossfade(targetState = activeUrl, label = "nf_mob_hero") { url ->
+                        Crossfade(
+                            targetState = activeUrl,
+                            animationSpec = tween(motion.mediaMillis),
+                            label = "nf_mob_hero",
+                        ) { url ->
+                            val imageRequest =
+                                remember(context, url) {
+                                    ImageRequest.Builder(context).data(url).crossfade(false).build()
+                                }
                             AsyncImage(
-                                model = ImageRequest.Builder(context).data(url).crossfade(false).build(),
+                                model = imageRequest,
                                 contentDescription = heroGame.title,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize(),
@@ -992,7 +1046,7 @@ private fun MobileNetflixPortrait(
                     contentPadding = PaddingValues(horizontal = 14.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    itemsIndexed(row.games) { idx, entry ->
+                    itemsIndexed(row.games, key = { idx, entry -> "${row.id}_${entry.mobileGame.id}_$idx" }) { idx, entry ->
                         val g = entry.mobileGame
                         val isSelected = g.id == heroGame.id
                         Row(verticalAlignment = Alignment.Bottom) {
@@ -1053,6 +1107,7 @@ private fun MobileRetroTubePortrait(
     onToggleFavorite: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val motion = LocalFrontendMotion.current
     val context = LocalContext.current
     val safeSelectedIdx = if (games.isEmpty()) 0 else selectedIndex.coerceIn(0, games.lastIndex)
     val selectedGame = games.getOrNull(safeSelectedIdx)?.mobileGame ?: return
@@ -1088,9 +1143,17 @@ private fun MobileRetroTubePortrait(
                 ) {
                     val activeUrl = screenshots.getOrNull(screenshotIdx % screenshots.size.coerceAtLeast(1))
                     if (activeUrl != null) {
-                        Crossfade(targetState = activeUrl, label = "crt_mob") { url ->
+                        Crossfade(
+                            targetState = activeUrl,
+                            animationSpec = tween(motion.mediaMillis),
+                            label = "crt_mob",
+                        ) { url ->
+                            val imageRequest =
+                                remember(context, url) {
+                                    ImageRequest.Builder(context).data(url).crossfade(false).build()
+                                }
                             AsyncImage(
-                                model = ImageRequest.Builder(context).data(url).crossfade(false).build(),
+                                model = imageRequest,
                                 contentDescription = selectedGame.title,
                                 contentScale = ContentScale.Fit,
                                 modifier = Modifier.fillMaxSize(),
@@ -1100,13 +1163,21 @@ private fun MobileRetroTubePortrait(
                         LemuroidGameImage(game = selectedGame, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
                     }
                     // Scanlines
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        var y = 0f
-                        while (y < size.height) {
-                            drawLine(Color.Black.copy(alpha = 0.22f), Offset(0f, y), Offset(size.width, y), 1.5f)
-                            y += 5f
-                        }
-                    }
+                    Box(
+                        modifier =
+                            Modifier
+                                .fillMaxSize()
+                                .drawWithCache {
+                                    val scanlineColor = Color.Black.copy(alpha = 0.22f)
+                                    onDrawBehind {
+                                        var y = 0f
+                                        while (y < size.height) {
+                                            drawLine(scanlineColor, Offset(0f, y), Offset(size.width, y), 1.5f)
+                                            y += 5f
+                                        }
+                                    }
+                                },
+                    )
                     Text(
                         text = "CH ${(selectedIndex + 1).toString().padStart(2, '0')}",
                         color = Color(0xFF9ADF8D),
@@ -1144,7 +1215,7 @@ private fun MobileRetroTubePortrait(
             modifier = Modifier.weight(1f).fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            itemsIndexed(games) { index, entry ->
+            itemsIndexed(games, key = { idx, entry -> "${entry.mobileGame.id}_$idx" }) { index, entry ->
                 val isSelected = index == selectedIndex
                 Surface(
                     shape = RoundedCornerShape(6.dp),
@@ -1218,9 +1289,17 @@ private fun MobileLocadoraShelfPortrait(
             ) {
                 val activeUrl = screenshots.getOrNull(screenshotIdx % screenshots.size.coerceAtLeast(1))
                 if (activeUrl != null) {
-                    Crossfade(targetState = activeUrl, label = "loc_mob_snap") { url ->
+                    Crossfade(
+                        targetState = activeUrl,
+                        animationSpec = tween(motion.mediaMillis),
+                        label = "loc_mob_snap",
+                    ) { url ->
+                        val imageRequest =
+                            remember(context, url) {
+                                ImageRequest.Builder(context).data(url).crossfade(false).build()
+                            }
                         AsyncImage(
-                            model = ImageRequest.Builder(context).data(url).crossfade(false).build(),
+                            model = imageRequest,
                             contentDescription = selectedGame.title,
                             contentScale = ContentScale.Fit,
                             modifier = Modifier.fillMaxSize(),
@@ -1274,7 +1353,7 @@ private fun MobileLocadoraShelfPortrait(
                     .padding(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            itemsIndexed(rows) { rowIdx, rowItems ->
+            itemsIndexed(rows, key = { rowIdx, rowItems -> "mob_shelf_${rowIdx}_${rowItems.firstOrNull()?.mobileGame?.id ?: 0}" }) { rowIdx, rowItems ->
                 Column {
                     Row(
                         modifier = Modifier.fillMaxWidth().height(112.dp),
@@ -1356,10 +1435,11 @@ private fun MobileShowcaseAndGridPortrait(
     onToggleFavorite: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val motion = LocalFrontendMotion.current
     val context = LocalContext.current
     val safeSelectedIdx = if (games.isEmpty()) 0 else selectedIndex.coerceIn(0, games.lastIndex)
     val selectedGame = games.getOrNull(safeSelectedIdx)?.mobileGame ?: return
-    val vinylAngle by if (theme == FrontendTheme.THRASH_METAL) {
+    val vinylAngleState = if (theme == FrontendTheme.THRASH_METAL) {
         rememberFrontendLoop(durationMillis = 4800)
     } else {
         androidx.compose.runtime.rememberUpdatedState(0f)
@@ -1401,16 +1481,27 @@ private fun MobileShowcaseAndGridPortrait(
 
                     FrontendTheme.THRASH_METAL -> {
                         Box(modifier = Modifier.width(156.dp).fillMaxHeight(), contentAlignment = Alignment.CenterStart) {
-                            Canvas(modifier = Modifier.align(Alignment.CenterEnd).size(112.dp)) {
-                                val r = size.minDimension / 2f
-                                val c = Offset(size.width / 2f, size.height / 2f)
-                                rotate(vinylAngle, c) {
-                                    drawCircle(Color(0xFF0A0A0D), r, c)
-                                    drawCircle(Color.White.copy(alpha = 0.10f), r * 0.72f, c, style = Stroke(1.5f))
-                                    drawCircle(Color(0xFFCC0000), r * 0.34f, c)
-                                    drawCircle(Color.Black, r * 0.08f, c)
-                                }
-                            }
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .align(Alignment.CenterEnd)
+                                        .size(112.dp)
+                                        .graphicsLayer { rotationZ = vinylAngleState.value }
+                                        .drawWithCache {
+                                            val r = size.minDimension / 2f
+                                            val c = Offset(size.width / 2f, size.height / 2f)
+                                            val vinylBg = Color(0xFF0A0A0D)
+                                            val grooveColor = Color.White.copy(alpha = 0.10f)
+                                            val grooveStroke = Stroke(1.5f)
+                                            val labelColor = Color(0xFFCC0000)
+                                            onDrawBehind {
+                                                drawCircle(vinylBg, r, c)
+                                                drawCircle(grooveColor, r * 0.72f, c, style = grooveStroke)
+                                                drawCircle(labelColor, r * 0.34f, c)
+                                                drawCircle(Color.Black, r * 0.08f, c)
+                                            }
+                                        },
+                            )
                             Surface(
                                 modifier = Modifier.size(112.dp),
                                 color = Color.Black,
@@ -1432,9 +1523,17 @@ private fun MobileShowcaseAndGridPortrait(
                         ) {
                             val activeUrl = screenshots.getOrNull(screenshotIdx % screenshots.size.coerceAtLeast(1))
                             if (activeUrl != null) {
-                                Crossfade(targetState = activeUrl, label = "mob_snap") { url ->
+                                Crossfade(
+                                    targetState = activeUrl,
+                                    animationSpec = tween(motion.mediaMillis),
+                                    label = "mob_snap",
+                                ) { url ->
+                                    val imageRequest =
+                                        remember(context, url) {
+                                            ImageRequest.Builder(context).data(url).crossfade(false).build()
+                                        }
                                     AsyncImage(
-                                        model = ImageRequest.Builder(context).data(url).crossfade(false).build(),
+                                        model = imageRequest,
                                         contentDescription = selectedGame.title,
                                         contentScale = ContentScale.Fit,
                                         modifier = Modifier.fillMaxSize(),

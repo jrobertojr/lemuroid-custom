@@ -268,8 +268,10 @@ function renderSearchModalResults() {
     if (searchModalRegion !== "all" && g.region !== searchModalRegion) continue;
     if (searchModalSource !== "all" && (g._sourceId || "bundled") !== searchModalSource) continue;
     if (q) {
-      const hay = `${g.title || ""} ${g.rom || ""} ${g.file || ""} ${g.maker || ""}`.toLowerCase();
-      if (!hay.includes(q)) continue;
+      if (g._searchKey === undefined) {
+        g._searchKey = `${g.title || ""} ${g.rom || ""} ${g.file || ""} ${g.maker || ""}`.toLowerCase();
+      }
+      if (!g._searchKey.includes(q)) continue;
     }
     matches.push(g);
     if (matches.length >= 80) break;
@@ -1758,8 +1760,37 @@ async function prepareDashboard() {
 
 }
 
+/** Android injects the complete SAF/config bridge asynchronously after page load. */
+function waitForNativeBridge() {
+  const isReady = () => Boolean(window.Capacitor?.Plugins?.LocadouraNative);
+  if (typeof window === "undefined" || !window.LemuroidLocadoraNative || isReady()) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve, reject) => {
+    let watchdog = null;
+    const cleanup = () => {
+      window.removeEventListener("lemuroid-native-ready", onReady);
+      if (watchdog !== null) clearTimeout(watchdog);
+    };
+    const onReady = () => {
+      if (!isReady()) return;
+      cleanup();
+      resolve();
+    };
+    window.addEventListener("lemuroid-native-ready", onReady);
+    watchdog = setTimeout(() => {
+      cleanup();
+      reject(new Error("A ponte Android não ficou pronta. Feche e abra novamente a Locadora."));
+    }, 30000);
+    // Also handle a bridge completed immediately before the listener was installed.
+    onReady();
+  });
+}
+
 async function bootstrap() {
   try {
+    await waitForNativeBridge();
+    reloadSettingsFromStorage();
     await prepareDashboard();
   } catch (err) {
     console.error("Locadora initialization failed", err);
@@ -1774,6 +1805,13 @@ async function bootstrap() {
       requestAnimationFrame(() => {
         splashEl.classList.add("is-hidden");
         splashEl.setAttribute("aria-hidden", "true");
+        const hideSplash = () => {
+          if (splashEl.classList.contains("is-hidden")) {
+            splashEl.style.display = "none";
+          }
+        };
+        splashEl.addEventListener("transitionend", hideSplash, { once: true });
+        setTimeout(hideSplash, 350);
       });
     }
   }

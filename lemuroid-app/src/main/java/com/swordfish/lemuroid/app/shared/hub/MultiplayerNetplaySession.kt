@@ -429,6 +429,10 @@ class MultiplayerNetplaySession(
         // Shared fallback frame ticker for non-lockstep peers (e.g. external RetroArch clients)
         scope.launch {
             while (!closed.get() && scope.isActive) {
+                if (isVideoGameLockstepActive || peers.isEmpty() || isRemotePaused) {
+                    delay(250L)
+                    continue
+                }
                 delay(17L)
                 if (!isVideoGameLockstepActive && peers.isNotEmpty() && !isRemotePaused) {
                     val elapsed = System.currentTimeMillis() - lastEmulatorFrameMs.get()
@@ -2788,7 +2792,7 @@ class MultiplayerNetplaySession(
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
-        val activePeers = peers.values.toList()
+        val activePeers = ArrayList(peers.values)
         peers.clear()
         val cOut = clientOutputStream
         val cSock = clientSocket

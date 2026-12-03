@@ -10,6 +10,7 @@ import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.opengl.GLUtils
 import android.opengl.Matrix
+import android.util.LruCache
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
@@ -108,6 +109,8 @@ class Hardware3DRenderer(
 
     private var programId: Int = 0
     private var textureId: Int = 0
+    private var uploadedTexWidth: Int = 0
+    private var uploadedTexHeight: Int = 0
 
     // Shader locations
     private var aPositionLoc: Int = -1
@@ -129,12 +132,23 @@ class Hardware3DRenderer(
     private val modelMatrix = FloatArray(16)
     private val vpMatrix = FloatArray(16)
     private val mvpMatrix = FloatArray(16)
+    private var vpDirty: Boolean = true
+    private var cachedCameraY: Float = Float.NaN
+    private var cachedCameraZ: Float = Float.NaN
 
     private var viewportAspect: Float = 1f
     private var angleY: Float = -22f
     private var lastFrameNanos: Long = 0L
 
     private var meshParts: List<MeshPart> = emptyList()
+    private var activeCenterY: Float = 0f
+    private var activeVboIds: IntArray = IntArray(0)
+    private var contextGeneration: Int = 0
+    private var vboContextGeneration: Int = -1
+
+    private val letterboxLock = Any()
+    private val letterboxPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val letterboxRectF = RectF()
 
     /**
      * Thread-safely updates the target 3D hardware geometry and shell color.
@@ -232,6 +246,16 @@ class Hardware3DRenderer(
         uTextureLoc = GLES20.glGetUniformLocation(programId, "uTexture")
         uCameraPosLoc = GLES20.glGetUniformLocation(programId, "uCameraPos")
 
+        GLES20.glUseProgram(programId)
+        GLES20.glUniform1i(uTextureLoc, 0)
+
+        contextGeneration++
+        activeVboIds = IntArray(0)
+        vboContextGeneration = -1
+        uploadedTexWidth = 0
+        uploadedTexHeight = 0
+        vpDirty = true
+
         val textures = IntArray(1)
         GLES20.glGenTextures(1, textures, 0)
         textureId = textures[0]
@@ -263,6 +287,7 @@ class Hardware3DRenderer(
         GLES20.glViewport(0, 0, safeW, safeH)
         viewportAspect = safeW.toFloat() / safeH.toFloat()
         Matrix.perspectiveM(projectionMatrix, 0, 36f, viewportAspect, 1.0f, 20.0f)
+        vpDirty = true
     }
 
     override fun onDrawFrame(gl: GL10?) {
@@ -288,10 +313,20 @@ class Hardware3DRenderer(
         }
 
         if (rebuildMesh) {
-            meshParts = loadMediaMesh(systemId) ?: buildMeshForType(type, shellColor)
+            val cachedMedia = loadMediaMesh(systemId)
+            if (cachedMedia != null) {
+                meshParts = cachedMedia.parts
+                activeCenterY = cachedMedia.centerY
+            } else {
+                meshParts = buildMeshForType(type, shellColor)
+                activeCenterY = 0f
+            }
+            uploadMeshVbos(meshParts)
             activeSystemId = systemId
             activeType = type
             activeShellColor = shellColor.copyOf()
+        } else if (vboContextGeneration != contextGeneration) {
+            uploadMeshVbos(meshParts)
         }
 
         // Hold ownership through the upload so replacement/release cannot recycle its source.
@@ -300,7 +335,13 @@ class Hardware3DRenderer(
                 val bitmap = coverBitmap
                 if (bitmap != null && !bitmap.isRecycled) {
                     GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textureId)
-                    GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0)
+                    if (bitmap.width == uploadedTexWidth && bitmap.height == uploadedTexHeight) {
+                        GLUtils.texSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, bitmap)
+                    } else {
+                        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0)
+                        uploadedTexWidth = bitmap.width
+                        uploadedTexHeight = bitmap.height
+                    }
                     hasUploadedTexture = true
                 } else {
                     uploadSolidFallbackTexture()
@@ -338,24 +379,32 @@ class Hardware3DRenderer(
         val cameraZ = baseCamZ * aspectComp
         val cameraY = if (type == Hardware3DType.MINI_ARCADE) 0.12f else 0.0f
 
-        Matrix.setLookAtM(
-            viewMatrix,
-            0,
-            0f,
-            cameraY,
-            cameraZ,
-            0f,
-            0f,
-            0f,
-            0f,
-            1f,
-            0f,
-        )
-        Matrix.multiplyMM(vpMatrix, 0, projectionMatrix, 0, viewMatrix, 0)
+        if (vpDirty || cameraY != cachedCameraY || cameraZ != cachedCameraZ) {
+            Matrix.setLookAtM(
+                viewMatrix,
+                0,
+                0f,
+                cameraY,
+                cameraZ,
+                0f,
+                0f,
+                0f,
+                0f,
+                1f,
+                0f,
+            )
+            Matrix.multiplyMM(vpMatrix, 0, projectionMatrix, 0, viewMatrix, 0)
+            cachedCameraY = cameraY
+            cachedCameraZ = cameraZ
+            vpDirty = false
+        }
 
         Matrix.setIdentityM(modelMatrix, 0)
         Matrix.rotateM(modelMatrix, 0, rotX, 1f, 0f, 0f)
         Matrix.rotateM(modelMatrix, 0, rotY, 0f, 1f, 0f)
+        if (activeCenterY != 0f) {
+            Matrix.translateM(modelMatrix, 0, 0f, -activeCenterY, 0f)
+        }
         Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
 
         GLES20.glUseProgram(programId)
@@ -364,24 +413,27 @@ class Hardware3DRenderer(
         GLES20.glUniform3f(uCameraPosLoc, 0f, cameraY, cameraZ)
 
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textureId)
-        GLES20.glUniform1i(uTextureLoc, 0)
+        var boundTextureId = 0
 
         GLES20.glEnableVertexAttribArray(aPositionLoc)
         GLES20.glEnableVertexAttribArray(aNormalLoc)
         GLES20.glEnableVertexAttribArray(aTexCoordLoc)
 
-        for (part in meshParts) {
-            val buf = part.vertexBuffer
-            if (part.vertexCount <= 0 || buf.limit() < 8) continue
-            buf.position(0)
-            GLES20.glVertexAttribPointer(aPositionLoc, 3, GLES20.GL_FLOAT, false, STRIDE_BYTES, buf)
-            buf.position(3)
-            GLES20.glVertexAttribPointer(aNormalLoc, 3, GLES20.GL_FLOAT, false, STRIDE_BYTES, buf)
-            buf.position(6)
-            GLES20.glVertexAttribPointer(aTexCoordLoc, 2, GLES20.GL_FLOAT, false, STRIDE_BYTES, buf)
+        for (i in meshParts.indices) {
+            val part = meshParts[i]
+            val vboId = activeVboIds.getOrElse(i) { 0 }
+            if (part.vertexCount <= 0 || vboId == 0) continue
 
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, if (part.useAtlas) atlasTextureId else textureId)
+            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, vboId)
+            GLES20.glVertexAttribPointer(aPositionLoc, 3, GLES20.GL_FLOAT, false, STRIDE_BYTES, 0)
+            GLES20.glVertexAttribPointer(aNormalLoc, 3, GLES20.GL_FLOAT, false, STRIDE_BYTES, 12)
+            GLES20.glVertexAttribPointer(aTexCoordLoc, 2, GLES20.GL_FLOAT, false, STRIDE_BYTES, 24)
+
+            val desiredTextureId = if (part.useAtlas) atlasTextureId else textureId
+            if (boundTextureId != desiredTextureId) {
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, desiredTextureId)
+                boundTextureId = desiredTextureId
+            }
             GLES20.glUniform4fv(uColorLoc, 1, part.color, 0)
             GLES20.glUniform1f(uUseTextureLoc, if (part.useAtlas || (part.useTexture && hasUploadedTexture)) 1.0f else 0.0f)
             GLES20.glUniform1f(uShininessLoc, part.shininess)
@@ -391,9 +443,47 @@ class Hardware3DRenderer(
             GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, part.vertexCount)
         }
 
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
         GLES20.glDisableVertexAttribArray(aPositionLoc)
         GLES20.glDisableVertexAttribArray(aNormalLoc)
         GLES20.glDisableVertexAttribArray(aTexCoordLoc)
+    }
+
+    private fun uploadMeshVbos(parts: List<MeshPart>) {
+        if (activeVboIds.isNotEmpty() && vboContextGeneration == contextGeneration) {
+            GLES20.glDeleteBuffers(activeVboIds.size, activeVboIds, 0)
+        }
+        if (parts.isEmpty()) {
+            activeVboIds = IntArray(0)
+            vboContextGeneration = contextGeneration
+            return
+        }
+        val ids = IntArray(parts.size)
+        GLES20.glGenBuffers(parts.size, ids, 0)
+        for (i in parts.indices) {
+            val part = parts[i]
+            val buf = part.vertexBuffer
+            val floatCount = part.vertexCount * FLOATS_PER_VERTEX
+            if (part.vertexCount <= 0 || buf.limit() < floatCount) {
+                if (ids[i] != 0) {
+                    GLES20.glDeleteBuffers(1, ids, i)
+                    ids[i] = 0
+                }
+                continue
+            }
+            val uploadView = buf.duplicate()
+            uploadView.position(0)
+            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, ids[i])
+            GLES20.glBufferData(
+                GLES20.GL_ARRAY_BUFFER,
+                floatCount * 4,
+                uploadView,
+                GLES20.GL_STATIC_DRAW,
+            )
+        }
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
+        activeVboIds = ids
+        vboContextGeneration = contextGeneration
     }
 
     private fun uploadSolidFallbackTexture() {
@@ -401,6 +491,8 @@ class Hardware3DRenderer(
         fallback.eraseColor(Color.rgb(20, 24, 34))
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textureId)
         GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, fallback, 0)
+        uploadedTexWidth = 4
+        uploadedTexHeight = 4
         fallback.recycle()
     }
 
@@ -418,8 +510,10 @@ class Hardware3DRenderer(
         val left = (size - dstW) * 0.5f
         val top = (size - dstH) * 0.5f
 
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        canvas.drawBitmap(source, null, RectF(left, top, left + dstW, top + dstH), paint)
+        synchronized(letterboxLock) {
+            letterboxRectF.set(left, top, left + dstW, top + dstH)
+            canvas.drawBitmap(source, null, letterboxRectF, letterboxPaint)
+        }
         return out
     }
 
@@ -427,40 +521,39 @@ class Hardware3DRenderer(
     // Procedural 3D Hardware Meshes
     // -------------------------------------------------------------------------
 
-    private fun loadMediaMesh(systemId: String): List<MeshPart>? {
+    private fun loadMediaMesh(systemId: String): CachedL3dModel? {
         val assetContext = context ?: return null
         if (systemId.isBlank()) return null
+        mediaModelCache.get(systemId)?.let { return it }
         val parts = loadBlenderL3dFromAssets(assetContext, "media_$systemId") ?: return null
         // Room models rest on y=0; the showcase camera looks at the object's centre.
         var bottom = Float.POSITIVE_INFINITY
         var top = Float.NEGATIVE_INFINITY
-        parts.forEach { part ->
-            repeat(part.vertexCount) { vertex ->
-                val y = part.vertexBuffer.get(vertex * 8 + 1)
-                bottom = minOf(bottom, y)
-                top = maxOf(top, y)
+        for (part in parts) {
+            val buf = part.vertexBuffer
+            for (vertex in 0 until part.vertexCount) {
+                val y = buf.get(vertex * 8 + 1)
+                if (y < bottom) bottom = y
+                if (y > top) top = y
             }
         }
-        val centerY = (bottom + top) * 0.5f
-        return parts.mapIndexed { index, part ->
-            val centeredVertices = ByteBuffer.allocateDirect(part.vertexCount * 8 * 4)
-                .order(ByteOrder.nativeOrder()).asFloatBuffer()
-            repeat(part.vertexCount * 8) { offset ->
-                val value = part.vertexBuffer.get(offset)
-                centeredVertices.put(if (offset % 8 == 1) value - centerY else value)
+        val centerY = if (bottom.isFinite() && top.isFinite()) (bottom + top) * 0.5f else 0f
+        val wrappedParts =
+            parts.mapIndexed { index, part ->
+                MeshPart(
+                    vertexBuffer = part.vertexBuffer,
+                    vertexCount = part.vertexCount,
+                    color = part.color,
+                    useTexture = index == parts.lastIndex,
+                    useAtlas = index != parts.lastIndex,
+                    shininess = part.shininess,
+                    specStrength = part.specStrength,
+                    emissive = part.emissive,
+                )
             }
-            centeredVertices.position(0)
-            MeshPart(
-                vertexBuffer = centeredVertices,
-                vertexCount = part.vertexCount,
-                color = part.color,
-                useTexture = index == parts.lastIndex,
-                useAtlas = index != parts.lastIndex,
-                shininess = part.shininess,
-                specStrength = part.specStrength,
-                emissive = part.emissive,
-            )
-        }
+        val cached = CachedL3dModel(parts = wrappedParts, centerY = centerY)
+        mediaModelCache.put(systemId, cached)
+        return cached
     }
 
     private fun canonicalMediaKey(key: String): String = when (key.trim().lowercase(java.util.Locale.ROOT)) {
@@ -1276,10 +1369,16 @@ class Hardware3DRenderer(
         return prog
     }
 
+    private data class CachedL3dModel(
+        val parts: List<MeshPart>,
+        val centerY: Float,
+    )
+
     companion object {
         private const val TEX_SIZE = 512
         private const val FLOATS_PER_VERTEX = 8
         private const val STRIDE_BYTES = FLOATS_PER_VERTEX * 4
+        private val mediaModelCache = LruCache<String, CachedL3dModel>(32)
 
         private const val VERTEX_SHADER = """
             uniform mat4 uMVPMatrix;
@@ -1328,19 +1427,20 @@ class Hardware3DRenderer(
                 }
 
                 // Directional key light (studio softbox top-right-front)
-                vec3 keyDir = normalize(vec3(0.55, 0.75, 0.85));
+                const vec3 keyDir = vec3(0.436522, 0.595257, 0.674624);
                 float keyDiff = max(dot(N, keyDir), 0.0);
                 vec3 keyHalf = normalize(keyDir + V);
                 float keySpec = pow(max(dot(N, keyHalf), 0.0), uShininess) * uSpecStrength;
 
                 // Soft cool fill light
-                vec3 fillDir = normalize(vec3(-0.75, -0.25, 0.55));
+                const vec3 fillDir = vec3(-0.778761, -0.259587, 0.571092);
                 float fillDiff = max(dot(N, fillDir), 0.0) * 0.28;
 
                 // Rim backlight + Fresnel edge highlight
-                vec3 rimDir = normalize(vec3(-0.45, 0.65, -0.85));
+                const vec3 rimDir = vec3(-0.387657, 0.559950, -0.732242);
                 float rimDiff = max(dot(N, rimDir), 0.0) * 0.36;
-                float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.0) * 0.28;
+                float fresnelBase = 1.0 - max(dot(N, V), 0.0);
+                float fresnel = (fresnelBase * fresnelBase * fresnelBase) * 0.28;
 
                 vec3 ambient = baseColor.rgb * 0.28;
                 vec3 diffuse = baseColor.rgb * (keyDiff * 0.78 + fillDiff)

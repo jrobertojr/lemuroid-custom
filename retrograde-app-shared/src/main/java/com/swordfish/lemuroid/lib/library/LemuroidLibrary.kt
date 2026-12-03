@@ -91,7 +91,14 @@ class LemuroidLibrary(
         startedAtMs: Long,
         gameMetadata: GameMetadataProvider,
     ) = flow<Unit> {
-        val entries = batch.map { fetchEntriesFromDatabase(it) }
+        val uris = batch.map { it.primaryFile.uri.toString() }
+        val existingByUri =
+            if (uris.isEmpty()) {
+                emptyMap()
+            } else {
+                retrogradedb.gameDao().selectByFileUris(uris).associateBy { it.fileUri }
+            }
+        val entries = batch.map { buildScanEntry(it, existingByUri[it.primaryFile.uri.toString()]) }
 
         val existingEntries = entries.filterIsInstance<ScanEntry.GameFile>()
         handleExistingEntries(existingEntries, startedAtMs)
@@ -101,12 +108,6 @@ class LemuroidLibrary(
                 .map { buildEntryFromMetadata(it.file, provider, gameMetadata, startedAtMs) }
 
         handleNewEntries(newEntries, startedAtMs, provider)
-    }
-
-    private fun fetchEntriesFromDatabase(storageFile: GroupedStorageFiles): ScanEntry {
-        Timber.d("Retrieving scan entry for uri: ${storageFile.primaryFile}")
-        val game = retrogradedb.gameDao().selectByFileUri(storageFile.primaryFile.uri.toString())
-        return buildScanEntry(storageFile, game)
     }
 
     private fun buildScanEntry(
@@ -180,13 +181,12 @@ class LemuroidLibrary(
             entries
                 .filterIsInstance<ScanEntry.GameFile>()
 
-        val unknownFiles =
+        val unknownEntries =
             entries
                 .filterIsInstance<ScanEntry.File>()
-                .flatMap { it.file.allFiles() }
 
         handleNewGames(gameFiles, startedAtMs)
-        handleUnknownFiles(provider, unknownFiles, startedAtMs)
+        handleUnknownFiles(provider, unknownEntries, startedAtMs)
     }
 
     private fun handleNewGames(
@@ -215,15 +215,20 @@ class LemuroidLibrary(
 
     private fun handleUnknownFiles(
         provider: StorageProvider,
-        files: List<BaseStorageFile>,
+        entries: List<ScanEntry.File>,
         startedAtMs: Long,
     ) {
-        files.forEach { baseStorageFile ->
-            val storageFile = safeStorageFile(provider, baseStorageFile)
-            val inputStream = storageFile?.uri?.let { provider.getInputStream(it) }
-
-            if (storageFile != null && inputStream != null) {
-                biosManager.tryAddBiosAfter(storageFile, inputStream, startedAtMs)
+        entries.forEach { entry ->
+            val storageFiles =
+                if (entry.parsedFiles.isNotEmpty()) {
+                    entry.parsedFiles
+                } else {
+                    entry.file.allFiles().mapNotNull { safeStorageFile(provider, it) }
+                }
+            storageFiles.forEach { storageFile ->
+                provider.getInputStream(storageFile.uri)?.use { inputStream ->
+                    biosManager.tryAddBiosAfter(storageFile, inputStream, startedAtMs)
+                }
             }
         }
     }
@@ -234,16 +239,23 @@ class LemuroidLibrary(
         metadataProvider: GameMetadataProvider,
         startedAtMs: Long,
     ): ScanEntry {
+        val parsedFiles = mutableListOf<StorageFile>()
         val game =
             sortedFilesForScanning(groupedStorageFile).asFlow()
-                .mapNotNull { safeStorageFile(provider, it) }
+                .mapNotNull { baseFile ->
+                    safeStorageFile(provider, baseFile)?.also { parsedFiles.add(it) }
+                }
                 .mapNotNull { storageFile ->
                     val metadata = metadataProvider.retrieveMetadata(storageFile)
                     convertGameMetadataToGame(groupedStorageFile, storageFile, metadata, startedAtMs)
                 }
                 .firstOrNull()
 
-        return buildScanEntry(groupedStorageFile, game)
+        return if (game != null) {
+            ScanEntry.GameFile(groupedStorageFile, game)
+        } else {
+            ScanEntry.File(groupedStorageFile, parsedFiles)
+        }
     }
 
     private fun safeStorageFile(
@@ -333,7 +345,10 @@ class LemuroidLibrary(
     private sealed class ScanEntry {
         data class GameFile(val file: GroupedStorageFiles, val game: Game) : ScanEntry()
 
-        data class File(val file: GroupedStorageFiles) : ScanEntry()
+        data class File(
+            val file: GroupedStorageFiles,
+            val parsedFiles: List<StorageFile> = emptyList(),
+        ) : ScanEntry()
     }
 
     companion object {

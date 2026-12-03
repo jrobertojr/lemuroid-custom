@@ -9,14 +9,30 @@ let currentSnapshot = null;
 const focusHistory = [];
 let onFocusChangeCb = null;
 
+function hasHiddenAncestor(el) {
+  for (let node = el; node; node = node.parentElement ?? node.parent) {
+    if (
+      node.hidden ||
+      node.classList?.contains?.("hidden") ||
+      node.getAttribute?.("aria-hidden") === "true" ||
+      node.hasAttribute?.("inert") ||
+      (!node.hasAttribute && node.getAttribute?.("inert") !== null) ||
+      node.style?.display === "none" ||
+      node.style?.visibility === "hidden"
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function isElementVisible(el, rects = null) {
   if (!el || !el.isConnected) return false;
-  if (el.disabled || el.getAttribute("aria-disabled") === "true") return false;
-  if (el.closest('[aria-hidden="true"]')) return false;
-  if (el.closest(".hidden") || el.closest("[inert]")) return false;
+  if (el.disabled || el.getAttribute?.("aria-disabled") === "true") return false;
+  if (hasHiddenAncestor(el)) return false;
 
-  const style = typeof getComputedStyle === "function" ? getComputedStyle(el) : null;
-  if (style && (style.display === "none" || style.visibility === "hidden")) {
+  if (typeof el.offsetWidth === "number" && typeof el.offsetHeight === "number" &&
+      el.offsetWidth === 0 && el.offsetHeight === 0) {
     return false;
   }
 
@@ -26,7 +42,7 @@ function isElementVisible(el, rects = null) {
 }
 
 // Identity survives a catalogue refresh, unlike a DOM reference or a title.
-function snapshot(el, scope) {
+function snapshot(el, scope, knownRect = null) {
   const identity = [];
   for (const name of ["id", "data-focus-key", "data-tv-game-key", "data-tv-console-id"]) {
     const value = el.getAttribute(name);
@@ -38,7 +54,7 @@ function snapshot(el, scope) {
       if (value !== null) identity.push([name, value]);
     }
   }
-  return { element: el, scope, identity, rect: el.getBoundingClientRect() };
+  return { element: el, scope, identity, rect: knownRect || el.getBoundingClientRect() };
 }
 
 function restoreSnapshot(saved, candidates, allowNearest = false) {
@@ -53,13 +69,13 @@ function restoreSnapshot(saved, candidates, allowNearest = false) {
   if (allowNearest) {
     const group = saved.element.getAttribute("data-focus-group");
     const siblings = group ? candidates.filter(el => el.getAttribute("data-focus-group") === group) : [];
-    return siblings.sort((a, b) => {
-      const distance = el => {
-        const r = el.getBoundingClientRect();
-        return Math.abs(r.left - saved.rect.left) + Math.abs(r.top - saved.rect.top);
-      };
-      return distance(a) - distance(b);
-    })[0] || null;
+    if (siblings.length === 0) return null;
+    const measured = siblings.map((el) => {
+      const r = el.getBoundingClientRect();
+      return { el, dist: Math.abs(r.left - saved.rect.left) + Math.abs(r.top - saved.rect.top) };
+    });
+    measured.sort((a, b) => a.dist - b.dist);
+    return measured[0].el;
   }
   return null;
 }
@@ -137,8 +153,17 @@ export function clearFocus() {
  * Focuses a specific [data-focusable="true"] element, adds `.is-focused`, and scrolls into view.
  */
 export function focusElement(el, options = {}) {
-  const { scroll = true, silent = false } = options;
-  if (!el || el.getAttribute?.("data-focusable") !== "true" || !isElementVisible(el)) {
+  const { scroll = true, silent = false, rect: passedRect = null } = options;
+  if (!el || el.getAttribute?.("data-focusable") !== "true") {
+    return null;
+  }
+
+  let measuredRect = passedRect;
+  if (!measuredRect) {
+    const tmpRects = new Map();
+    if (!isElementVisible(el, tmpRects)) return null;
+    measuredRect = tmpRects.get(el) || null;
+  } else if (!el.isConnected || el.disabled) {
     return null;
   }
 
@@ -146,17 +171,23 @@ export function focusElement(el, options = {}) {
   if (scope !== document && !scope?.contains(el)) return null;
 
   const prev = currentFocused;
+  const prevSnapshot =
+    prev && prev !== el && currentSnapshot?.scope !== scope
+      ? (currentSnapshot || snapshot(prev, scope))
+      : null;
+  const nextSnapshot = snapshot(el, scope, measuredRect);
+
   if (prev && prev !== el && prev.classList) {
     prev.classList.remove("is-focused");
   }
 
   // Keep overlay origins independently of how many items are traversed inside it.
-  if (prev && prev !== el && currentSnapshot?.scope !== scope) {
-    focusHistory.push(currentSnapshot || snapshot(prev, scope));
+  if (prevSnapshot) {
+    focusHistory.push(prevSnapshot);
     if (focusHistory.length > 32) focusHistory.shift();
   }
   currentFocused = el;
-  currentSnapshot = snapshot(el, scope);
+  currentSnapshot = nextSnapshot;
   el.classList.add("is-focused");
 
   if (typeof el.focus === "function") {
@@ -312,7 +343,7 @@ export function move(direction) {
   }
 
   if (bestEl) {
-    return focusElement(bestEl);
+    return focusElement(bestEl, { rect: rects.get(bestEl) });
   }
   return null;
 }

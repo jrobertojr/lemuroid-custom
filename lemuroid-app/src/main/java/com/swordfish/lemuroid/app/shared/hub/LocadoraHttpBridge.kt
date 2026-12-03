@@ -5,6 +5,8 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Xml
 import androidx.documentfile.provider.DocumentFile
+import com.swordfish.lemuroid.app.shared.network.SharedHttpClient
+import okhttp3.Call
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
@@ -40,8 +42,10 @@ class LocadoraHttpBridge(
     private val context: Context,
     private val repoStore: LocadoraRepoStore,
 ) {
+    private val callTag = Any()
+
     private val client: OkHttpClient =
-        OkHttpClient.Builder()
+        SharedHttpClient.newBuilder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(25, TimeUnit.SECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)
@@ -54,10 +58,17 @@ class LocadoraHttpBridge(
             if (!exists()) mkdirs()
         }
 
+    private fun newTaggedCall(request: Request): Call =
+        client.newCall(request.newBuilder().tag(callTag).build())
+
     fun shutdown() {
         runCatching {
-            client.dispatcher.cancelAll()
-            client.connectionPool.evictAll()
+            for (call in client.dispatcher.queuedCalls()) {
+                if (call.request().tag() === callTag) call.cancel()
+            }
+            for (call in client.dispatcher.runningCalls()) {
+                if (call.request().tag() === callTag) call.cancel()
+            }
         }
     }
 
@@ -159,7 +170,7 @@ class LocadoraHttpBridge(
         }
 
         return try {
-            val response = client.newCall(reqBuilder.build()).execute()
+            val response = newTaggedCall(reqBuilder.build()).execute()
             response.use { res ->
                 val code = res.code
                 val contentType = res.header("Content-Type").orEmpty()
@@ -324,7 +335,7 @@ class LocadoraHttpBridge(
         repoStore.resolveAuthHeaders(sourceId).forEach { (k, v) -> reqBuilder.header(k, v) }
 
         return try {
-            val response = client.newCall(reqBuilder.build()).execute()
+            val response = newTaggedCall(reqBuilder.build()).execute()
             response.use { res ->
                 val code = res.code
                 if (code !in 200..299 && code != 207) {
@@ -432,7 +443,7 @@ class LocadoraHttpBridge(
         repoStore.resolveAuthHeaders(sourceId).forEach { (k, v) -> reqBuilder.header(k, v) }
 
         return try {
-            val response = client.newCall(reqBuilder.build()).execute()
+            val response = newTaggedCall(reqBuilder.build()).execute()
             response.use { res ->
                 if (!res.isSuccessful) {
                     return JSONObject()
@@ -617,7 +628,7 @@ class LocadoraHttpBridge(
                     .header("User-Agent", USER_AGENT)
                     .build()
 
-                client.newCall(req).execute().use { res ->
+                newTaggedCall(req).execute().use { res ->
                     if (res.isSuccessful) {
                         val bodyStr = res.body?.readBoundedText().orEmpty()
                         val resJson = runCatching { JSONObject(bodyStr) }.getOrNull()
@@ -661,7 +672,7 @@ class LocadoraHttpBridge(
                 }
 
                 val req = Request.Builder().url(urlBuilder.build()).header("User-Agent", USER_AGENT).build()
-                client.newCall(req).execute().use { res ->
+                newTaggedCall(req).execute().use { res ->
                     if (res.isSuccessful) {
                         val bodyStr = res.body?.readBoundedText().orEmpty()
                         val resJson = runCatching { JSONObject(bodyStr) }.getOrNull()
@@ -740,7 +751,7 @@ class LocadoraHttpBridge(
                     .header("User-Agent", USER_AGENT)
                     .build()
 
-                client.newCall(searchReq).execute().use { res ->
+                newTaggedCall(searchReq).execute().use { res ->
                     if (res.isSuccessful) {
                         val searchJson = JSONObject(res.body?.readBoundedText().orEmpty())
                         val dataArr = searchJson.optJSONArray("data")
@@ -753,7 +764,7 @@ class LocadoraHttpBridge(
                                     .header("Authorization", "Bearer $apiKey")
                                     .header("User-Agent", USER_AGENT)
                                     .build()
-                                client.newCall(heroUrlReq).execute().use { heroRes ->
+                                newTaggedCall(heroUrlReq).execute().use { heroRes ->
                                     if (heroRes.isSuccessful) {
                                         val hJson = JSONObject(heroRes.body?.readBoundedText().orEmpty())
                                         heroUrl = hJson.optJSONArray("data")?.optJSONObject(0)?.optString("url", "")?.takeIf { it.isNotBlank() }
@@ -766,7 +777,7 @@ class LocadoraHttpBridge(
                                     .header("Authorization", "Bearer $apiKey")
                                     .header("User-Agent", USER_AGENT)
                                     .build()
-                                client.newCall(logoUrlReq).execute().use { logoRes ->
+                                newTaggedCall(logoUrlReq).execute().use { logoRes ->
                                     if (logoRes.isSuccessful) {
                                         val lJson = JSONObject(logoRes.body?.readBoundedText().orEmpty())
                                         logoUrl = lJson.optJSONArray("data")?.optJSONObject(0)?.optString("url", "")?.takeIf { it.isNotBlank() }
@@ -818,7 +829,7 @@ class LocadoraHttpBridge(
             val searchReq = Request.Builder().url(searchUrl).header("User-Agent", USER_AGENT).build()
 
             var matchedPageTitle: String? = null
-            client.newCall(searchReq).execute().use { res ->
+            newTaggedCall(searchReq).execute().use { res ->
                 if (res.isSuccessful) {
                     val json = JSONObject(res.body?.readBoundedText().orEmpty())
                     val searchArr = json.optJSONObject("query")?.optJSONArray("search")
@@ -839,7 +850,7 @@ class LocadoraHttpBridge(
             val summaryUrl = "https://$lang.wikipedia.org/api/rest_v1/page/summary/$encodedPage"
             val sumReq = Request.Builder().url(summaryUrl).header("User-Agent", USER_AGENT).build()
 
-            client.newCall(sumReq).execute().use { res ->
+            newTaggedCall(sumReq).execute().use { res ->
                 if (res.isSuccessful) {
                     val sJson = JSONObject(res.body?.readBoundedText().orEmpty())
                     val extract = sJson.optString("extract", "").trim()

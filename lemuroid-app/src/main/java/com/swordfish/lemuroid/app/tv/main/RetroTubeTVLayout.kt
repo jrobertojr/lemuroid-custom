@@ -13,7 +13,6 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -51,6 +50,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -166,37 +166,46 @@ fun RetroTubeTVLayout(
         ) {
             GeneratedThemeBackdrop(FrontendTheme.TV, Modifier.fillMaxSize())
             // Subtle warm vintage wood-panel backdrop & ambient lamp glow
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                // Warm radial ambient lamp glow behind the CRT
-                drawCircle(
-                    brush =
-                        Brush.radialGradient(
-                            colors =
-                                listOf(
-                                    Color(0x38FF9D3B),
-                                    Color(0x14FF7B24),
-                                    Color.Transparent,
-                                ),
-                            center = Offset(size.width * 0.42f, size.height * 0.36f),
-                            radius = size.width * 0.58f,
-                        ),
-                    radius = size.width * 0.58f,
-                    center = Offset(size.width * 0.42f, size.height * 0.36f),
-                )
-
-                // Subtle wood paneling vertical grooves
-                val plankWidth = 64.dp.toPx()
-                var x = plankWidth
-                while (x < size.width) {
-                    drawLine(
-                        color = Color.Black.copy(alpha = 0.22f),
-                        start = Offset(x, 0f),
-                        end = Offset(x, size.height),
-                        strokeWidth = 1.dp.toPx(),
-                    )
-                    x += plankWidth
-                }
-            }
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .drawWithCache {
+                            val lampCenter = Offset(size.width * 0.42f, size.height * 0.36f)
+                            val lampRadius = size.width * 0.58f
+                            val lampBrush =
+                                Brush.radialGradient(
+                                    colors =
+                                        listOf(
+                                            Color(0x38FF9D3B),
+                                            Color(0x14FF7B24),
+                                            Color.Transparent,
+                                        ),
+                                    center = lampCenter,
+                                    radius = lampRadius,
+                                )
+                            val plankWidth = 64.dp.toPx()
+                            val plankColor = Color.Black.copy(alpha = 0.22f)
+                            val plankStroke = 1.dp.toPx()
+                            onDrawBehind {
+                                drawCircle(
+                                    brush = lampBrush,
+                                    radius = lampRadius,
+                                    center = lampCenter,
+                                )
+                                var x = plankWidth
+                                while (x < size.width) {
+                                    drawLine(
+                                        color = plankColor,
+                                        start = Offset(x, 0f),
+                                        end = Offset(x, size.height),
+                                        strokeWidth = plankStroke,
+                                    )
+                                    x += plankWidth
+                                }
+                            }
+                        },
+            )
 
             Column(
                 modifier =
@@ -377,12 +386,16 @@ private fun RetroCrtTubeTV(
             ) { (mediaGame, mediaUrl) ->
                 var mediaFailed by remember(mediaUrl) { mutableStateOf(false) }
                 if (mediaUrl != null && !mediaFailed) {
-                    AsyncImage(
-                        model =
-                            ImageRequest.Builder(LocalContext.current)
+                    val context = LocalContext.current
+                    val imageRequest =
+                        remember(context, mediaUrl) {
+                            ImageRequest.Builder(context)
                                 .data(mediaUrl)
                                 .crossfade(false)
-                                .build(),
+                                .build()
+                        }
+                    AsyncImage(
+                        model = imageRequest,
                         onError = { mediaFailed = true },
                         contentDescription = mediaGame.displayName(),
                         contentScale = ContentScale.Crop,
@@ -402,31 +415,40 @@ private fun RetroCrtTubeTV(
             }
 
             // Authentic CRT scanlines + phosphor glass curvature vignette
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                var y = 0f
-                while (y < size.height) {
-                    drawLine(
-                        color = Color.Black.copy(alpha = 0.24f),
-                        start = Offset(0f, y),
-                        end = Offset(size.width, y),
-                        strokeWidth = 1.dp.toPx(),
-                    )
-                    y += 3.5.dp.toPx()
-                }
-                drawRect(
-                    brush =
-                        Brush.radialGradient(
-                            colors =
-                                listOf(
-                                    Color.Transparent,
-                                    Color.Transparent,
-                                    Color.Black.copy(alpha = 0.48f),
-                                ),
-                            center = Offset(size.width * 0.5f, size.height * 0.5f),
-                            radius = size.maxDimension * 0.64f,
-                        ),
-                )
-            }
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .drawWithCache {
+                            val scanlineColor = Color.Black.copy(alpha = 0.24f)
+                            val scanlineStroke = 1.dp.toPx()
+                            val scanlineStep = 3.5.dp.toPx()
+                            val vignetteBrush =
+                                Brush.radialGradient(
+                                    colors =
+                                        listOf(
+                                            Color.Transparent,
+                                            Color.Transparent,
+                                            Color.Black.copy(alpha = 0.48f),
+                                        ),
+                                    center = Offset(size.width * 0.5f, size.height * 0.5f),
+                                    radius = size.maxDimension * 0.64f,
+                                )
+                            onDrawBehind {
+                                var y = 0f
+                                while (y < size.height) {
+                                    drawLine(
+                                        color = scanlineColor,
+                                        start = Offset(0f, y),
+                                        end = Offset(size.width, y),
+                                        strokeWidth = scanlineStroke,
+                                    )
+                                    y += scanlineStep
+                                }
+                                drawRect(brush = vignetteBrush)
+                            }
+                        },
+            )
 
             // Classic glowing green CRT OSD overlays ("AV-1" & "CH 01")
             Text(

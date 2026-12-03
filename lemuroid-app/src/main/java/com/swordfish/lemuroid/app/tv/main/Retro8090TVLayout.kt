@@ -271,12 +271,15 @@ private fun SynthwavePreviewDeck(
                         animationSpec = tween(motion.mediaMillis),
                         label = "synthwave_snap",
                     ) { url ->
-                        AsyncImage(
-                            model =
+                        val imageRequest =
+                            remember(context, url) {
                                 ImageRequest.Builder(context)
                                     .data(url)
                                     .crossfade(false)
-                                    .build(),
+                                    .build()
+                            }
+                        AsyncImage(
+                            model = imageRequest,
                             onError = { mediaFailed = true },
                             contentDescription = game?.title,
                             contentScale = ContentScale.Fit,

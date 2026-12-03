@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import timber.log.Timber
+import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileNotFoundException
@@ -157,7 +158,7 @@ class StorageAccessFrameworkProvider(private val context: Context) : StorageProv
             return RomFiles.Standard(listOf(cacheFile))
         }
 
-        ZipInputStream(openInputStreamResilient(originalDocument.uri)).use { stream ->
+        ZipInputStream(BufferedInputStream(openInputStreamResilient(originalDocument.uri), 64 * 1024)).use { stream ->
             stream.extractEntryToFile(game.fileName, cacheFile)
         }
         return RomFiles.Standard(listOf(cacheFile))

@@ -179,7 +179,7 @@ private fun OpenGLHardwareShowcase(
 
     var glSurfaceViewRef by remember { mutableStateOf<GLSurfaceView?>(null) }
     // The selected medium keeps rotating in every profile, at the clock's bounded cadence.
-    Bind3DFrameClock(glSurfaceViewRef, game.fileUri, animateInPerformance = true)
+    Bind3DFrameClock(glSurfaceViewRef, game.fileUri, animateInPerformance = true, profile = profile)
 
     LaunchedEffect(game.fileUri, game.displayCoverUrl(), coverSize) {
         // Keep the current object and cover until navigation settles and its replacement is ready.
@@ -225,7 +225,7 @@ private fun OpenGLHardwareShowcase(
             factory = { ctx ->
                 GLSurfaceView(ctx).apply {
                     setEGLContextClientVersion(2)
-                    setEGLConfigChooser(8, 8, 8, 8, 16, 0)
+                    setEGLConfigChooser(8, 8, 8, 0, 16, 0)
                     preserveEGLContextOnPause = true
                     setRenderer(renderer)
                     renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY

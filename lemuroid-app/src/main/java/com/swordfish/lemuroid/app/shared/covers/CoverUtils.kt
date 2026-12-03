@@ -12,12 +12,13 @@ import coil.imageLoader
 import coil.load
 import coil.memory.MemoryCache
 import coil.request.CachePolicy
+import coil.size.Precision
+import com.swordfish.lemuroid.app.shared.network.SharedHttpClient
 import com.swordfish.lemuroid.common.drawable.TextDrawable
 import com.swordfish.lemuroid.common.graphics.ColorUtils
 import com.swordfish.lemuroid.lib.library.db.entity.Game
 import com.swordfish.lemuroid.lib.preferences.PerformanceProfileManager
 import kotlinx.coroutines.Dispatchers
-import okhttp3.OkHttpClient
 
 object CoverUtils {
     fun loadCover(
@@ -39,11 +40,13 @@ object CoverUtils {
         val isTV = (applicationContext.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager)
             ?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
         val capMemory = isTV || Build.SUPPORTED_64_BIT_ABIS.isEmpty()
+        val diskCacheMaxBytes = if (isTV) 64L * 1024 * 1024 else 128L * 1024 * 1024
         return ImageLoader.Builder(applicationContext)
             .diskCache(
                 DiskCache.Builder()
                     .directory(applicationContext.cacheDir.resolve("image_cache"))
-                    .maxSizePercent(0.20)
+                    .maxSizePercent(0.05)
+                    .maximumMaxSizeBytes(diskCacheMaxBytes)
                     .build(),
             )
             .memoryCache {
@@ -59,11 +62,12 @@ object CoverUtils {
                     .build()
             }
             .okHttpClient {
-                OkHttpClient.Builder()
+                SharedHttpClient.newBuilder()
                     .addInterceptor(CoverFallbackInterceptor)
                     .addNetworkInterceptor(ThrottleFailedThumbnailsInterceptor)
                     .build()
             }
+            .precision(Precision.INEXACT)
             .crossfade(shouldCrossfade(applicationContext))
             .interceptorDispatcher(Dispatchers.IO)
             .diskCachePolicy(CachePolicy.ENABLED)

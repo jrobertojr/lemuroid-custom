@@ -25,6 +25,7 @@ import androidx.core.view.isVisible
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.flowWithLifecycle
 import androidx.lifecycle.ViewModelProvider
+import androidx.navigation.fragment.NavHostFragment
 import coil.imageLoader
 import com.swordfish.lemuroid.R
 import com.swordfish.lemuroid.app.mobile.feature.shortcuts.ShortcutsGenerator
@@ -59,12 +60,14 @@ import com.swordfish.lemuroid.lib.injection.PerFragment
 import com.swordfish.lemuroid.lib.library.SystemID
 import com.swordfish.lemuroid.lib.library.covers.CustomCoverManager
 import com.swordfish.lemuroid.lib.library.db.RetrogradeDatabase
+import com.swordfish.lemuroid.lib.library.db.entity.Game
 import com.swordfish.lemuroid.lib.preferences.PerformanceProfileManager
 import com.swordfish.lemuroid.lib.preferences.SharedPreferencesHelper
 import dagger.Provides
 import dagger.android.ContributesAndroidInjector
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.GlobalScope
+import kotlinx.coroutines.flow.distinctUntilChanged
 import javax.inject.Inject
 
 @OptIn(DelicateCoroutinesApi::class)
@@ -238,6 +241,20 @@ class MainTVActivity : BaseTVActivity(), BusyActivity, DescriptionScrollHost {
         super.onDestroy()
     }
 
+    private fun ensureNavHostAttached() {
+        if (supportFragmentManager.findFragmentById(R.id.nav_host_fragment) != null) return
+        val navHost = NavHostFragment.create(R.navigation.tv_navigation)
+        val transaction =
+            supportFragmentManager.beginTransaction()
+                .replace(R.id.nav_host_fragment, navHost)
+                .setPrimaryNavigationFragment(navHost)
+        if (supportFragmentManager.isStateSaved) {
+            transaction.commitAllowingStateLoss()
+        } else {
+            transaction.commitNow()
+        }
+    }
+
     private fun applyFrontendThemeMode() {
         val prefs = SharedPreferencesHelper.getSharedPreferences(this)
         val themeKey = prefs.getString(getString(R.string.pref_key_frontend_theme), null)
@@ -251,6 +268,7 @@ class MainTVActivity : BaseTVActivity(), BusyActivity, DescriptionScrollHost {
             activeHubSection.value == TVHubSection.PLAY && theme == FrontendTheme.DEFAULT
 
         if (showNativeDefaultPlay) {
+            ensureNavHostAttached()
             val wasNavHostHidden = navHostView.visibility != View.VISIBLE
             if (themedComposeView.hasFocus()) {
                 themedComposeView.clearFocus()
@@ -285,23 +303,26 @@ class MainTVActivity : BaseTVActivity(), BusyActivity, DescriptionScrollHost {
                 themedComposeView.setContent {
                     val browserState = rememberSaveableStateHolder()
                     val allSystemIds = remember { SystemID.entries.map { it.dbname } }
-                    val needsHubData = activeHubSection.value != TVHubSection.PLAY
-                    val systemCounts by remember(needsHubData) {
-                        if (needsHubData) retrogradeDb.gameDao().selectSystemsWithCount()
+                    val needsHubCounts = activeHubSection.value == TVHubSection.HUB
+                    val needsFullLibrary = activeHubSection.value == TVHubSection.MULTIPLAYER
+                    val systemCounts by remember(needsHubCounts) {
+                        if (needsHubCounts) retrogradeDb.gameDao().selectSystemsWithCount()
+                            .distinctUntilChanged()
                             .flowWithLifecycle(lifecycle, Lifecycle.State.RESUMED)
                         else kotlinx.coroutines.flow.flowOf(emptyList())
                     }.collectAsState(initial = emptyList())
-                    val librarySnapshot by remember(needsHubData) {
-                        if (needsHubData) retrogradeDb.gameDao().selectBySystemsList(allSystemIds)
+                    val librarySnapshot by remember(needsFullLibrary) {
+                        if (needsFullLibrary) retrogradeDb.gameDao().selectBySystemsList(allSystemIds)
                             .flowWithLifecycle(lifecycle, Lifecycle.State.RESUMED)
-                        else kotlinx.coroutines.flow.flowOf(emptyList())
+                        else kotlinx.coroutines.flow.flowOf<List<Game>?>(null)
                     }.collectAsState(initial = null)
                     val allGames = librarySnapshot.orEmpty()
 
-                    androidx.compose.runtime.LaunchedEffect(allGames) {
-                        if (needsHubData) {
+                    androidx.compose.runtime.LaunchedEffect(librarySnapshot, needsFullLibrary) {
+                        val snapshot = librarySnapshot
+                        if (needsFullLibrary && snapshot != null) {
                             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                HubConfigManager.updateIndexedGamesSnapshot(allGames)
+                                HubConfigManager.updateIndexedGamesSnapshot(snapshot)
                             }
                         }
                     }

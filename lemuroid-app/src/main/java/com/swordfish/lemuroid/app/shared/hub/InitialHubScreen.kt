@@ -97,11 +97,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.imageLoader
+import coil.request.ImageRequest
 import com.swordfish.lemuroid.app.mobile.shared.compose.ui.FrontendTheme
 import com.swordfish.lemuroid.app.mobile.shared.compose.ui.GamepadButtonIcon
 import com.swordfish.lemuroid.app.mobile.shared.compose.ui.GamepadGlyph
 import com.swordfish.lemuroid.app.mobile.shared.compose.ui.GamepadHintBar
 import com.swordfish.lemuroid.app.mobile.shared.compose.ui.GeneratedThemeBackdrop
+import com.swordfish.lemuroid.app.mobile.shared.compose.ui.artworkResource
 import com.swordfish.lemuroid.app.shared.ui.FrontendSoundEngine
 
 enum class HubModule {
@@ -161,6 +164,16 @@ fun InitialHubScreen(
             kotlinx.coroutines.delay(1450L)
             videoGameSplashShownInProcess = true
             showSplash = false
+        }
+    }
+    LaunchedEffect(activeTheme, showSplash) {
+        if (showSplash) {
+            val request =
+                ImageRequest.Builder(context)
+                    .data(activeTheme.artworkResource())
+                    .allowHardware(true)
+                    .build()
+            context.imageLoader.enqueue(request)
         }
     }
 
@@ -685,6 +698,30 @@ fun InitialHubScreen(
                     }
                 },
     ) {
+        if (showSplash) {
+            // Pixel-art splash, once per process and skippable on tap.
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .background(Color(0xFF05070E))
+                        .clickable {
+                            videoGameSplashShownInProcess = true
+                            showSplash = false
+                        },
+                contentAlignment = Alignment.Center,
+            ) {
+                Image(
+                    bitmap = ImageBitmap.imageResource(R.drawable.splash_videogame),
+                    contentDescription = "VideoGame",
+                    // Portrait artwork is supplied by drawable-port-nodpi; center crop
+                    // fills mobile and TV viewports without stretching the pixel art.
+                    contentScale = ContentScale.Crop,
+                    filterQuality = FilterQuality.None,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        } else {
         // Theme-specific generated artwork backdrop (clipped cleanly)
         GeneratedThemeBackdrop(
             theme = activeTheme,
@@ -1035,30 +1072,6 @@ fun InitialHubScreen(
                 )
             }
         }
-
-        // Pixel-art splash, once per process and skippable on tap.
-        if (showSplash) {
-            Box(
-                modifier =
-                    Modifier
-                        .fillMaxSize()
-                        .background(Color(0xFF05070E))
-                        .clickable {
-                            videoGameSplashShownInProcess = true
-                            showSplash = false
-                        },
-                contentAlignment = Alignment.Center,
-            ) {
-                Image(
-                    bitmap = ImageBitmap.imageResource(R.drawable.splash_videogame),
-                    contentDescription = "VideoGame",
-                    // Portrait artwork is supplied by drawable-port-nodpi; center crop
-                    // fills mobile and TV viewports without stretching the pixel art.
-                    contentScale = ContentScale.Crop,
-                    filterQuality = FilterQuality.None,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
         }
     }
 }
@@ -1424,7 +1437,7 @@ private fun HubThemePickerOverlay(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(2.dp),
             ) {
-                itemsIndexed(themes) { idx, theme ->
+                itemsIndexed(themes, key = { _, theme -> theme.key }) { idx, theme ->
                     val tv = HubConfigManager.visualsFor(theme)
                     val isFocused = idx == focusedIndex
                     val isCurrent = theme == activeTheme

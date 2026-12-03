@@ -8,8 +8,32 @@ import com.swordfish.lemuroid.common.preferences.SharedPreferencesDataStore
 import com.swordfish.lemuroid.lib.R
 
 object SharedPreferencesHelper {
+    @Volatile
+    private var cachedAppContext: Context? = null
+
+    @Volatile
+    private var cachedPrefs: SharedPreferences? = null
+
     fun getSharedPreferences(context: Context): SharedPreferences {
-        return context.getHarmonySharedPreferences(context.getString(R.string.pref_file_harmony_options))
+        val appContext = context.applicationContext ?: context
+        val existing = cachedPrefs
+        if (existing != null && cachedAppContext === appContext) {
+            return existing
+        }
+        return synchronized(this) {
+            val secondCheck = cachedPrefs
+            if (secondCheck != null && cachedAppContext === appContext) {
+                secondCheck
+            } else {
+                val created =
+                    appContext.getHarmonySharedPreferences(
+                        appContext.getString(R.string.pref_file_harmony_options),
+                    )
+                cachedAppContext = appContext
+                cachedPrefs = created
+                created
+            }
+        }
     }
 
     fun getSharedPreferencesDataStore(context: Context): SharedPreferencesDataStore {
