@@ -14,6 +14,7 @@ import { getButtonLabels } from "./gamepad.js";
 import { playConfirm, playSwitch } from "./sound.js";
 import { focusFirst, focusElement, refreshFocus } from "./focus-engine.js";
 import { matchLocalRom } from "./library-sync.js";
+import { getRepositoryFilter, setRepositoryFilter, getRepositoryOptions, matchesRepository, subscribeRepositoryFilter } from "./repository-filter.js";
 
 const TV_BATCH_SIZE = 24;
 // Bound spatial-navigation scans and artwork nodes even for very large consoles.
@@ -29,6 +30,8 @@ let renderedCount = 0;
 let pagingObserver = null;
 let appendPending = false;
 let renderedVisibility = "all";
+let renderedRepository = "all";
+let repositorySubscribed = false;
 let isLoading = false;
 let selectedHeroGame = null;
 
@@ -126,7 +129,7 @@ export function updateTvHero(game) {
       consoleMeta?.shortName || consoleMeta?.name || activeConsoleId,
       game.region,
       game.size ? formatBytes(game.size) : "Tamanho não informado",
-      local ? (local.kind === "mod" || local.kind === "variant" ? "Baixado · Mod / PT-BR" : "Já baixado") : "Disponível para baixar",
+      local ? (local.kind === "mod" || local.kind === "variant" ? "Baixado · Mod / PT-BR" : "Já baixado") : game._downloadBlockedReason ? "Download restrito no servidor" : "Disponível para baixar",
     ].filter(Boolean).join(" · ");
   }
 }
@@ -246,6 +249,8 @@ function ensureVisibilityButton(gameGrid) {
     button.type = "button";
     button.tabIndex = -1;
     button.className = "tv-top-btn tv-catalog-visibility";
+    button.dataset.focusable = "true";
+    button.dataset.focusGroup = "tv-filters";
     button.addEventListener("click", () => {
       const modes = Object.keys(VISIBILITY_LABELS);
       windowStart = 0;
@@ -264,6 +269,35 @@ function ensureVisibilityButton(gameGrid) {
   button.setAttribute("aria-label", `Exibir: ${VISIBILITY_LABELS[visibilityMode()]}. Alterar filtro de jogos baixados`);
 }
 
+function ensureRepositoryButton(gameGrid) {
+  const options = getRepositoryOptions(activeConsoleId, gamesList);
+  const selected = getRepositoryFilter(activeConsoleId);
+  const label = options.find((option) => option.id === selected)?.label || selected;
+  let button = document.getElementById("tv-repository-filter");
+  if (!button) {
+    button = document.createElement("button");
+    button.id = "tv-repository-filter";
+    button.type = "button";
+    button.tabIndex = -1;
+    button.className = "tv-top-btn tv-repository-filter";
+    button.dataset.focusable = "true";
+    button.dataset.focusGroup = "tv-filters";
+    button.addEventListener("click", () => {
+      const currentOptions = getRepositoryOptions(activeConsoleId, gamesList);
+      if (currentOptions.length < 2) return;
+      const index = currentOptions.findIndex((option) => option.id === getRepositoryFilter(activeConsoleId));
+      playSwitch();
+      setRepositoryFilter(activeConsoleId, currentOptions[(Math.max(0, index) + 1) % currentOptions.length].id);
+    });
+    const slot = document.getElementById("tv-catalog-filter-slot");
+    if (slot) slot.appendChild(button);
+    else gameGrid.before(button);
+  }
+  button.innerHTML = `<span class="tv-repository-shortcut" aria-hidden="true">R3</span><span>Repositório: ${escapeHtml(label)}</span>`;
+  button.title = `R3 / R: alternar repositório. Atual: ${label}`;
+  button.setAttribute("aria-label", `Repositório: ${label}. R3 para alternar entre as fontes deste console`);
+}
+
 function cardMarkup(entries) {
   // CRITICAL: Only the .tv-game-card button itself has data-focusable="true".
   // Inner badges, titles, and images MUST NOT have data-focusable="true".
@@ -275,8 +309,8 @@ function cardMarkup(entries) {
       const thumbUrl = art.boxUrl || art.snapUrl;
       const thumbFallback = art.boxFallbackUrl || art.snapFallbackUrl;
       const localMatch = matchLocalRom(activeConsoleId, game);
-      const localPill = localMatch ? `<span class="tv-downloaded-mark" aria-hidden="true">✓</span>` : "";
-      const accessibleMeta = [game.title || key, game.region, game.size ? formatBytes(game.size) : "", localMatch ? "Já baixado" : "Disponível para baixar", consoleMeta?.archNote].filter(Boolean).join(", ");
+      const localPill = localMatch ? `<span class="tv-downloaded-mark" aria-hidden="true">✓</span>` : game._downloadBlockedReason ? `<span class="tv-downloaded-mark" aria-hidden="true">🔒</span>` : "";
+      const accessibleMeta = [game.title || key, game.region, game.size ? formatBytes(game.size) : "", localMatch ? "Já baixado" : game._downloadBlockedReason ? "Download restrito no servidor" : "Disponível para baixar", consoleMeta?.archNote].filter(Boolean).join(", ");
 
       return `
         <button
@@ -395,6 +429,7 @@ export function renderTvGameGrid() {
   if (!gameGrid) return;
   pagingObserver?.disconnect();
   ensureVisibilityButton(gameGrid);
+  ensureRepositoryButton(gameGrid);
   if (isLoading) {
     if (shelfCount) shelfCount.textContent = "Carregando...";
     gameGrid.innerHTML = `<div class="tv-game-card" style="padding:20px;"><strong>Carregando títulos...</strong></div>`;
@@ -407,9 +442,10 @@ export function renderTvGameGrid() {
   const oldScroll = gameGrid.scrollTop;
   const mode = visibilityMode();
   renderedVisibility = mode;
+  renderedRepository = getRepositoryFilter(activeConsoleId);
   filteredGames = gamesList.flatMap((game, index) => {
     const include = mode === "all" || Boolean(matchLocalRom(activeConsoleId, game)) === (mode === "downloaded");
-    return include ? [{ game, index }] : [];
+    return include && matchesRepository(activeConsoleId, game) ? [{ game, index }] : [];
   });
   let targetPosition = focusedKey === null ? -1 : filteredGames.findIndex(({ game }) => getGameKey(activeConsoleId, game) === focusedKey);
   if (targetPosition < 0 && focused) targetPosition = Math.max(0, Math.min(oldPosition, filteredGames.length - 1));
@@ -421,7 +457,7 @@ export function renderTvGameGrid() {
     Math.max(TV_BATCH_SIZE, renderedCount, targetPosition >= 0 ? targetPosition - windowStart + 1 : 0));
   const pageItems = filteredGames.slice(windowStart, windowStart + renderedCount);
   gameGrid.innerHTML = pageItems.length ? cardMarkup(pageItems)
-    : `<div class="tv-catalog-empty"><strong>Nenhum título neste filtro</strong><p>Altere “Exibir” para consultar os outros jogos.</p></div>`;
+    : `<div class="tv-catalog-empty"><strong>Nenhum título neste filtro</strong><p>Altere os filtros de jogos baixados ou de repositório para consultar os outros jogos.</p></div>`;
   updatePagingControls(gameGrid);
   gameGrid.scrollTop = oldScroll;
   const targetIndex = filteredGames[targetPosition]?.index;
@@ -446,6 +482,7 @@ export function setTvData({ consoles, consoleId, games, loading, reset = false }
   const extending = !changedConsole && !reset && !isLoading && loading !== true
     && Array.isArray(games) && games.length >= gamesList.length && renderedCount > 0
     && renderedVisibility === visibilityMode()
+    && renderedRepository === getRepositoryFilter(activeConsoleId)
     && gamesList.every((game, index) => game === games[index]);
   const oldLength = gamesList.length;
   if (Array.isArray(consoles)) consolesList = consoles;
@@ -461,12 +498,13 @@ export function setTvData({ consoles, consoleId, games, loading, reset = false }
     const mode = visibilityMode();
     for (let index = oldLength; index < gamesList.length; index++) {
       const game = gamesList[index];
-      if (mode === "all" || Boolean(matchLocalRom(activeConsoleId, game)) === (mode === "downloaded")) {
+      if (matchesRepository(activeConsoleId, game) && (mode === "all" || Boolean(matchLocalRom(activeConsoleId, game)) === (mode === "downloaded"))) {
         filteredGames.push({ game, index });
       }
     }
     const { gameGrid } = getEls();
     if (gameGrid) {
+      ensureRepositoryButton(gameGrid);
       // A newly arrived catalogue chunk must not replace cards being navigated.
       if (renderedCount < TV_BATCH_SIZE) appendBatch();
       else updatePagingControls(gameGrid);
@@ -589,6 +627,17 @@ function bindEvents() {
 
 export function initTvView(opts = {}) {
   callbacks = { ...callbacks, ...opts };
+  if (!repositorySubscribed) {
+    repositorySubscribed = true;
+    subscribeRepositoryFilter((consoleId) => {
+      if (consoleId && consoleId !== activeConsoleId) return;
+      windowStart = 0;
+      renderedCount = 0;
+      const { gameGrid } = getEls();
+      if (gameGrid) gameGrid.scrollTop = 0;
+      renderTvGameGrid();
+    });
+  }
   ensureMobileSwitchButton();
   renderTvPrompts();
   bindEvents();

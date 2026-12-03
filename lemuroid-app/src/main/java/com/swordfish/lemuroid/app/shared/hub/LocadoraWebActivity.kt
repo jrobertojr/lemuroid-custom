@@ -1010,6 +1010,7 @@ class LocadoraWebActivity : AppCompatActivity() {
                 KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_MENU -> "menu"
                 KeyEvent.KEYCODE_BUTTON_SELECT -> "toggleDownloaded"
                 KeyEvent.KEYCODE_BUTTON_THUMBL -> "zoomPhoto"
+                KeyEvent.KEYCODE_BUTTON_THUMBR -> "cycleRepository"
                 KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> "confirm"
                 else -> null
             }

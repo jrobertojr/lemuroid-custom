@@ -101,7 +101,7 @@ const context = vm.createContext({
   getArtUrls: () => ({}), formatBytes: String,
   isFavorite: () => false,
   matchLocalRom: (_, game) => downloaded.has(game.title) ? { kind: 'exact' } : null,
-  getButtonLabels: () => ({}), playConfirm() {}, playSwitch() {},
+  getButtonLabels: () => ({ prevTab: { svg: "L1" }, nextTab: { svg: "R1" } }), playConfirm() {}, playSwitch() {},
   getComputedStyle: () => ({ overflowY: gridOverflow, gridTemplateColumns: '150px 150px 150px' }),
   focusElement,
   focusFirst: () => focusElement(grid.children.find((el) => el.dataset.focusable)),
@@ -115,6 +115,8 @@ const context = vm.createContext({
     observe(target) { this.target = target; } disconnect() {}
   },
 });
+const repositorySource = fs.readFileSync(path.join(root, 'lemuroid-app/src/main/assets/locadoura/js/repository-filter.js'), 'utf8').replace(/^export /gm, '');
+Object.assign(context, vm.runInContext(`(function () { ${repositorySource}; return { getRepositoryFilter, setRepositoryFilter, getRepositoryOptions, matchesRepository, subscribeRepositoryFilter }; })()`, context));
 vm.runInContext(source + '\nthis.api = { setTvData, appendBatch, renderTvGameGrid, initTvView, state: () => ({ filteredGames, windowStart, renderedCount, selectedHeroGame }) };', context);
 const { api } = context;
 api.initTvView();
@@ -222,4 +224,29 @@ api.setTvData({ consoles, games });
 assert.equal(document.activeElement, outside);
 assert.equal(rail.querySelector('[data-tv-console-id="nes"]'), nes);
 assert.equal(rail.querySelector('[data-tv-console-id="gba"]'), null);
+// Source changes preserve an existing game and intersect downloaded visibility.
+const sourceGames = games.map((game, i) => ({ ...game, _sourceId: i % 2 ? 'cso' : 'psn', _sourceLabel: i % 2 ? 'PSP CSO' : 'PSP PSN' }));
+api.setTvData({ consoleId: 'psp', games: sourceGames.slice(0, 100), loading: false, reset: true });
+const retainedSourceCard = card(3);
+document.activeElement = retainedSourceCard;
+context.setRepositoryFilter('psp', 'cso');
+assert.equal(api.state().filteredGames.length, 50);
+assert.equal(document.activeElement.dataset.tvGameKey, 'Game 3');
+assert.equal(cards().length, 24);
+const preservedSourceCard = card(3);
+const sourceReplacements = replacements;
+api.setTvData({ consoleId: 'psp', games: sourceGames, loading: false });
+assert.equal(api.state().filteredGames.length, 300);
+assert.equal(card(3), preservedSourceCard);
+assert.equal(replacements, sourceReplacements);
+settings.catalogVisibility = 'downloaded';
+api.renderTvGameGrid();
+assert.equal(api.state().filteredGames.length, 1);
+assert.equal(api.state().filteredGames[0].game.title, 'Game 23');
+settings.catalogVisibility = 'all';
+api.setTvData({ consoleId: 'snes', games });
+assert.equal(api.state().filteredGames.length, 600);
+api.setTvData({ consoleId: 'psp', games: sourceGames });
+assert.equal(api.state().filteredGames.length, 300);
+assert.match(elements.get('tv-repository-filter').innerHTML, /PSP CSO/);
 console.log('TV catalog tests passed (24-card batches, DOM/focus/scroll/hero retention, progressive/final identity, rail identity/focus/counts, 240 cap, downloaded filters, neighbor focus, real observer roots, reset).');

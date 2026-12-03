@@ -116,6 +116,10 @@ function handleKeyDown(e) {
     case "H":
       action = "toggleDownloaded";
       break;
+    case "r":
+    case "R":
+      action = "cycleRepository";
+      break;
     case "z":
     case "Z":
       action = "zoomPhoto";
@@ -156,6 +160,7 @@ function readStandardGamepadActions(gp, settings) {
     if (pressed(7)) active.add("downloads");
     if (pressed(8)) active.add("toggleDownloaded");
     if (pressed(10)) active.add("zoomPhoto");
+    if (pressed(11)) active.add("cycleRepository");
   }
 
   if (settings.analogAsDpad && Array.isArray(gp.axes) && gp.axes.length >= 2) {

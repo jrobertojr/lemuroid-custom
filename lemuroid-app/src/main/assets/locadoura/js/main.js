@@ -1,3 +1,4 @@
+import { getRepositoryFilter, setRepositoryFilter, getRepositoryOptions, matchesRepository } from "./repository-filter.js";
 /**
  * Main Orchestrator for Locadoura.
  * Bootstraps state, themes, sound, catalog, sidebar, mobile/TV views,
@@ -114,6 +115,7 @@ function escapeHtml(str) {
 }
 
 export async function downloadGame(consoleId, game) {
+  if (game?._downloadBlockedReason) { showToast(game._downloadBlockedReason, 6000); return null; }
   return enqueueDownload(consoleId, game, { onToast: showToast });
 }
 
@@ -173,9 +175,10 @@ function showCatalogSourceStatus(loading) {
 async function selectConsole(consoleId) {
   const loadSequence = ++consoleLoadSequence;
   currentConsoleId = consoleId;
+  currentGames = [];
   setStorageConsole(consoleId);
-  setMobileData({ consoles, consoleId, loading: true });
-  setTvData({ consoles, consoleId, loading: true });
+  setMobileData({ consoles, consoleId, games: [], loading: true });
+  setTvData({ consoles, consoleId, games: [], loading: true });
 
   showCatalogSourceStatus(true);
   let received = false;
@@ -259,6 +262,7 @@ function renderSearchModalResults() {
   const visibility = getSettings().catalogVisibility;
   for (let i = 0; i < currentGames.length; i++) {
     const g = currentGames[i];
+    if (!matchesRepository(currentConsoleId, g)) continue;
     if (visibility === "available" && matchLocalRom(currentConsoleId, g)) continue;
     if (visibility === "downloaded" && !matchLocalRom(currentConsoleId, g)) continue;
     if (searchModalRegion !== "all" && g.region !== searchModalRegion) continue;
@@ -326,6 +330,7 @@ function openSearchModal(initialQuery = "") {
     const regions = new Set();
     const sourcesMap = new Map();
     for (const g of currentGames) {
+      if (!matchesRepository(currentConsoleId, g)) continue;
       if (g.region) regions.add(g.region);
       const sId = g._sourceId || "bundled";
       const sLabel = g._sourceLabel || (sId === "bundled" ? "Oficial" : sId);
@@ -684,7 +689,7 @@ export function openGameModal(consoleId, game) {
   modal.classList.remove("hidden");
 
   const key = getGameKey(consoleId, game);
-  const fav = isFavorite(consoleId, key);
+  const fav = isFavorite(consoleId, game._favoriteKey || key);
   const art = getArtUrls(consoleId, game);
   const consoleMeta = consoles.find((c) => c.id === consoleId);
   const clones = (consoleMeta?.isMame || consoleId === "mame") ? findMameClones(game) : [];
@@ -794,7 +799,8 @@ export function openGameModal(consoleId, game) {
             data-focus-default="${!localMatch}"
             data-focusable="true"
             data-focus-group="modal-game"
-          >⬇ Baixar Agora</button>
+          >${game._downloadBlockedReason ? "🔒 Download restrito" : "⬇ Baixar Agora"}</button>
+          ${game._downloadBlockedReason ? `<p class="sb-desc" role="status">${escapeHtml(game._downloadBlockedReason)}</p>` : ""}
           <button
             type="button"
             class="tv-secondary-btn"
@@ -1276,7 +1282,7 @@ function bindModalEvents() {
       } else if (act === "fav") {
         playConfirm();
         const key = getGameKey(consoleId, game);
-        const nowFav = toggleFavorite(consoleId, key);
+        const nowFav = toggleFavorite(consoleId, game._favoriteKey || key);
         showToast(nowFav ? "Adicionado aos favoritos!" : "Removido dos favoritos.");
         openGameModal(consoleId, game);
         renderMobileGames();
@@ -1487,11 +1493,21 @@ function handleInputAction(action) {
   }
 
   // In Mobile mode, only handle back/menu shortcuts when modals or sidebar are open
-  if (currentEffectiveMode === "mobile" && !modalOpen && !sidebarOpen && action !== "toggleDownloaded") {
+  if (currentEffectiveMode === "mobile" && !modalOpen && !sidebarOpen && action !== "toggleDownloaded" && action !== "cycleRepository") {
     return;
   }
 
   switch (action) {
+    case "cycleRepository": {
+      if (modalOpen || sidebarOpen) break;
+      const options = getRepositoryOptions(currentConsoleId, currentGames);
+      const index = options.findIndex(option => option.id === getRepositoryFilter(currentConsoleId));
+      const next = options[(index + 1) % options.length];
+      setRepositoryFilter(currentConsoleId, next.id);
+      playSwitch();
+      showToast(`Repositório: ${next.label}`);
+      break;
+    }
     case "toggleDownloaded": {
       if (modalOpen || sidebarOpen) break;
       const hideDownloaded = getSettings().catalogVisibility !== "available";

@@ -149,7 +149,7 @@ export async function loadConsoles() {
 
       const activeSystems = new Set();
       if (isBundledEnabled) {
-        for (const c of bundledList) activeSystems.add(c.id);
+        for (const c of bundledList) if (c.id !== "psp") activeSystems.add(c.id);
       }
 
       // Check which systems are activated by external built-ins or custom sources
@@ -160,11 +160,12 @@ export async function loadConsoles() {
       if (builtIns["universal-db"] !== false) {
         ["nds", "3ds"].forEach((s) => activeSystems.add(s));
       }
-      if (["pspdev-homebrew", "ppsspp-store", "ia-psp-cso", "ia-psp-psn"].some((id) => builtIns[id] !== false)) {
+      if (["ia-psp-cso", "ia-psp-psn"].some((id) => builtIns[id] !== false)) {
         activeSystems.add("psp");
       }
+      if (builtIns["ia-psx-chd-usa"] !== false) activeSystems.add("psx");
       if (builtIns["libretro-buildbot"] !== false) {
-        ["nes", "snes", "gb", "gbc", "gba", "megadrive", "atari2600", "atari7800", "lynx", "psx", "pce", "psp", "dos"].forEach((s) =>
+        ["nes", "snes", "gb", "gbc", "gba", "megadrive", "atari2600", "atari7800", "lynx", "psx", "pce", "dos"].forEach((s) =>
           activeSystems.add(s)
         );
       }
@@ -174,10 +175,10 @@ export async function loadConsoles() {
 
       for (const custom of config.customSources || []) {
         if (custom?.consoleId) {
-          activeSystems.add(custom.consoleId);
+          if (custom.consoleId !== "psp") activeSystems.add(custom.consoleId);
         } else if (custom?.type) {
           // If custom source has no specific consoleId, keep existing systems or add ALL_SYSTEMS
-          ALL_SYSTEMS.forEach((s) => activeSystems.add(s.id));
+          ALL_SYSTEMS.forEach((s) => { if (s.id !== "psp") activeSystems.add(s.id); });
         }
       }
 
@@ -253,7 +254,7 @@ export async function loadConsoleGames(consoleId) {
       const consoles = await loadConsoles();
       const meta = consoles.find((c) => c.id === consoleId) || getSystemMeta(consoleId) || null;
       const config = await getRepoConfigSafe();
-      const isBundledEnabled = config.enabledBuiltIns?.bundled !== false;
+      const isBundledEnabled = consoleId !== "psp" && config.enabledBuiltIns?.bundled !== false;
 
       let bundledGames = [];
       let baseUrl = "";
@@ -289,20 +290,22 @@ export async function loadConsoleGames(consoleId) {
 
         for (const bg of bundledGames) {
           const k = isMame ? bg.rom : bg.file || bg.rom || bg.title;
-          if (k) seenKeys.add(String(k).toLowerCase());
+          if (k) seenKeys.add(`bundled:${String(k).toLowerCase()}`);
         }
 
         for (const eg of externalGames) {
           if (!eg || typeof eg !== "object") continue;
           const k = isMame ? eg.rom || eg.file : eg.file || eg.rom || eg.title;
-          const lowerK = k ? String(k).toLowerCase() : "";
+          const lowerK = k ? `${eg._sourceId || "external"}:${String(k).toLowerCase()}` : "";
           if (lowerK && seenKeys.has(lowerK)) continue;
           if (lowerK) seenKeys.add(lowerK);
 
           let prepared = preparedExternalGames.get(eg);
           if (!prepared) prepared = {
             ...eg,
-            _key: eg._key || k,
+            _key: `${eg._sourceId || "external"}:${eg._key || k}`,
+            // Keep the persisted favorite identity while focus distinguishes repository copies.
+            _favoriteKey: eg._key || k,
             _sourceId: eg._sourceId || "external",
             _sourceLabel: eg._sourceLabel || "Externo",
             url: eg.url || "",

@@ -34,10 +34,12 @@ function dashboardHarness(mode = 'mobile', visibility = 'all') {
     isSidebarOpen: () => sidebarOpen,
     playSwitch: () => { switchSounds++; },
   });
-  vm.runInContext(readModule('main.js') + `
+  vm.runInContext(readModule('repository-filter.js') + '\n' + readModule('main.js') + `
     this.api = {
       dispatch: handleInputAction,
       setMode(mode) { currentEffectiveMode = mode; },
+      source() { return getRepositoryFilter(currentConsoleId); },
+      setConsole(id) { currentConsoleId = id; currentGames = [{_sourceId:"cso",_sourceLabel:"PSP CSO"},{_sourceId:"psn",_sourceLabel:"PSP PSN"}]; },
     };
   `, context, { filename: 'locadora/main.js', timeout: 1000 });
   context.api.setMode(mode);
@@ -179,6 +181,38 @@ test('every modal and sidebar blocks the global visibility shortcut without soun
     dashboard.api.dispatch('toggleDownloaded');
     assert.equal(dashboard.updates.length, 1, 'Shortcut must recover after an overlay closes');
   }
+});
+
+test('R3 and R cycle the current console repositories once, independently of downloaded visibility', () => {
+  const dashboard = dashboardHarness('tv');
+  dashboard.api.setConsole('psp');
+  const input = gamepadHarness(dashboard.api.dispatch);
+  input.pad.buttons[11] = { pressed: true, value: 1 };
+  input.tick(0); input.tick(400);
+  assert.equal(dashboard.api.source(), 'cso');
+  input.key('r'); assert.equal(dashboard.api.source(), 'psn');
+  input.key('r', { repeat: true }); assert.equal(dashboard.api.source(), 'psn');
+  input.key('R'); assert.equal(dashboard.api.source(), 'all');
+  assert.equal(dashboard.settings.catalogVisibility, 'all');
+  input.key('r'); dashboard.api.setConsole('snes');
+  assert.equal(dashboard.api.source(), 'all');
+  dashboard.api.setConsole('psp'); assert.equal(dashboard.api.source(), 'cso');
+  input.close();
+});
+
+test('R3 belongs to Android bridge; source shortcut cannot change a modal or typed text', () => {
+  const dashboard = dashboardHarness('mobile'); dashboard.api.setConsole('psp');
+  const input = gamepadHarness(dashboard.api.dispatch, true);
+  input.pad.buttons[11] = { pressed: true, value: 1 }; input.tick(0);
+  assert.equal(input.actions.length, 0);
+  for (const tagName of ['INPUT','TEXTAREA','SELECT']) assert.equal(input.key('r', {target:{tagName}}), false);
+  for (const id of ['search-modal', 'game-modal', 'utility-modal', 'confirm-modal']) {
+    dashboard.openModals.add(id); dashboard.api.dispatch('cycleRepository'); dashboard.openModals.delete(id);
+    assert.equal(dashboard.api.source(), 'all');
+  }
+  dashboard.setSidebar(true); dashboard.api.dispatch('cycleRepository'); assert.equal(dashboard.api.source(), 'all');
+  dashboard.setSidebar(false); dashboard.api.dispatch('cycleRepository'); assert.equal(dashboard.api.source(), 'cso');
+  input.close();
 });
 
 console.log(`${passed} catalog shortcut checks passed (actual production routers, isolated DOM/input doubles).`);

@@ -106,10 +106,11 @@ const DEFAULT_REPO_CONFIG = {
     bundled: true,
     "homebrew-hub": true,
     "universal-db": true,
-    "pspdev-homebrew": true,
-    "ppsspp-store": true,
+    "pspdev-homebrew": false,
+    "ppsspp-store": false,
     "ia-psp-cso": true,
     "ia-psp-psn": true,
+    "ia-psx-chd-usa": true,
     "libretro-buildbot": true,
     "ia-dos-shareware": true,
     "freedos-games": true,
@@ -629,12 +630,12 @@ async function fetchPouetDosGames(consoleId) {
   }
 }
 
-/** Direct PSP files from the two user-selected Internet Archive collections.
+/** Direct files from the user-selected Internet Archive collections.
  * Only metadata is fetched here. Do not use archiveIdentifier: that field is
  * reserved for the DOS lazy-ZIP resolver and would replace the selected file.
  */
-async function fetchArchivePspFiles(consoleId, identifier, extension, sourceId, label) {
-  if (consoleId !== "psp") return [];
+async function fetchArchiveFiles(consoleId, systemId, identifier, extension, sourceId, label, prefix = "", exposeRestricted = false) {
+  if (consoleId !== systemId) return [];
   const metadata = await nativeFetchJson(`https://archive.org/metadata/${encodeURIComponent(identifier)}`, {
     sourceId,
     cacheTtlSec: 3600,
@@ -644,9 +645,11 @@ async function fetchArchivePspFiles(consoleId, identifier, extension, sourceId, 
   return files.flatMap((entry) => {
     const filename = String(entry?.name || "");
     const parts = filename.split("/");
-    if (!filename.toLowerCase().endsWith(extension) || filename.includes("\\") ||
+    if (!filename.startsWith(prefix) || !filename.toLowerCase().endsWith(extension) || filename.includes("\\") ||
         parts.some((part) => !part || part === "." || part === "..") ||
-        [true, 1, "true", "1"].includes(entry?.private)) return [];
+        (!exposeRestricted && [true, 1, "true", "1"].includes(entry?.private))) return [];
+    const restricted = [true, 1, "true", "1"].includes(entry?.private) ||
+      [true, 1, "true", "1"].includes(metadata?.metadata?.["access-restricted-item"]);
     const basename = parts[parts.length - 1];
     const size = Number(entry.size);
     const region = /\((?:USA|US|U)(?:\)|,)/i.test(basename) ? "USA"
@@ -662,6 +665,7 @@ async function fetchArchivePspFiles(consoleId, identifier, extension, sourceId, 
       ext: extension.slice(1),
       _sourceId: sourceId,
       _sourceLabel: label,
+      ...(restricted ? { _downloadBlockedReason: "Esta coleção está com acesso restrito no Internet Archive. O servidor não disponibiliza este arquivo para download público." } : {}),
       _license: "Conforme cada item",
     }];
   });
@@ -696,47 +700,38 @@ export const BUILTIN_SOURCES = [
     fetchGames: fetchUniversalDbGames,
   },
   {
-    id: "pspdev-homebrew",
-    name: "PSP Homebrew Database",
-    description: "Banco aberto de homebrews de PSP mantido pela comunidade PSPDEV.",
-    license: "The Unlicense / Homebrew",
-    systems: ["psp"],
-    defaultEnabled: true,
-    fetchGames: fetchPspdevGames,
-  },
-  {
-    id: "ppsspp-store",
-    name: "PPSSPP Homebrew Store",
-    description: "Catálogo curado oficial do emulador PPSSPP para jogos e demos.",
-    license: "Freeware / Open Source",
-    systems: ["psp"],
-    defaultEnabled: true,
-    fetchGames: fetchPpssppStoreGames,
-  },
-  {
     id: "ia-psp-cso",
-    name: "Internet Archive PSP CSO",
+    name: "PSP CSO",
     description: "Coleção psp-cso-collection em arquivos CSO para PSP.",
     license: "Conforme cada item",
     systems: ["psp"],
     defaultEnabled: true,
-    fetchGames: (consoleId) => fetchArchivePspFiles(consoleId, "psp-cso-collection", ".cso", "ia-psp-cso", "PSP CSO"),
+    fetchGames: (consoleId) => fetchArchiveFiles(consoleId, "psp", "psp-cso-collection", ".cso", "ia-psp-cso", "PSP CSO"),
   },
   {
     id: "ia-psp-psn",
-    name: "Internet Archive PSN Ghostware",
+    name: "PSP PSN",
     description: "Coleção PSNCollectionByGhostware em arquivos ISO para PSP.",
     license: "Conforme cada item",
     systems: ["psp"],
     defaultEnabled: true,
-    fetchGames: (consoleId) => fetchArchivePspFiles(consoleId, "PSNCollectionByGhostware", ".iso", "ia-psp-psn", "PSP PSN"),
+    fetchGames: (consoleId) => fetchArchiveFiles(consoleId, "psp", "PSNCollectionByGhostware", ".iso", "ia-psp-psn", "PSP PSN"),
+  },
+  {
+    id: "ia-psx-chd-usa",
+    name: "PS1 CHD USA",
+    description: "Coleção chd_psx / CHD-PSX-USA. Arquivos restritos são identificados e não podem ser baixados pelo app.",
+    license: "Conforme cada item",
+    systems: ["psx"],
+    defaultEnabled: true,
+    fetchGames: (consoleId) => fetchArchiveFiles(consoleId, "psx", "chd_psx", ".chd", "ia-psx-chd-usa", "PS1 CHD USA", "CHD-PSX-USA/", true),
   },
   {
     id: "libretro-buildbot",
     name: "Libretro Buildbot Content",
     description: "Conteúdo livre, demos e ferramentas do repositório oficial Libretro.",
     license: "Public Domain / Open Source",
-    systems: ["nes", "snes", "gb", "gbc", "gba", "megadrive", "atari2600", "atari7800", "lynx", "psx", "pce", "psp", "dos"],
+    systems: ["nes", "snes", "gb", "gbc", "gba", "megadrive", "atari2600", "atari7800", "lynx", "psx", "pce", "dos"],
     defaultEnabled: true,
     fetchGames: fetchLibretroBuildbotGames,
   },
@@ -1381,6 +1376,7 @@ export async function fetchGamesFromExternalSources(consoleId, onUpdate = null) 
   // Built-in external sources
   for (const src of BUILTIN_SOURCES) {
     if (src.id === "bundled") continue;
+    if (consoleId === "psp" && !["ia-psp-cso", "ia-psp-psn"].includes(src.id)) continue;
     if (config.enabledBuiltIns?.[src.id] === false) continue;
     if (Array.isArray(src.systems) && src.systems.includes(consoleId) && typeof src.fetchGames === "function") {
       tasks.push(src.fetchGames(consoleId));
@@ -1388,7 +1384,7 @@ export async function fetchGamesFromExternalSources(consoleId, onUpdate = null) 
   }
 
   // Custom sources
-  for (const custom of config.customSources || []) {
+  for (const custom of consoleId === "psp" ? [] : config.customSources || []) {
     if (!custom || !custom.type || !custom.baseUrl) continue;
     if (custom.consoleId && custom.consoleId !== consoleId) continue;
 

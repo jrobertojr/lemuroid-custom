@@ -20,6 +20,7 @@ import {
   loadConsoleArt,
 } from "./catalog.js";
 import { playConfirm, playSwitch } from "./sound.js";
+import { getRepositoryFilter, setRepositoryFilter, getRepositoryOptions, matchesRepository, subscribeRepositoryFilter } from "./repository-filter.js";
 import { matchLocalRom, getUnifiedLibrary, syncLocalLibrary, getSyncStatus, normalizeBaseTitle } from "./library-sync.js";
 import {
   getDownloadQueue,
@@ -45,7 +46,8 @@ let lastCatalogVisibility = null;
 let searchQuery = "";
 let onlyFavorites = false;
 let regionFilter = "all";
-let sourceFilter = "all";
+let repositorySubscribed = false;
+let lastRepository = null;
 let mobileSubView = "games"; // "games" | "consoles" | "library" | "downloads"
 let unifiedLibraryCache = [];
 let unifiedLibraryDirty = true;
@@ -134,7 +136,7 @@ function ensureFilterControls() {
     </select>
     <select
       id="mobile-source-filter"
-      aria-label="Filtrar por fonte"
+      aria-label="Filtrar por repositório"
       style="min-height:34px;padding:4px 8px;border-radius:var(--radius-sm);background:var(--bg-card);border:1px solid var(--border-color);font-size:0.78rem;display:none;"
     >
       <option value="all">Todas Fontes</option>
@@ -177,8 +179,7 @@ function ensureFilterControls() {
   if (srcSel) {
     srcSel.addEventListener("change", () => {
       playSwitch();
-      sourceFilter = srcSel.value || "all";
-      applyFiltersAndRender(true);
+      setRepositoryFilter(activeConsoleId, srcSel.value || "all");
     });
   }
 }
@@ -187,30 +188,15 @@ function populateSourceOptions() {
   const srcSel = document.getElementById("mobile-source-filter");
   if (!srcSel) return;
 
-  const sourcesMap = new Map();
-  for (const g of allGames) {
-    const sId = g._sourceId || "bundled";
-    const sLabel = g._sourceLabel || (sId === "bundled" ? "Oficial" : sId);
-    sourcesMap.set(sId, sLabel);
-  }
-
-  if (sourcesMap.size > 1) {
-    srcSel.style.display = "";
-    const prev = sourceFilter;
-    const sorted = Array.from(sourcesMap.entries()).sort((a, b) => a[1].localeCompare(b[1]));
-    srcSel.innerHTML = `<option value="all">Todas Fontes (${sourcesMap.size})</option>` +
-      sorted.map(([id, label]) => `<option value="${escapeHtml(id)}">${escapeHtml(label)}</option>`).join("");
-
-    if (sourcesMap.has(prev)) {
-      srcSel.value = prev;
-    } else {
-      sourceFilter = "all";
-      srcSel.value = "all";
-    }
-  } else {
-    srcSel.style.display = "none";
-    sourceFilter = "all";
-  }
+  const options = getRepositoryOptions(activeConsoleId, allGames);
+  const selected = getRepositoryFilter(activeConsoleId);
+  // Keep the selected source while slower repository chunks are still arriving.
+  const displayed = options.some((option) => option.id === selected)
+    ? options : [...options, { id: selected, label: selected }];
+  srcSel.style.display = options.length > 1 || selected !== "all" ? "" : "none";
+  srcSel.innerHTML = displayed.map(({ id, label }) =>
+    `<option value="${escapeHtml(id)}">${id === "all" ? "Repositório: Todos" : escapeHtml(label)}</option>`).join("");
+  srcSel.value = selected;
 }
 
 function populateRegionOptions() {
@@ -281,17 +267,19 @@ function getLocalMatch(game) {
 function recomputeFilters() {
   const q = searchQuery.trim().toLowerCase();
   const visibility = catalogVisibility();
-  if (lastCatalogVisibility !== null && visibility !== lastCatalogVisibility) {
+  const repository = getRepositoryFilter(activeConsoleId);
+  if ((lastCatalogVisibility !== null && visibility !== lastCatalogVisibility) || (lastRepository !== null && repository !== lastRepository)) {
     windowStart = 0;
     visibleCount = BATCH_SIZE;
     document.getElementById("mobile-content-scroll")?.scrollTo({ top: 0, behavior: "auto" });
   }
   lastCatalogVisibility = visibility;
+  lastRepository = repository;
   localMatches = new Map();
   filteredGames = allGames.filter((g) => {
-    if (onlyFavorites && !isFavorite(activeConsoleId, getGameKey(activeConsoleId, g))) return false;
+    if (onlyFavorites && !isFavorite(activeConsoleId, g._favoriteKey || getGameKey(activeConsoleId, g))) return false;
     if (regionFilter !== "all" && g.region !== regionFilter) return false;
-    if (sourceFilter !== "all" && (g._sourceId || "bundled") !== sourceFilter) return false;
+    if (!matchesRepository(activeConsoleId, g)) return false;
     if (q && !`${g.title || ""} ${g.rom || ""} ${g.file || ""} ${g.maker || ""}`.toLowerCase().includes(q)) return false;
     if (visibility !== "all") {
       const downloaded = Boolean(getLocalMatch(g));
@@ -638,10 +626,11 @@ export function renderMobileGames({ preserveCards = false } = {}) {
 
 function renderCatalogCard(game, globalIdx) {
       const key = getGameKey(activeConsoleId, game);
-      const fav = isFavorite(activeConsoleId, key);
+      const fav = isFavorite(activeConsoleId, game._favoriteKey || key);
       const localMatch = getLocalMatch(game);
       const art = getArtUrls(activeConsoleId, game);
       const metaBadges = [];
+      if (game._downloadBlockedReason) metaBadges.push(`<span class="badge badge-warn">🔒 Download restrito</span>`);
       if (localMatch) {
         const isMod = localMatch.kind === "mod" || localMatch.kind === "variant";
         metaBadges.push(
@@ -690,7 +679,7 @@ function renderCatalogCard(game, globalIdx) {
           <div class="mobile-game-actions">
             <div style="display:flex;gap:6px;flex-wrap:wrap;">
               <button type="button" class="mobile-dl-btn" data-mobile-action="download" data-idx="${globalIdx}">
-                ⬇ Baixar
+                ${game._downloadBlockedReason ? "🔒 Restrito" : "⬇ Baixar"}
               </button>
               <button type="button" class="sb-btn-secondary" data-mobile-action="details" data-idx="${globalIdx}">
                 Detalhes
@@ -1117,7 +1106,7 @@ function bindEvents() {
       } else if (action === "fav") {
         playConfirm();
         const key = getGameKey(activeConsoleId, game);
-        const nowFav = toggleFavorite(activeConsoleId, key);
+        const nowFav = toggleFavorite(activeConsoleId, game._favoriteKey || key);
         callbacks.onToast?.(nowFav ? "Adicionado aos favoritos!" : "Removido dos favoritos.");
         renderMobileGames();
       }
@@ -1128,6 +1117,15 @@ function bindEvents() {
 export function initMobileView(opts = {}) {
   callbacks = { ...callbacks, ...opts };
   ensureFilterControls();
+  populateSourceOptions();
+  if (!repositorySubscribed) {
+    repositorySubscribed = true;
+    subscribeRepositoryFilter((consoleId) => {
+      if (consoleId && consoleId !== activeConsoleId) return;
+      populateSourceOptions();
+      applyFiltersAndRender(true);
+    });
+  }
   bindEvents();
   subscribeDownloadQueue(() => {
     const active = getActiveDownloadCount();

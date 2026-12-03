@@ -119,7 +119,7 @@ const {
 
 const quietBuiltIns = { bundled: true, "homebrew-hub": false, "universal-db": false,
   "pspdev-homebrew": false, "ppsspp-store": false, "libretro-buildbot": false,
-  "ia-psp-cso": false, "ia-psp-psn": false,
+  "ia-psp-cso": false, "ia-psp-psn": false, "ia-psx-chd-usa": false,
   "ia-dos-shareware": false, "freedos-games": false, "pouet-dos": false };
 function deferred() { let resolve; const promise = new Promise((r) => { resolve = r; }); return {promise, resolve}; }
 function repoResponse(title, file = "demo.sfc", baseUrl = "https://roms.example/") {
@@ -644,7 +644,7 @@ describe("Locadora Multi-Repository & Catalog Test Suite", () => {
     assert.deepEqual(fresh.games.map(g=>g.title),["New remote"]);
   });
 
-  test("11. fast sources publish before slow ones while configured priority wins final deduplication", async () => {
+  test("11. fast sources publish before slow ones while repository copies retain distinct identities", async () => {
     const gate=deferred(), fast=deferred();
     nativeMocks.getRepoConfig=async()=>({enabledBuiltIns:{...quietBuiltIns,bundled:false},customSources:[
       {id:"preferred",type:"repo_json",baseUrl:"https://priority.example/catalog.json",consoleId:"snes"},
@@ -655,7 +655,11 @@ describe("Locadora Multi-Repository & Catalog Test Suite", () => {
     const early=await fast.promise;
     assert.equal(early.loadingSources,true);
     gate.resolve();const final=await loading;
-    assert.equal(final.games.length,1);assert.equal(final.games[0].title,"Preferred");
+    assert.equal(final.games.length,2);assert.equal(final.games[0].title,"Preferred");
+    assert.notEqual(final.games[0]._key, final.games[1]._key);
+    assert.equal(final.games[0]._favoriteKey, "same.sfc");
+    assert.equal(final.games[1]._favoriteKey, "same.sfc", "Persisted legacy favorites remain valid across repository copies");
+    assert.deepEqual(final.games.map(g => g._sourceId), ["preferred", "fast"]);
   });
 
   test("12. completed download and deletion invalidate positive and negative local-match caches", async () => {
@@ -725,6 +729,70 @@ describe("Locadora Multi-Repository & Catalog Test Suite", () => {
       assert.deepEqual(source.systems, ["psp"]);
       assert.equal(source.defaultEnabled, true);
     }
+  });
+
+  test("15. PS1 CHD USA only lists the requested subtree and marks restricted files", async () => {
+    nativeMocks.getRepoConfig = async () => ({enabledBuiltIns: {...quietBuiltIns, bundled: false, "ia-psx-chd-usa": true}});
+    const requests = [];
+    mockFetchRegistry.set("https://archive.org/metadata/chd_psx", async (url) => {
+      requests.push(url);
+      return {ok: true, json: async () => ({files: [
+        {name: "CHD-PSX-USA/Sample & Demo (USA).chd", size: "435166207", private: "true"},
+        {name: "CHD-PSX-USA/Public (USA).CHD", size: "777"},
+        {name: "CHD-PSX-JPN/Other.chd"}, {name: "CHD-PSX-USA-copy/Wrong.chd"},
+        {name: "CHD-PSX-USA/../Escape.chd"}, {name: "CHD-PSX-USA/Track.bin"},
+      ]})};
+    });
+    const catalog = await loadConsoleGames("psx");
+    assert.equal(catalog.games.length, 2);
+    const restricted = catalog.games[0];
+    assert.equal(restricted._sourceId, "ia-psx-chd-usa");
+    assert.equal(restricted._sourceLabel, "PS1 CHD USA");
+    assert.match(restricted._downloadBlockedReason, /acesso restrito/);
+    assert.equal(restricted.size, 435166207);
+    assert.equal(restricted.url, "https://archive.org/download/chd_psx/CHD-PSX-USA/Sample%20%26%20Demo%20(USA).chd");
+    assert.equal(catalog.games[1]._downloadBlockedReason, undefined);
+    assert.equal((await resolveDownloadTarget("psx", restricted)).filename, "Sample & Demo (USA).chd");
+    assert.equal(restricted.archiveIdentifier, undefined);
+    assert.deepEqual(requests, ["https://archive.org/metadata/chd_psx"]);
+  });
+
+  test("16. PSP ignores legacy built-ins, bundled and custom repositories without changing other consoles", async () => {
+    nativeMocks.getRepoConfig = async () => ({enabledBuiltIns: {...quietBuiltIns, bundled: true,
+      "pspdev-homebrew": true, "ppsspp-store": true, "libretro-buildbot": true,
+      "ia-psp-cso": true, "ia-psp-psn": true}, customSources: [
+      {id: "legacy-psp", type: "repo_json", consoleId: "psp", baseUrl: "https://legacy.example/psp.json"},
+      {id: "generic", type: "repo_json", baseUrl: "https://generic.example/games.json"},
+    ]});
+    const requested = [];
+    mockFetchRegistry.set("https://archive.org/metadata/", async (url) => {
+      requested.push(url);
+      return {ok: true, json: async () => ({files: [{name: url.endsWith("psp-cso-collection") ? "One.cso" : "Two.iso"}]})};
+    });
+    mockFetchRegistry.set("https://legacy.example/", async (url) => { requested.push(url); return repoResponse("Legacy", "Legacy.iso"); });
+    mockFetchRegistry.set("https://generic.example/", async (url) => { requested.push(url); return repoResponse("Generic", "Generic.iso"); });
+    const catalog = await loadConsoleGames("psp");
+    assert.deepEqual(catalog.games.map(g => g._sourceId), ["ia-psp-cso", "ia-psp-psn"]);
+    assert.equal(requested.length, 2);
+    const meta = getBuiltInSourceMeta();
+    assert.deepEqual(meta.filter(s => s.systems.includes("psp")).map(s => s.id), ["ia-psp-cso", "ia-psp-psn"]);
+    nativeMocks.getRepoConfig = async () => ({enabledBuiltIns: {...quietBuiltIns, bundled: false,
+      "pspdev-homebrew": true, "ppsspp-store": true, "libretro-buildbot": true}, customSources: [
+      {id: "legacy-psp", type: "repo_json", consoleId: "psp", baseUrl: "https://legacy.example/psp.json"},
+    ]});
+    invalidateCatalogCache();
+    assert.ok(!(await loadConsoles()).some(c => c.id === "psp"), "Legacy toggles cannot reactivate PSP when both selected collections are disabled");
+  });
+
+  test("17. item-level access restriction blocks even unmarked CHD files and catalog deduplicates within a source", async () => {
+    nativeMocks.getRepoConfig = async () => ({enabledBuiltIns: {...quietBuiltIns, bundled: false, "ia-psx-chd-usa": true}});
+    mockFetchRegistry.set("https://archive.org/metadata/chd_psx", async () => ({ok: true, json: async () => ({
+      metadata: {"access-restricted-item": "true"},
+      files: [{name: "CHD-PSX-USA/Blocked.chd"}, {name: "CHD-PSX-USA/Blocked.chd"}],
+    })}));
+    const catalog = await loadConsoleGames("psx");
+    assert.equal(catalog.games.length, 1);
+    assert.match(catalog.games[0]._downloadBlockedReason, /acesso restrito/);
   });
 
 });
