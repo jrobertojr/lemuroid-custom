@@ -340,6 +340,8 @@ class LocadoraRepoStore(private val context: Context) {
             "ia-psp-psn" to true,
             "ia-psx-chd-usa" to false,
             "ia-ps1-rip-chd-ck" to true,
+            "ia-ps1-arquivista" to true,
+            "ia-exodos" to true,
             "libretro-buildbot" to true,
             "ia-dos-shareware" to true,
             "freedos-games" to true,

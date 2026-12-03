@@ -119,7 +119,7 @@ const {
 
 const quietBuiltIns = { bundled: true, "homebrew-hub": false, "universal-db": false,
   "pspdev-homebrew": false, "ppsspp-store": false, "libretro-buildbot": false,
-  "ia-psp-cso": false, "ia-psp-psn": false, "ia-psx-chd-usa": false, "ia-ps1-rip-chd-ck": false,
+  "ia-psp-cso": false, "ia-psp-psn": false, "ia-psx-chd-usa": false, "ia-ps1-rip-chd-ck": false, "ia-ps1-arquivista": false, "ia-exodos": false,
   "ia-dos-shareware": false, "freedos-games": false, "pouet-dos": false };
 function deferred() { let resolve; const promise = new Promise((r) => { resolve = r; }); return {promise, resolve}; }
 function repoResponse(title, file = "demo.sfc", baseUrl = "https://roms.example/") {
@@ -795,7 +795,7 @@ describe("Locadora Multi-Repository & Catalog Test Suite", () => {
     assert.match(catalog.games[0]._downloadBlockedReason, /acesso restrito/);
   });
 
-  test("18. PS1 uses only Rip CHD even when legacy and custom sources are enabled", async () => {
+  test("18. PS1 ignores legacy and custom sources with only Rip CHD enabled", async () => {
     let enabled = true;
     nativeMocks.getRepoConfig = async () => ({enabledBuiltIns: {...quietBuiltIns, bundled: true,
       "libretro-buildbot": true, "ia-psx-chd-usa": true, "ia-ps1-rip-chd-ck": enabled},
@@ -812,11 +812,62 @@ describe("Locadora Multi-Repository & Catalog Test Suite", () => {
     assert.deepEqual(catalog.games.map(g => g._sourceId), ["ia-ps1-rip-chd-ck"]);
     assert.equal(catalog.games[0].url, "https://archive.org/download/ps1-rip-chd-ck/Nested/Public.chd");
     assert.equal(requests.length, 1);
-    assert.deepEqual(getBuiltInSourceMeta().filter(s => s.systems.includes("psx")).map(s => s.id), ["ia-ps1-rip-chd-ck"]);
+    assert.deepEqual(getBuiltInSourceMeta().filter(s => s.systems.includes("psx")).map(s => s.id), ["ia-ps1-rip-chd-ck", "ia-ps1-arquivista"]);
     enabled = false;
     invalidateCatalogCache();
     assert.ok(!(await loadConsoles()).some(c => c.id === "psx"));
     assert.equal((await loadConsoleGames("psx")).games.length, 0);
+  });
+
+  test("19. both PS1 collections retain distinct identities, restrictions and independent toggles", async () => {
+    let rip = true;
+    nativeMocks.getRepoConfig = async () => ({enabledBuiltIns: {...quietBuiltIns, bundled: false,
+      "ia-ps1-rip-chd-ck": rip, "ia-ps1-arquivista": true}});
+    mockFetchRegistry.set("https://archive.org/metadata/ps1-rip-chd-ck", async () => ({ok:true,json:async()=>({files:[{name:"Shared (US).chd"}]})}));
+    mockFetchRegistry.set("https://archive.org/metadata/PS1_US_CHD_Arquivista", async () => ({ok:true,json:async()=>({metadata:{"access-restricted-item":"true"}, files:[{name:"Shared (US).chd",private:"true"}]})}));
+    const catalog=await loadConsoleGames("psx");
+    assert.equal(catalog.games.length,2);
+    assert.notEqual(catalog.games[0]._key,catalog.games[1]._key);
+    assert.equal(catalog.games[0]._downloadBlockedReason,undefined);
+    assert.match(catalog.games[1]._downloadBlockedReason,/acesso restrito/);
+    assert.equal(catalog.games[1].url,"https://archive.org/download/PS1_US_CHD_Arquivista/Shared%20(US).chd");
+    rip=false;invalidateCatalogCache();
+    assert.ok((await loadConsoles()).some(c=>c.id==="psx"));
+    assert.deepEqual((await loadConsoleGames("psx")).games.map(g=>g._sourceId),["ia-ps1-arquivista"]);
+  });
+
+  test("20. eXoDOS lists only individual ZIPs under its exact subtree and keeps direct targets", async () => {
+    nativeMocks.getRepoConfig=async()=>({enabledBuiltIns:{...quietBuiltIns,bundled:false,"ia-exodos":true}});
+    mockFetchRegistry.set("https://archive.org/metadata/exov5_2",async()=>({ok:true,json:async()=>({files:[
+      {name:"eXo/eXoDOS/Demo & Test (1992).zip",size:"123456"},
+      {name:"eXo/eXoDOS/Other/Game.zip",size:"321"},
+      {name:"eXo/eXoDOS/../Escape.zip"},{name:"eXo/eXoDOS-copy/Wrong.zip"},
+      {name:"eXo/Utilities.zip"},{name:"eXo/eXoDOS/manual.pdf"},
+    ]})}));
+    assert.deepEqual((await loadConsoles()).map(c=>c.id),["dos"]);
+    const catalog=await loadConsoleGames("dos");
+    assert.equal(catalog.games.length,2);
+    const game=catalog.games[0],target=await resolveDownloadTarget("dos",game);
+    assert.equal(game._sourceId,"ia-exodos");
+    assert.equal(game.size,123456);
+    assert.equal(game.archiveIdentifier,undefined);
+    assert.equal(target.filename,"Demo & Test (1992).zip");
+    assert.equal(target.url,"https://archive.org/download/exov5_2/eXo/eXoDOS/Demo%20%26%20Test%20(1992).zip");
+    assert.equal(game._downloadBlockedReason,undefined);
+    assert.deepEqual(BUILTIN_SOURCES.find(s=>s.id==="ia-exodos").systems,["dos"]);
+  });
+
+  test("21. eXoDOS bridge allows its bounded larger metadata without increasing the PS1 cap", async () => {
+    const calls=[];
+    nativeMocks.httpRequest=async args=>{
+      calls.push(args);
+      return {ok:true,body:JSON.stringify({files:[{name:args.url.endsWith("exov5_2")?"eXo/eXoDOS/Demo.zip":"Demo.chd"}],padding:" ".repeat(2*1024*1024)})};
+    };
+    await BUILTIN_SOURCES.find(s=>s.id==="ia-exodos").fetchGames("dos");
+    await BUILTIN_SOURCES.find(s=>s.id==="ia-ps1-arquivista").fetchGames("psx");
+    assert.equal(calls[0].maxBytes,4*1024*1024);
+    assert.equal(calls[1].maxBytes,2*1024*1024);
+    assert.equal(calls[0].cacheTtlSec,3600);
   });
 
 });

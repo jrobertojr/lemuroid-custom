@@ -75,3 +75,7 @@ Integração final de03/12/2026:196JVM e79verificaçõesJS aprovados; lint0erros
 
 
 PS1 em 03/12/2026: somente ia-ps1-rip-chd-ck / PS1 Rip CHD, coleção ps1-rip-chd-ck, substitui a fonte restrita chd_psx. PSX ignora outras fontes na descoberta e coleta sem apagar configurações ou ROMs. PSP conserva CSO/PSN. Ver docs/PS1-RIP-CHD-2026-12-03.md e docs/RELEASE-1.17.13.md. 1652 CHDs públicos na sondagem, HEAD anônimo200 de uma amostra; sem download completo/gameplay. MotoG54 atualizado por-r sem limpar dados, Android confirmou265; sem teste visual/TV/controle físico. Candidata1.17.13/código265, assinatura/pacote mantidos. R3 e demais filtros/paginação preservados.
+
+
+Fontes adicionais em03/12/2026: PS1 agora permite ia-ps1-arquivista junto de ia-ps1-rip-chd-ck por pedido posterior; não restaurar exclusividade da Rip. Arquivista1491CHDs privados/HEAD401; app sinaliza bloqueio. DOS ia-exodos lista7197ZIPs sob eXo/eXoDOS/ em exov5_2, URL direta sem archiveIdentifier; metadata>2MiB usa teto próprio4MiB/cache1h (demais2MiB). R3/toggles independentes/paginação preservados. Ver docs/ARCHIVE-SOURCES-COVERAGE-2026-12-03.md e docs/RELEASE-1.17.14.md. Sem fontes próprias padrão para FBNeo/MAME2003Plus/GG/SegaCD/NGP/NGC/WS/WSC; MAME genérico não assegura compatibilidade de ROMset. Não prometer gameplay de pacotes eXoDOS. Versão1.17.14/código266 mantém pacote/assinatura.
+ MotoG54 recebeu266 por-r sem limpar dados; sem teste visual/TV/gameplay.196JVM/83JS e coletores com metadados reais aprovados, lint0erros46avisos1info.

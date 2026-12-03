@@ -112,6 +112,8 @@ const DEFAULT_REPO_CONFIG = {
     "ia-psp-psn": true,
     "ia-psx-chd-usa": false,
     "ia-ps1-rip-chd-ck": true,
+    "ia-ps1-arquivista": true,
+    "ia-exodos": true,
     "libretro-buildbot": true,
     "ia-dos-shareware": true,
     "freedos-games": true,
@@ -635,12 +637,12 @@ async function fetchPouetDosGames(consoleId) {
  * Only metadata is fetched here. Do not use archiveIdentifier: that field is
  * reserved for the DOS lazy-ZIP resolver and would replace the selected file.
  */
-async function fetchArchiveFiles(consoleId, systemId, identifier, extension, sourceId, label, prefix = "", exposeRestricted = false) {
+async function fetchArchiveFiles(consoleId, systemId, identifier, extension, sourceId, label, prefix = "", exposeRestricted = false, maxBytes = 2 * 1024 * 1024) {
   if (consoleId !== systemId) return [];
   const metadata = await nativeFetchJson(`https://archive.org/metadata/${encodeURIComponent(identifier)}`, {
     sourceId,
     cacheTtlSec: 3600,
-    maxBytes: 2 * 1024 * 1024,
+    maxBytes,
   });
   const files = Array.isArray(metadata?.files) ? metadata.files : [];
   return files.flatMap((entry) => {
@@ -726,6 +728,25 @@ export const BUILTIN_SOURCES = [
     systems: ["psx"],
     defaultEnabled: true,
     fetchGames: (consoleId) => fetchArchiveFiles(consoleId, "psx", "ps1-rip-chd-ck", ".chd", "ia-ps1-rip-chd-ck", "PS1 Rip CHD", "", true),
+  },
+  {
+    id: "ia-ps1-arquivista",
+    name: "PS1 Arquivista",
+    description: "Coleção PS1_US_CHD_Arquivista em CHD. Arquivos restritos são sinalizados antes do download.",
+    license: "Conforme cada item",
+    systems: ["psx"],
+    defaultEnabled: true,
+    fetchGames: (consoleId) => fetchArchiveFiles(consoleId, "psx", "PS1_US_CHD_Arquivista", ".chd", "ia-ps1-arquivista", "PS1 Arquivista", "", true),
+  },
+  {
+    id: "ia-exodos",
+    name: "eXoDOS v5.2",
+    description: "Pacotes ZIP individuais da pasta eXo/eXoDOS de exov5_2. A compatibilidade de cada pacote depende de seu conteúdo.",
+    license: "Conforme cada item",
+    systems: ["dos"],
+    defaultEnabled: true,
+    // Metadata currently exceeds 2 MiB; retain a bounded limit for this larger item only.
+    fetchGames: (consoleId) => fetchArchiveFiles(consoleId, "dos", "exov5_2", ".zip", "ia-exodos", "eXoDOS v5.2", "eXo/eXoDOS/", true, 4 * 1024 * 1024),
   },
   {
     id: "libretro-buildbot",
@@ -1378,7 +1399,7 @@ export async function fetchGamesFromExternalSources(consoleId, onUpdate = null) 
   for (const src of BUILTIN_SOURCES) {
     if (src.id === "bundled") continue;
     if (consoleId === "psp" && !["ia-psp-cso", "ia-psp-psn"].includes(src.id)) continue;
-    if (consoleId === "psx" && src.id !== "ia-ps1-rip-chd-ck") continue;
+    if (consoleId === "psx" && !["ia-ps1-rip-chd-ck", "ia-ps1-arquivista"].includes(src.id)) continue;
     if (config.enabledBuiltIns?.[src.id] === false) continue;
     if (Array.isArray(src.systems) && src.systems.includes(consoleId) && typeof src.fetchGames === "function") {
       tasks.push(src.fetchGames(consoleId));
