@@ -1380,6 +1380,10 @@ class Hardware3DRenderer(
         private const val STRIDE_BYTES = FLOATS_PER_VERTEX * 4
         private val mediaModelCache = LruCache<String, CachedL3dModel>(32)
 
+        fun clearMeshCache() {
+            mediaModelCache.evictAll()
+        }
+
         private const val VERTEX_SHADER = """
             uniform mat4 uMVPMatrix;
             uniform mat4 uModelMatrix;

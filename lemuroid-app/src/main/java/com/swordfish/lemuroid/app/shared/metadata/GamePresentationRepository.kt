@@ -3,9 +3,11 @@ package com.swordfish.lemuroid.app.shared.metadata
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
 import android.webkit.WebResourceResponse
 import androidx.core.graphics.drawable.toBitmap
 import coil.imageLoader
+import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.request.SuccessResult
 import com.swordfish.lemuroid.app.LemuroidApplication
@@ -174,26 +176,40 @@ object GamePresentationRepository {
             "snap" -> listOfNotNull(derive(seed.cover, "Named_Snaps"), hint)
             else -> listOfNotNull(derive(seed.cover, "Named_Titles"), hint)
         }.distinct()
-        val bytes = withTimeoutOrNull(25_000) {
+        val bytes = withTimeoutOrNull(12_000) {
             imagePermits.withPermit {
                 for (url in candidates) {
                     currentCoroutineContext().ensureActive()
-                    val request = ImageRequest.Builder(context.applicationContext).data(url).size(if (kind == "cover") 512 else 720)
-                        .allowHardware(false).setHeader(CoverFallbackInterceptor.HEADER_GAME_FILENAME, Uri.encode(seed.filename))
+                    val request = ImageRequest.Builder(context.applicationContext)
+                        .data(url)
+                        .size(if (kind == "cover") 384 else 640)
+                        .allowHardware(false)
+                        .memoryCachePolicy(CachePolicy.DISABLED)
+                        .diskCachePolicy(CachePolicy.ENABLED)
+                        .setHeader(CoverFallbackInterceptor.HEADER_GAME_FILENAME, Uri.encode(seed.filename))
                         .setHeader(CoverFallbackInterceptor.HEADER_MEDIA_KIND, kind)
-                        .setHeader(CoverFallbackInterceptor.HEADER_GAME_SYSTEM, seed.system).build()
+                        .setHeader(CoverFallbackInterceptor.HEADER_GAME_SYSTEM, seed.system)
+                        .build()
                     val loaded = context.imageLoader.execute(request)
                     if (loaded is SuccessResult) {
-                        val output = ByteArrayOutputStream()
-                        loaded.drawable.toBitmap().compress(Bitmap.CompressFormat.PNG, 100, output)
+                        val output = ByteArrayOutputStream(16 * 1024)
+                        val format =
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                Bitmap.CompressFormat.WEBP_LOSSY
+                            } else {
+                                @Suppress("DEPRECATION")
+                                Bitmap.CompressFormat.WEBP
+                            }
+                        loaded.drawable.toBitmap().compress(format, 82, output)
                         return@withPermit output.toByteArray()
                     }
                 }
                 null
             }
         }
-        if (bytes == null) emptyImage() else WebResourceResponse("image/png", null, 200, "OK",
-            mapOf("Cache-Control" to "no-store", "Access-Control-Allow-Origin" to "https://locadoura.local"), ByteArrayInputStream(bytes))
+        val cacheHeader = if (!seed.custom.isNullOrBlank()) "private, max-age=120" else "private, max-age=1800"
+        if (bytes == null) emptyImage() else WebResourceResponse("image/webp", null, 200, "OK",
+            mapOf("Cache-Control" to cacheHeader, "Access-Control-Allow-Origin" to "https://locadoura.local"), ByteArrayInputStream(bytes))
     }
 
     internal fun derive(cover: String?, type: String): String? = cover?.takeIf { it.contains("/Named_Boxarts/") }?.replace("/Named_Boxarts/", "/$type/")

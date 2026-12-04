@@ -67,8 +67,15 @@ class LemuroidApplication : DaggerApplication(), HasWorkerInjector, ImageLoaderF
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW || level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
-            CoverFallbackInterceptor.clearCaches()
+        if (
+            level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+            level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
+            level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
+        ) {
+            runCatching { coil.Coil.imageLoader(this).memoryCache?.clear() }
+            runCatching { CoverFallbackInterceptor.clearCaches() }
+            runCatching { com.swordfish.lemuroid.app.mobile.shared.compose.ui.Hardware3DRenderer.clearMeshCache() }
+            runCatching { com.swordfish.lemuroid.app.mobile.shared.compose.ui.clearConsole3DMeshCache() }
         }
     }
 

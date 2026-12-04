@@ -399,6 +399,10 @@ private fun loadConsoleMesh(
 
 private val l3dAssetCache = LruCache<String, List<MeshPart>>(64)
 
+internal fun clearConsole3DMeshCache() {
+    l3dAssetCache.evictAll()
+}
+
 internal fun loadBlenderL3dFromAssets(
     context: Context,
     canonicalKey: String,

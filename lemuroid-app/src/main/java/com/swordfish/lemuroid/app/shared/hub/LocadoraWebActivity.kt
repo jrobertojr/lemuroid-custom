@@ -2,13 +2,16 @@ package com.swordfish.lemuroid.app.shared.hub
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.ActivityManager
 import android.app.UiModeManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.view.InputDevice
 import android.view.KeyEvent
@@ -16,6 +19,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.URLUtil
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -23,12 +27,17 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AlertDialog
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.documentfile.provider.DocumentFile
+import coil.imageLoader
+import com.swordfish.lemuroid.app.shared.covers.CoverFallbackInterceptor
 import com.swordfish.lemuroid.app.shared.library.LibraryIndexScheduler
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
@@ -36,9 +45,12 @@ import java.io.BufferedInputStream
 import java.io.ByteArrayInputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedDeque
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -52,12 +64,17 @@ import kotlin.math.roundToInt
  * - Releases the page on exit before entering emulation on memory-constrained TVs.
  */
 class LocadoraWebActivity : AppCompatActivity() {
+    private var rootContainer: FrameLayout? = null
     private var webView: WebView? = null
     private var loadingView: View? = null
     private val mediaRequests = kotlinx.coroutines.SupervisorJob()
     private val ioExecutor = Executors.newFixedThreadPool(4)
     private val cancelFlags = ConcurrentHashMap<String, AtomicBoolean>()
     private val activeConnections = ConcurrentHashMap<String, HttpURLConnection>()
+    private val pendingPayloads = ConcurrentHashMap<String, ByteArray>()
+    private val pendingPayloadOrder = ConcurrentLinkedDeque<String>()
+    private val pendingPayloadBytes = AtomicLong(0L)
+    private var lastRendererRecoveryMs = 0L
     private var pendingPickCallbackId: String? = null
     private val backKeyPressTracker = BackKeyPressTracker()
     private var backDispatchInFlight = false
@@ -105,10 +122,60 @@ class LocadoraWebActivity : AppCompatActivity() {
         repoStore = LocadoraRepoStore(this)
         httpBridge = LocadoraHttpBridge(this, repoStore)
 
+        trimMemoryForWebView()
+
         val activeTheme = HubConfigManager.getActiveTheme(this)
         val visuals = HubConfigManager.visualsFor(activeTheme)
         val globalFolderUri = HubConfigManager.getGlobalRomFolderUri(this).orEmpty()
 
+        val content = FrameLayout(this)
+        rootContainer = content
+        setContentView(content)
+        attachFreshWebView(visuals, globalFolderUri, showLoading = true)
+    }
+
+    private fun trimMemoryForWebView() {
+        val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val constrained = isAndroidTvDevice() || (am?.isLowRamDevice == true) || Build.SUPPORTED_64_BIT_ABIS.isEmpty()
+        if (constrained) {
+            runCatching { applicationContext.imageLoader.memoryCache?.clear() }
+            runCatching { CoverFallbackInterceptor.clearCaches() }
+        }
+    }
+
+    private fun stashNativePayload(bytes: ByteArray): String {
+        val token = UUID.randomUUID().toString()
+        pendingPayloads[token] = bytes
+        pendingPayloadOrder.addLast(token)
+        var total = pendingPayloadBytes.addAndGet(bytes.size.toLong())
+        while (pendingPayloads.size > MAX_PENDING_PAYLOADS || total > MAX_PENDING_PAYLOAD_BYTES) {
+            val oldest = pendingPayloadOrder.pollFirst() ?: break
+            if (oldest == token) break
+            val removed = pendingPayloads.remove(oldest) ?: continue
+            total = pendingPayloadBytes.addAndGet(-removed.size.toLong())
+        }
+        return token
+    }
+
+    private fun takeNativePayload(token: String): ByteArray? {
+        val bytes = pendingPayloads.remove(token) ?: return null
+        pendingPayloadBytes.addAndGet(-bytes.size.toLong())
+        return bytes
+    }
+
+    private fun clearPendingPayloads() {
+        pendingPayloads.clear()
+        pendingPayloadOrder.clear()
+        pendingPayloadBytes.set(0L)
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun attachFreshWebView(
+        visuals: HubThemeVisuals,
+        globalFolderUri: String,
+        showLoading: Boolean,
+    ) {
+        val content = rootContainer ?: return
         val wv =
             WebView(this).apply {
                 layoutParams =
@@ -147,6 +214,32 @@ class LocadoraWebActivity : AppCompatActivity() {
                         ): WebResourceResponse? {
                             val uri = request?.url ?: return null
                             if (uri.host != LOCAL_HOST) return null
+                            if (uri.path?.startsWith("/__native_payload/") == true) {
+                                val token = uri.path?.removePrefix("/__native_payload/").orEmpty()
+                                val bytes = takeNativePayload(token)
+                                return if (bytes != null) {
+                                    WebResourceResponse(
+                                        "text/plain",
+                                        "UTF-8",
+                                        200,
+                                        "OK",
+                                        mapOf(
+                                            "Cache-Control" to "no-store",
+                                            "Access-Control-Allow-Origin" to "https://$LOCAL_HOST",
+                                        ),
+                                        ByteArrayInputStream(bytes),
+                                    )
+                                } else {
+                                    WebResourceResponse(
+                                        "text/plain",
+                                        "UTF-8",
+                                        404,
+                                        "Not Found",
+                                        mapOf("Cache-Control" to "no-store"),
+                                        ByteArrayInputStream(ByteArray(0)),
+                                    )
+                                }
+                            }
                             if (uri.path?.startsWith("/__game_media/") == true) {
                                 return try {
                                     kotlinx.coroutines.runBlocking(mediaRequests + kotlinx.coroutines.Dispatchers.IO) {
@@ -175,6 +268,50 @@ class LocadoraWebActivity : AppCompatActivity() {
                                     ByteArrayInputStream(ByteArray(0)),
                                 )
                             }
+                        }
+
+                        override fun onRenderProcessGone(
+                            view: WebView?,
+                            detail: RenderProcessGoneDetail?,
+                        ): Boolean {
+                            val didCrash =
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                    detail?.didCrash() == true
+                                } else {
+                                    false
+                                }
+                            timber.log.Timber.w("Locadora WebView render process gone (didCrash=%s)", didCrash)
+                            mediaRequests.cancelChildren()
+                            clearPendingPayloads()
+                            runCatching { applicationContext.imageLoader.memoryCache?.clear() }
+                            runCatching { CoverFallbackInterceptor.clearCaches() }
+                            dismissLoadingView()
+                            if (view != null) {
+                                (view.parent as? ViewGroup)?.removeView(view)
+                                runCatching { view.destroy() }
+                            }
+                            if (webView === view) {
+                                webView = null
+                            }
+                            if (isFinishing || isDestroyed) return true
+                            val now = SystemClock.elapsedRealtime()
+                            if (now - lastRendererRecoveryMs > RENDERER_RECOVERY_COOLDOWN_MS) {
+                                lastRendererRecoveryMs = now
+                                Toast.makeText(
+                                    this@LocadoraWebActivity,
+                                    "Memória da Locadora liberada — recarregando…",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                                attachFreshWebView(visuals, globalFolderUri, showLoading = true)
+                            } else {
+                                Toast.makeText(
+                                    this@LocadoraWebActivity,
+                                    "A Locadora ficou sem memória e foi fechada.",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                                finish()
+                            }
+                            return true
                         }
 
                         override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
@@ -222,21 +359,21 @@ class LocadoraWebActivity : AppCompatActivity() {
         webView = wv
         wv.isFocusable = true
         wv.isFocusableInTouchMode = true
-        val content = android.widget.FrameLayout(this)
         content.addView(wv)
-        val loading = androidx.compose.ui.platform.ComposeView(this).apply {
-            // Do not let touches activate unseen catalog entries while its first frame is pending.
-            isClickable = true
-            setViewCompositionStrategy(androidx.compose.ui.platform.ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
-            setContent {
-                com.swordfish.lemuroid.app.shared.ui.PixelLoadingScreen("Preparando a Locadora…")
+        if (showLoading) {
+            val loading = androidx.compose.ui.platform.ComposeView(this).apply {
+                // Do not let touches activate unseen catalog entries while its first frame is pending.
+                isClickable = true
+                setViewCompositionStrategy(androidx.compose.ui.platform.ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+                setContent {
+                    com.swordfish.lemuroid.app.shared.ui.PixelLoadingScreen("Preparando a Locadora…")
+                }
             }
+            loadingView = loading
+            content.addView(loading, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
+            ))
         }
-        loadingView = loading
-        content.addView(loading, android.widget.FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
-        ))
-        setContentView(content)
         wv.requestFocus()
         val initialMode = resolveEffectiveUiMode(resources.configuration)
         wv.loadUrl("https://$LOCAL_HOST/index.html?mode=$initialMode")
@@ -383,7 +520,24 @@ class LocadoraWebActivity : AppCompatActivity() {
                           getStorageInfo: function(opts) { return callNative('getStorageInfo', opts); },
                           deleteLocalFile: function(opts) { return callNative('deleteLocalFile', opts); },
                           closeLocadora: function() { return callNative('closeLocadora'); },
-                          httpRequest: function(opts) { return callNative('httpRequest', opts); },
+                          httpRequest: function(opts) {
+                            return callNative('httpRequest', opts).then(function(res) {
+                              if (res && res.bodyToken) {
+                                var token = res.bodyToken;
+                                delete res.bodyToken;
+                                return fetch('https://$LOCAL_HOST/__native_payload/' + encodeURIComponent(token))
+                                  .then(function(r) {
+                                    if (!r.ok) throw new Error('HTTP ' + r.status + ' ao ler resposta nativa');
+                                    return r.text();
+                                  })
+                                  .then(function(txt) {
+                                    res.body = txt;
+                                    return res;
+                                  });
+                              }
+                              return res;
+                            });
+                          },
                           getRepoConfig: function(opts) { return callNative('getRepoConfig', opts); },
                           toggleRepoSource: function(opts) { return callNative('toggleRepoSource', opts); },
                           saveCustomSource: function(opts) { return callNative('saveCustomSource', opts); },
@@ -680,6 +834,14 @@ class LocadoraWebActivity : AppCompatActivity() {
                     val maxBytes = args.optLong("maxBytes", 8L * 1024L * 1024L)
                     ioExecutor.execute {
                         val res = httpBridge.httpRequest(url, method, headers, sourceId, cacheTtl, maxBytes)
+                        if (res.optBoolean("ok", false)) {
+                            val body = res.optString("body", "")
+                            if (body.length > INLINE_BRIDGE_BODY_THRESHOLD) {
+                                val token = stashNativePayload(body.toByteArray(Charsets.UTF_8))
+                                res.remove("body")
+                                res.put("bodyToken", token)
+                            }
+                        }
                         resolveJsPromise(cbId, res)
                     }
                 }
@@ -1218,6 +1380,7 @@ class LocadoraWebActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         mediaRequests.cancel()
+        clearPendingPayloads()
         dismissLoadingView()
         exitDialog?.dismiss()
         synchronized(cancelFlags) {
@@ -1238,11 +1401,16 @@ class LocadoraWebActivity : AppCompatActivity() {
             destroy()
         }
         webView = null
+        rootContainer = null
         super.onDestroy()
     }
 
     companion object {
         private const val LOCAL_HOST = "locadoura.local"
         private const val RIGHT_STICK_DEADZONE = 0.22f
+        private const val INLINE_BRIDGE_BODY_THRESHOLD = 48 * 1024
+        private const val MAX_PENDING_PAYLOADS = 6
+        private const val MAX_PENDING_PAYLOAD_BYTES = 12L * 1024L * 1024L
+        private const val RENDERER_RECOVERY_COOLDOWN_MS = 30_000L
     }
 }

@@ -1041,7 +1041,7 @@ abstract class BaseGameActivity : ImmersiveActivity() {
         const val RESULT_ERROR = Activity.RESULT_FIRST_USER + 2
         const val RESULT_UNEXPECTED_ERROR = Activity.RESULT_FIRST_USER + 3
 
-        private const val TERMINATION_GRACE_MS = 50L
+        private const val TERMINATION_GRACE_MS = 600L
 
         fun launchGame(
             activity: Activity,

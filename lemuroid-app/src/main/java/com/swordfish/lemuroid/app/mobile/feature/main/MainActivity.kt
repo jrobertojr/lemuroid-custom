@@ -37,6 +37,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.fredporciuncula.flow.preferences.FlowSharedPreferences
+import coil.imageLoader
 import com.swordfish.lemuroid.R
 import com.swordfish.lemuroid.app.mobile.feature.favorites.FavoritesScreen
 import com.swordfish.lemuroid.app.mobile.feature.favorites.FavoritesViewModel
@@ -654,6 +655,12 @@ class MainActivity : RetrogradeComponentActivity(), BusyActivity, DescriptionScr
                 )
             }
         }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        runCatching { applicationContext.imageLoader.memoryCache?.clear() }
+        runCatching { com.swordfish.lemuroid.app.shared.covers.CoverFallbackInterceptor.clearCaches() }
     }
 
     override fun activity(): Activity = this
