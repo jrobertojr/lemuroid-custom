@@ -314,9 +314,60 @@ export function refreshMobileCatalog() {
   renderMobileGames();
 }
 
+let mobileThumbObserver = null;
 function disconnectCatalogObserver() {
   catalogObserver?.disconnect();
   catalogObserver = null;
+}
+
+function disconnectMobileThumbObserver() {
+  mobileThumbObserver?.disconnect();
+  mobileThumbObserver = null;
+}
+
+function observeMobileThumbnails(gameList) {
+  if (typeof IntersectionObserver !== "function" || typeof gameList.querySelectorAll !== "function") return;
+  const imgs = gameList.querySelectorAll("img.mobile-game-thumb[data-src]");
+  if (!imgs || imgs.length === 0) return;
+  if (!mobileThumbObserver) {
+    mobileThumbObserver = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        const img = entry.target;
+        if (!img || !img.dataset) continue;
+        if (entry.isIntersecting) {
+          if (img.dataset.failed === "1") continue;
+          const desired = img.dataset.src;
+          if (desired && img.getAttribute("src") !== desired) {
+            img.src = desired;
+          }
+        } else if (img.getAttribute("src")) {
+          img.removeAttribute("src");
+        }
+      }
+    }, { root: document.getElementById("mobile-content-scroll"), rootMargin: "80px 0px 80px 0px" });
+  }
+  for (const img of imgs) {
+    if (!img.dataset.thumbObserved) {
+      img.dataset.thumbObserved = "1";
+      mobileThumbObserver.observe(img);
+    }
+  }
+}
+
+export function trimMobileThumbnails() {
+  const scrollRoot = document.getElementById("mobile-content-scroll");
+  const gameList = document.getElementById("mobile-game-list");
+  if (!gameList || typeof gameList.querySelectorAll !== "function") return;
+  const bounds = scrollRoot && typeof scrollRoot.getBoundingClientRect === "function"
+    ? scrollRoot.getBoundingClientRect() : null;
+  const imgs = gameList.querySelectorAll("img.mobile-game-thumb[src]");
+  for (const img of imgs) {
+    if (!bounds || typeof img.getBoundingClientRect !== "function") continue;
+    const rect = img.getBoundingClientRect();
+    if (rect.bottom < bounds.top - 40 || rect.top > bounds.bottom + 40) {
+      img.removeAttribute("src");
+    }
+  }
 }
 
 function appendCatalogBatch() {
@@ -336,12 +387,14 @@ function renderCatalogCards(preserveCards = false) {
     renderedCatalogGames.every((game, i) => game === items[i]) &&
     Boolean(gameList.querySelector("[data-game-idx]"));
   if (!canAppend) {
+    disconnectMobileThumbObserver();
     gameList.innerHTML = "";
     renderedCatalogGames = [];
   }
   gameList.querySelector("[data-mobile-catalog-footer]")?.remove();
   const start = renderedCatalogGames.length;
   gameList.insertAdjacentHTML("beforeend", items.slice(start).map((game, i) => renderCatalogCard(game, windowStart + start + i)).join(""));
+  observeMobileThumbnails(gameList);
   renderedCatalogGames = items;
   const moreInWindow = end < Math.min(filteredGames.length, windowStart + WINDOW_SIZE);
   const moreWindows = end < filteredGames.length && !moreInWindow;
@@ -661,10 +714,10 @@ function renderCatalogCard(game, globalIdx) {
       const printFallback = art.snapFallbackUrl ? `data-fallback-src="${escapeHtml(art.snapFallbackUrl)}"` : "";
 
       const coverImg = art.boxUrl
-        ? `<img class="mobile-game-thumb" style="object-fit:contain;" src="${escapeHtml(art.boxUrl)}" ${coverFallback} alt="Capa" loading="lazy" onerror="if(this.dataset.fallbackSrc){var f=this.dataset.fallbackSrc;this.removeAttribute('data-fallback-src');this.src=f;}else{this.style.display='none';}" />`
+        ? `<img class="mobile-game-thumb" style="object-fit:contain;" data-src="${escapeHtml(art.boxUrl)}" ${coverFallback} alt="Capa" loading="lazy" decoding="async" onerror="if(this.dataset.fallbackSrc){var f=this.dataset.fallbackSrc;this.removeAttribute('data-fallback-src');this.dataset.src=f;this.src=f;}else if(this.getAttribute('src')){this.dataset.failed='1';this.style.display='none';}" />`
         : "";
       const printImg = art.snapUrl
-        ? `<img class="mobile-game-thumb is-print" style="object-fit:contain;" src="${escapeHtml(art.snapUrl)}" ${printFallback} alt="Print" loading="lazy" onerror="if(this.dataset.fallbackSrc){var f=this.dataset.fallbackSrc;this.removeAttribute('data-fallback-src');this.src=f;}else{this.style.display='none';}" />`
+        ? `<img class="mobile-game-thumb is-print" style="object-fit:contain;" data-src="${escapeHtml(art.snapUrl)}" ${printFallback} alt="Print" loading="lazy" decoding="async" onerror="if(this.dataset.fallbackSrc){var f=this.dataset.fallbackSrc;this.removeAttribute('data-fallback-src');this.dataset.src=f;this.src=f;}else if(this.getAttribute('src')){this.dataset.failed='1';this.style.display='none';}" />`
         : "";
 
       return `

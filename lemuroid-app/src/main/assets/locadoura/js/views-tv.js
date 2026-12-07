@@ -28,6 +28,7 @@ let filteredGames = [];
 let windowStart = 0;
 let renderedCount = 0;
 let pagingObserver = null;
+let thumbObserver = null;
 let appendPending = false;
 let renderedVisibility = "all";
 let renderedRepository = "all";
@@ -337,7 +338,7 @@ function cardMarkup(entries, startFilteredPos = 0) {
             ${localPill}
             ${
               thumbUrl
-                ? `<img class="tv-game-thumb" style="object-fit:contain;" src="${escapeHtml(thumbUrl)}" ${thumbFallback ? `data-fallback-src="${escapeHtml(thumbFallback)}"` : ""} alt="" loading="lazy" decoding="async" onerror="if(this.dataset.fallbackSrc){var f=this.dataset.fallbackSrc;this.removeAttribute('data-fallback-src');this.src=f;}else{this.style.display='none';}" />`
+                ? `<img class="tv-game-thumb" style="object-fit:contain;" data-src="${escapeHtml(thumbUrl)}" ${thumbFallback ? `data-fallback-src="${escapeHtml(thumbFallback)}"` : ""} alt="" loading="lazy" decoding="async" onerror="if(this.dataset.fallbackSrc){var f=this.dataset.fallbackSrc;this.removeAttribute('data-fallback-src');this.dataset.src=f;this.src=f;}else if(this.getAttribute('src')){this.dataset.failed='1';this.style.display='none';}" />`
                 : `<div class="tv-game-thumb-placeholder" aria-hidden="true">🎮</div>`
             }
           </div>
@@ -352,7 +353,54 @@ function cardMarkup(entries, startFilteredPos = 0) {
 
 }
 
+function observeTvThumbnails(gameGrid) {
+  if (typeof IntersectionObserver !== "function" || typeof gameGrid.querySelectorAll !== "function") return;
+  const imgs = gameGrid.querySelectorAll("img.tv-game-thumb[data-src]");
+  if (!imgs || imgs.length === 0) return;
+  if (!thumbObserver) {
+    const root = getComputedStyle(gameGrid).overflowY.match(/auto|scroll/)
+      ? gameGrid : document.getElementById("tv-stage");
+    thumbObserver = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        const img = entry.target;
+        if (!img || !img.dataset) continue;
+        if (entry.isIntersecting) {
+          if (img.dataset.failed === "1") continue;
+          const desired = img.dataset.src;
+          if (desired && img.getAttribute("src") !== desired) {
+            img.src = desired;
+          }
+        } else if (img.getAttribute("src")) {
+          // Release decoded GPU/Skia bitmap memory for off-screen cards; cash/ disk cache reloads instantly.
+          img.removeAttribute("src");
+        }
+      }
+    }, { root, rootMargin: "80px 0px 80px 0px" });
+  }
+  for (const img of imgs) {
+    if (!img.dataset.thumbObserved) {
+      img.dataset.thumbObserved = "1";
+      thumbObserver.observe(img);
+    }
+  }
+}
+
+export function trimTvThumbnails() {
+  const gameGrid = document.getElementById("tv-game-grid");
+  if (!gameGrid || typeof gameGrid.querySelectorAll !== "function") return;
+  const bounds = typeof gameGrid.getBoundingClientRect === "function" ? gameGrid.getBoundingClientRect() : null;
+  const imgs = gameGrid.querySelectorAll("img.tv-game-thumb[src]");
+  for (const img of imgs) {
+    if (!bounds || typeof img.getBoundingClientRect !== "function") continue;
+    const rect = img.getBoundingClientRect();
+    if (rect.bottom < bounds.top - 40 || rect.top > bounds.bottom + 40) {
+      img.removeAttribute("src");
+    }
+  }
+}
+
 function updatePagingControls(gameGrid) {
+  observeTvThumbnails(gameGrid);
   let controls = gameGrid.querySelector(".tv-catalog-paging");
   if (!controls) {
     controls = document.createElement("div");
@@ -439,6 +487,8 @@ export function renderTvGameGrid() {
   const { shelfCount, gameGrid } = getEls();
   if (!gameGrid) return;
   pagingObserver?.disconnect();
+  thumbObserver?.disconnect();
+  thumbObserver = null;
   ensureVisibilityButton(gameGrid);
   ensureRepositoryButton(gameGrid);
   if (isLoading) {

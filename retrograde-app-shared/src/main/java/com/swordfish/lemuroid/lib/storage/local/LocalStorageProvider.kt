@@ -79,7 +79,7 @@ class LocalStorageProvider(
                     ?: throw IOException("Cannot list ROM directory: $directory")
                 val groups = children.filterNot { it.name.startsWith(".") }.groupBy { it.isDirectory }
 
-                val newDirectories = groups[true] ?: listOf()
+                val newDirectories = (groups[true] ?: listOf()).filterNot { it.name.equals("cash", ignoreCase = true) }
                 val newFiles = groups[false] ?: listOf()
 
                 directories.addAll(newDirectories)

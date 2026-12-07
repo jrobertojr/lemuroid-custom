@@ -100,7 +100,9 @@ class StorageAccessFrameworkProvider(private val context: Context) : StorageProv
                 val mimeType = it.getString(3)
 
                 if (mimeType == DocumentsContract.Document.MIME_TYPE_DIR) {
-                    resultDirectories.add(documentId)
+                    if (!documentName.equals("cash", ignoreCase = true)) {
+                        resultDirectories.add(documentId)
+                    }
                 } else {
                     val documentUri =
                         DocumentsContract.buildDocumentUriUsingTree(

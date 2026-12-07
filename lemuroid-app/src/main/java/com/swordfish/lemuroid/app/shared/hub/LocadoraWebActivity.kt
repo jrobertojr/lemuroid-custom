@@ -37,6 +37,7 @@ import androidx.documentfile.provider.DocumentFile
 import coil.imageLoader
 import com.swordfish.lemuroid.app.shared.covers.CoverFallbackInterceptor
 import com.swordfish.lemuroid.app.shared.library.LibraryIndexScheduler
+import com.swordfish.lemuroid.app.shared.metadata.CoverDiskCache
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
@@ -123,6 +124,9 @@ class LocadoraWebActivity : AppCompatActivity() {
         httpBridge = LocadoraHttpBridge(this, repoStore)
 
         trimMemoryForWebView()
+        ioExecutor.execute {
+            runCatching { CoverDiskCache.warmUpAndPrune(applicationContext) }
+        }
 
         val activeTheme = HubConfigManager.getActiveTheme(this)
         val visuals = HubConfigManager.visualsFor(activeTheme)
@@ -285,6 +289,11 @@ class LocadoraWebActivity : AppCompatActivity() {
                             clearPendingPayloads()
                             runCatching { applicationContext.imageLoader.memoryCache?.clear() }
                             runCatching { CoverFallbackInterceptor.clearCaches() }
+                            runCatching {
+                                ioExecutor.execute {
+                                    runCatching { CoverDiskCache.warmUpAndPrune(applicationContext, forceSweep = true) }
+                                }
+                            }
                             dismissLoadingView()
                             if (view != null) {
                                 (view.parent as? ViewGroup)?.removeView(view)
@@ -1368,6 +1377,26 @@ class LocadoraWebActivity : AppCompatActivity() {
         super.onResume()
         webView?.onResume()
         webView?.evaluateJavascript("window.dispatchEvent(new Event('focus'));", null)
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_RUNNING_MODERATE) {
+            runCatching { applicationContext.imageLoader.memoryCache?.clear() }
+            runCatching { CoverFallbackInterceptor.clearCaches() }
+            runCatching { webView?.clearCache(false) }
+            runCatching {
+                webView?.evaluateJavascript(
+                    "if(window.__lemuroidTrimImageMemory)window.__lemuroidTrimImageMemory();",
+                    null,
+                )
+            }
+        }
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        onTrimMemory(TRIM_MEMORY_RUNNING_CRITICAL)
     }
 
     override fun onPause() {

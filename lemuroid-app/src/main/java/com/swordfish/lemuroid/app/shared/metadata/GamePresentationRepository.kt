@@ -2,22 +2,20 @@ package com.swordfish.lemuroid.app.shared.metadata
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.webkit.WebResourceResponse
-import androidx.core.graphics.drawable.toBitmap
-import coil.imageLoader
-import coil.request.CachePolicy
-import coil.request.ImageRequest
-import coil.request.SuccessResult
 import com.swordfish.lemuroid.app.LemuroidApplication
 import com.swordfish.lemuroid.app.shared.covers.CoverFallbackInterceptor
 import com.swordfish.lemuroid.app.shared.hub.HubConfigManager
 import com.swordfish.lemuroid.app.shared.hub.LocadoraRepoStore
+import com.swordfish.lemuroid.app.shared.network.SharedHttpClient
 import com.swordfish.lemuroid.lib.library.GameSystem
 import com.swordfish.lemuroid.lib.library.db.entity.Game
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.net.URLEncoder
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
@@ -38,6 +36,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import java.util.Locale
 
 /** One presentation identity, enrichment policy and Coil loader for Jogar and the WebView. */
@@ -46,8 +46,21 @@ object GamePresentationRepository {
     private val seeds = TimedMetadataCache<Seed>(256, TimeUnit.MINUTES.toMillis(10), 30_000)
     private val extras = TimedMetadataCache<String>(192, TimeUnit.MINUTES.toMillis(15), 30_000)
     private val locks = Array(32) { Mutex() }
-    private val imagePermits = Semaphore(3)
+    private val imagePermits = Semaphore(2)
     private val metadataPermits = Semaphore(3)
+    private val webImageNotFound = TimedMetadataCache<Boolean>(512, TimeUnit.MINUTES.toMillis(5), 60_000)
+    private val webImageClient: OkHttpClient by lazy {
+        SharedHttpClient.newBuilder()
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(6, TimeUnit.SECONDS)
+            .callTimeout(10, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+    }
+    private const val MAX_WEB_IMAGE_BYTES = 1024 * 1024
+    private const val GRID_COVER_MAX_DIM_PX = 320
+    private const val DETAIL_MEDIA_MAX_DIM_PX = 720
 
     internal fun safeHintUrl(raw: String): String? {
         val url = raw.toHttpUrlOrNull() ?: return null
@@ -171,45 +184,223 @@ object GamePresentationRepository {
         val seed = seed(context, uri.getQueryParameter("system").orEmpty(), uri.getQueryParameter("title").orEmpty(),
             uri.getQueryParameter("file")?.ifBlank { null } ?: uri.getQueryParameter("rom").orEmpty(), uri.getQueryParameter("docUri").orEmpty())
         val hint = safeHintUrl(uri.getQueryParameter("hint").orEmpty())
-        val candidates = when (kind) {
-            "cover" -> listOfNotNull(seed.custom, seed.cover, hint)
-            "snap" -> listOfNotNull(derive(seed.cover, "Named_Snaps"), hint)
-            else -> listOfNotNull(derive(seed.cover, "Named_Titles"), hint)
+        val isFullDetail = uri.getQueryParameter("full") == "1" || kind != "cover"
+        val maxDimPx = if (isFullDetail) DETAIL_MEDIA_MAX_DIM_PX else GRID_COVER_MAX_DIM_PX
+        val sizeBucket = if (isFullDetail) "f$DETAIL_MEDIA_MAX_DIM_PX" else "t$GRID_COVER_MAX_DIM_PX"
+        // Disk cache in `cash/` owns persistence; `no-store` prevents Chromium from duplicating bitmaps in WebView cache/RAM.
+        val cacheHeader = "no-store"
+        val diskKey = CoverDiskCache.cacheKey(kind, sizeBucket, seed.system, seed.custom.orEmpty(), seed.cover.orEmpty(), hint.orEmpty())
+
+        // 1. Fast zero-RAM disk cache hit from `cash/` folder alongside ROMs.
+        CoverDiskCache.openIfPresent(context, diskKey)?.let { cached ->
+            return@withContext WebResourceResponse(
+                cached.mimeType,
+                null,
+                200,
+                "OK",
+                mapOf("Cache-Control" to cacheHeader, "Access-Control-Allow-Origin" to "https://locadoura.local"),
+                cached.stream,
+            )
+        }
+
+        if (webImageNotFound.get(diskKey) != null) return@withContext emptyImage()
+
+        val candidates = buildList {
+            when (kind) {
+                "cover" -> {
+                    seed.custom?.let { add(it) }
+                    seed.cover?.let { cover ->
+                        add(cover)
+                        CoverFallbackInterceptor.mirrorUrl(cover)?.let { add(it) }
+                    }
+                    hint?.let { h ->
+                        add(h)
+                        CoverFallbackInterceptor.mirrorUrl(h)?.let { add(it) }
+                    }
+                    derive(seed.cover, "Named_Titles")?.let { t ->
+                        add(t)
+                        CoverFallbackInterceptor.mirrorUrl(t)?.let { add(it) }
+                    }
+                    derive(seed.cover, "Named_Snaps")?.let { s ->
+                        add(s)
+                        CoverFallbackInterceptor.mirrorUrl(s)?.let { add(it) }
+                    }
+                }
+                "snap" -> {
+                    derive(seed.cover, "Named_Snaps")?.let { s ->
+                        add(s)
+                        CoverFallbackInterceptor.mirrorUrl(s)?.let { add(it) }
+                    }
+                    hint?.let { add(it) }
+                }
+                else -> {
+                    derive(seed.cover, "Named_Titles")?.let { t ->
+                        add(t)
+                        CoverFallbackInterceptor.mirrorUrl(t)?.let { add(it) }
+                    }
+                    hint?.let { add(it) }
+                }
+            }
         }.distinct()
-        val bytes = withTimeoutOrNull(12_000) {
+
+        // 2. Fetch raw compressed bytes directly (ZERO Bitmap decoding in app process!) and store in `cash/`.
+        val fetched = withTimeoutOrNull(12_000) {
             imagePermits.withPermit {
                 for (url in candidates) {
                     currentCoroutineContext().ensureActive()
-                    val request = ImageRequest.Builder(context.applicationContext)
-                        .data(url)
-                        .size(if (kind == "cover") 384 else 640)
-                        .allowHardware(false)
-                        .memoryCachePolicy(CachePolicy.DISABLED)
-                        .diskCachePolicy(CachePolicy.ENABLED)
-                        .setHeader(CoverFallbackInterceptor.HEADER_GAME_FILENAME, Uri.encode(seed.filename))
-                        .setHeader(CoverFallbackInterceptor.HEADER_MEDIA_KIND, kind)
-                        .setHeader(CoverFallbackInterceptor.HEADER_GAME_SYSTEM, seed.system)
-                        .build()
-                    val loaded = context.imageLoader.execute(request)
-                    if (loaded is SuccessResult) {
-                        val output = ByteArrayOutputStream(16 * 1024)
-                        val format =
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                                Bitmap.CompressFormat.WEBP_LOSSY
-                            } else {
-                                @Suppress("DEPRECATION")
-                                Bitmap.CompressFormat.WEBP
-                            }
-                        loaded.drawable.toBitmap().compress(format, 82, output)
-                        return@withPermit output.toByteArray()
+                    val result =
+                        if (url.startsWith("content://", ignoreCase = true) || url.startsWith("file://", ignoreCase = true)) {
+                            readLocalCustomCover(context, url)
+                        } else {
+                            fetchRemoteImageBytes(url)
+                        }
+                    if (result != null) {
+                        val (rawBytes, rawMime) = result
+                        val compact = compactForWebView(rawBytes, rawMime, maxDimPx)
+                        CoverDiskCache.put(context, diskKey, compact.first, compact.second)
+                        return@withPermit compact
                     }
                 }
                 null
             }
         }
-        val cacheHeader = if (!seed.custom.isNullOrBlank()) "private, max-age=120" else "private, max-age=1800"
-        if (bytes == null) emptyImage() else WebResourceResponse("image/webp", null, 200, "OK",
-            mapOf("Cache-Control" to cacheHeader, "Access-Control-Allow-Origin" to "https://locadoura.local"), ByteArrayInputStream(bytes))
+        if (fetched == null) {
+            webImageNotFound.put(diskKey, true)
+            emptyImage()
+        } else {
+            WebResourceResponse(
+                fetched.second,
+                null,
+                200,
+                "OK",
+                mapOf("Cache-Control" to cacheHeader, "Access-Control-Allow-Origin" to "https://locadoura.local"),
+                ByteArrayInputStream(fetched.first),
+            )
+        }
+    }
+
+    private fun readLocalCustomCover(context: Context, uriStr: String): Pair<ByteArray, String>? =
+        runCatching {
+            val uri = Uri.parse(uriStr)
+            val stream = context.contentResolver.openInputStream(uri) ?: return@runCatching null
+            val bytes = stream.use { readBoundedImageBytes(it, MAX_WEB_IMAGE_BYTES) } ?: return@runCatching null
+            val mime = sniffImageMime(bytes) ?: context.contentResolver.getType(uri)?.takeIf { it.startsWith("image/") } ?: "image/png"
+            bytes to mime
+        }.getOrNull()
+
+    private fun fetchRemoteImageBytes(url: String): Pair<ByteArray, String>? =
+        runCatching {
+            val req = Request.Builder().url(url).get().build()
+            webImageClient.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@runCatching null
+                val headerMime = res.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT)
+                if (headerMime != null && !headerMime.startsWith("image/") && headerMime != "application/octet-stream") {
+                    return@runCatching null
+                }
+                val contentLen = res.body?.contentLength() ?: -1L
+                if (contentLen > MAX_WEB_IMAGE_BYTES) return@runCatching null
+                val bytes = res.body?.byteStream()?.use { readBoundedImageBytes(it, MAX_WEB_IMAGE_BYTES) } ?: return@runCatching null
+                val mime = sniffImageMime(bytes) ?: headerMime?.takeIf { it.startsWith("image/") } ?: return@runCatching null
+                bytes to mime
+            }
+        }.getOrNull()
+
+    private fun readBoundedImageBytes(input: InputStream, maxBytes: Int): ByteArray? {
+        val out = ByteArrayOutputStream(16 * 1024)
+        val buf = ByteArray(16 * 1024)
+        var total = 0
+        while (true) {
+            val read = input.read(buf)
+            if (read < 0) break
+            total += read
+            if (total > maxBytes) return null
+            out.write(buf, 0, read)
+        }
+        return if (total > 0) out.toByteArray() else null
+    }
+
+    private fun sniffImageMime(bytes: ByteArray): String? {
+        if (bytes.size < 4) return null
+        if (bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte() && bytes[2] == 0x4E.toByte() && bytes[3] == 0x47.toByte()) {
+            return "image/png"
+        }
+        if (bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() && bytes[2] == 0xFF.toByte()) {
+            return "image/jpeg"
+        }
+        if (bytes.size >= 12 &&
+            bytes[0] == 'R'.code.toByte() && bytes[1] == 'I'.code.toByte() && bytes[2] == 'F'.code.toByte() && bytes[3] == 'F'.code.toByte() &&
+            bytes[8] == 'W'.code.toByte() && bytes[9] == 'E'.code.toByte() && bytes[10] == 'B'.code.toByte() && bytes[11] == 'P'.code.toByte()
+        ) {
+            return "image/webp"
+        }
+        if (bytes[0] == 'G'.code.toByte() && bytes[1] == 'I'.code.toByte() && bytes[2] == 'F'.code.toByte()) {
+            return "image/gif"
+        }
+        return null
+    }
+
+    /**
+     * Downsamples oversized cover/screenshot images before writing to `cash/` and streaming to WebView.
+     * Prevents 32-bit Android TV WebView renderers from decoding 1000x1000+ PNGs (4+ MB RGBA each)
+     * into GPU/Skia memory for 180px grid cards.
+     */
+    internal fun compactForWebView(
+        rawBytes: ByteArray,
+        rawMime: String,
+        maxDimPx: Int,
+    ): Pair<ByteArray, String> {
+        if (rawMime.equals("image/gif", ignoreCase = true) || maxDimPx <= 0) {
+            return rawBytes to rawMime
+        }
+        return runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
+            val srcW = bounds.outWidth
+            val srcH = bounds.outHeight
+            if (srcW <= 0 || srcH <= 0) return@runCatching rawBytes to rawMime
+            val longest = maxOf(srcW, srcH)
+            if (longest <= maxDimPx && rawBytes.size <= 48 * 1024) {
+                return@runCatching rawBytes to rawMime
+            }
+            var sampleSize = 1
+            while ((longest / (sampleSize * 2)) >= maxDimPx) {
+                sampleSize *= 2
+            }
+            val decodeOpts =
+                BitmapFactory.Options().apply {
+                    inSampleSize = sampleSize
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                }
+            val decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, decodeOpts)
+                ?: return@runCatching rawBytes to rawMime
+            var working: Bitmap = decoded
+            try {
+                val curLongest = maxOf(decoded.width, decoded.height)
+                if (curLongest > maxDimPx) {
+                    val scale = maxDimPx.toFloat() / curLongest.toFloat()
+                    val dstW = (decoded.width * scale).toInt().coerceAtLeast(1)
+                    val dstH = (decoded.height * scale).toInt().coerceAtLeast(1)
+                    working = Bitmap.createScaledBitmap(decoded, dstW, dstH, true)
+                }
+                val out = ByteArrayOutputStream(16 * 1024)
+                val (format, outMime) =
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        Bitmap.CompressFormat.WEBP_LOSSY to "image/webp"
+                    } else {
+                        @Suppress("DEPRECATION")
+                        Bitmap.CompressFormat.WEBP to "image/webp"
+                    }
+                val ok = working.compress(format, 82, out)
+                if (ok && out.size() > 0) {
+                    out.toByteArray() to outMime
+                } else {
+                    rawBytes to rawMime
+                }
+            } finally {
+                if (working !== decoded) working.recycle()
+                decoded.recycle()
+            }
+        }.getOrElse { rawBytes to rawMime }
     }
 
     internal fun derive(cover: String?, type: String): String? = cover?.takeIf { it.contains("/Named_Boxarts/") }?.replace("/Named_Boxarts/", "/$type/")

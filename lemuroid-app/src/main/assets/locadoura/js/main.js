@@ -78,6 +78,7 @@ import {
   renderMobileGames,
   refreshMobileCatalog,
   invalidateMobileLibrary,
+  trimMobileThumbnails,
 } from "./views-mobile.js";
 import {
   initTvView,
@@ -86,6 +87,7 @@ import {
   renderTvGameGrid,
   updateTvGamepadIndicator,
   cycleTvConsole,
+  trimTvThumbnails,
 } from "./views-tv.js";
 
 let consoles = [];
@@ -461,7 +463,11 @@ function buildInitialGamePhotos(art) {
     seen.add(url);
     list.push({ url, fallbackUrl: fallbackUrl || null, label });
   };
-  if (art?.boxUrl) push(art.boxUrl, art.boxFallbackUrl, "Capa");
+  const upgradeDetailUrl = (url) =>
+    typeof url === "string" && url.includes("/__game_media/cover?") && !url.includes("full=1")
+      ? `${url}&full=1`
+      : url;
+  if (art?.boxUrl) push(upgradeDetailUrl(art.boxUrl), art.boxFallbackUrl, "Capa");
   if (art?.snapUrl) push(art.snapUrl, art.snapFallbackUrl, "Gameplay");
   if (art?.titleUrl) push(art.titleUrl, art.titleFallbackUrl, "Tela Título");
   if (Array.isArray(art?.screenshots)) {
@@ -1657,6 +1663,10 @@ function handleInputAction(action) {
 async function prepareDashboard() {
   window.__lemuroidDispatchAction = (action) => handleInputAction(action);
   window.__lemuroidSetRightStickY = (value) => setRightStickY(value);
+  window.__lemuroidTrimImageMemory = () => {
+    trimTvThumbnails();
+    trimMobileThumbnails();
+  };
   window.__lemuroidReloadSettings = () => reloadSettingsFromStorage();
   window.__lemuroidSyncLibrary = () => syncLocalLibrary().catch(() => {});
   window.addEventListener("blur", stopRightStickScroll);
