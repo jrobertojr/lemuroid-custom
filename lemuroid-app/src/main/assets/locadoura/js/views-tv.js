@@ -260,8 +260,6 @@ function ensureVisibilityButton(gameGrid) {
     button.type = "button";
     button.tabIndex = -1;
     button.className = "tv-top-btn tv-catalog-visibility";
-    button.dataset.focusable = "true";
-    button.dataset.focusGroup = "tv-filters";
     button.addEventListener("click", () => {
       const modes = Object.keys(VISIBILITY_LABELS);
       windowStart = 0;
@@ -291,8 +289,6 @@ function ensureRepositoryButton(gameGrid) {
     button.type = "button";
     button.tabIndex = -1;
     button.className = "tv-top-btn tv-repository-filter";
-    button.dataset.focusable = "true";
-    button.dataset.focusGroup = "tv-filters";
     button.addEventListener("click", () => {
       const currentOptions = getRepositoryOptions(activeConsoleId, gamesList);
       if (currentOptions.length < 2) return;

@@ -55,6 +55,7 @@ import {
   startInputLoop,
   onGamepadConnectionChange,
   getConnectedGamepads,
+  getButtonLabels,
   triggerRumble,
 } from "./gamepad.js";
 import {
@@ -805,9 +806,8 @@ export function openGameModal(consoleId, game) {
                   <button
                     type="button"
                     class="clone-row"
+                    tabindex="-1"
                     data-clone-rom="${escapeHtml(c.rom)}"
-                    data-focusable="true"
-                    data-focus-group="modal-game"
                   >
                     <span><strong>${escapeHtml(c.title || c.rom)}</strong> <span class="sb-desc">(${escapeHtml(c.rom)})</span></span>
                     <span class="badge">${formatBytes(c.size || 0)}</span>
@@ -826,43 +826,37 @@ export function openGameModal(consoleId, game) {
           <button
             type="button"
             class="tv-primary-btn"
+            tabindex="-1"
             data-modal-action="download"
-            data-focus-default="${!localMatch}"
-            data-focusable="true"
-            data-focus-group="modal-game"
-          >${game._downloadBlockedReason ? "🔒 Download restrito" : "⬇ Baixar Agora"}</button>
+          >${(typeof getButtonLabels === "function" ? getButtonLabels(getSettings().gamepadStyle).confirm?.svg : "") || "<strong>A</strong>"}<span>${game._downloadBlockedReason ? "🔒 Download restrito" : "⬇ Baixar Agora"}</span></button>
           ${game._downloadBlockedReason ? `<p class="sb-desc" role="status">${escapeHtml(game._downloadBlockedReason)}</p>` : ""}
           <button
             type="button"
             class="tv-secondary-btn"
-            data-modal-action="copy"
-            data-focusable="true"
-            data-focus-group="modal-game"
-          >🔗 Copiar Link</button>
+            tabindex="-1"
+            data-modal-action="fav"
+          >${(typeof getButtonLabels === "function" ? getButtonLabels(getSettings().gamepadStyle).search?.svg : "") || "<strong>Y</strong>"}<span>${fav ? "★ Remover Favorito" : "☆ Favoritar"}</span></button>
           <button
             type="button"
             class="tv-secondary-btn"
-            data-modal-action="fav"
-            data-focusable="true"
-            data-focus-group="modal-game"
-          >${fav ? "★ Remover Favorito" : "☆ Favoritar"}</button>
+            tabindex="-1"
+            data-modal-action="copy"
+          >${(typeof getButtonLabels === "function" ? getButtonLabels(getSettings().gamepadStyle).menu?.svg : "") || "<strong>X</strong>"}<span>🔗 Copiar Link</span></button>
           ${
             localMatch
               ? `<button
                   type="button"
                   class="tv-secondary-btn"
+                  tabindex="-1"
                   data-modal-action="hash"
-                  data-focusable="true"
-                  data-focus-group="modal-game"
-                >🔍 Verificar Hash</button>
+                >${(typeof getButtonLabels === "function" ? getButtonLabels(getSettings().gamepadStyle).prevTab?.svg : "") || "<strong>L1</strong>"}<span>🔍 Hash</span></button>
                 <button
                   type="button"
                   class="tv-secondary-btn"
+                  tabindex="-1"
                   data-modal-action="delete"
-                  data-focusable="true"
-                  data-focus-group="modal-game"
                   style="color:#f87171;border-color:rgba(248,113,113,0.4);"
-                >🗑️ Excluir</button>`
+                >${(typeof getButtonLabels === "function" ? getButtonLabels(getSettings().gamepadStyle).nextTab?.svg : "") || "<strong>R1</strong>"}<span>🗑️ Excluir</span></button>`
               : ""
           }
         </div>
@@ -870,11 +864,14 @@ export function openGameModal(consoleId, game) {
     </div>
 
     <div class="game-modal-footer-hints" aria-hidden="true">
-      <span><strong>A</strong> Confirmar</span>
-      <span><strong>B</strong> Voltar</span>
-      <span><strong>L-Stick / D-Pad</strong> Selecionar fotos e ações</span>
+      <span><strong>L-Stick / D-Pad</strong> Selecionar fotos</span>
       <span><strong>L3</strong> Ampliar / Voltar foto</span>
       <span><strong>R-Stick ↕</strong> Rolar descrição</span>
+      <span><strong>A</strong> Baixar</span>
+      <span><strong>Y</strong> Favoritar</span>
+      <span><strong>X</strong> Copiar link</span>
+      ${localMatch ? `<span><strong>L1</strong> Hash</span><span><strong>R1</strong> Excluir</span>` : ""}
+      <span><strong>B</strong> Voltar</span>
     </div>
   `;
 
@@ -1296,71 +1293,7 @@ function bindModalEvents() {
 
       const actionBtn = e.target.closest("[data-modal-action]");
       if (!actionBtn) return;
-      const act = actionBtn.dataset.modalAction;
-
-      if (act === "download") {
-        playConfirm();
-        await downloadGame(consoleId, game);
-      } else if (act === "copy") {
-        playConfirm();
-        const url = getDownloadUrl(consoleId, game);
-        try {
-          await navigator.clipboard.writeText(url);
-          showToast("Link copiado para a área de transferência!");
-        } catch {
-          showToast("Não foi possível copiar o link.");
-        }
-      } else if (act === "fav") {
-        playConfirm();
-        const key = getGameKey(consoleId, game);
-        const nowFav = toggleFavorite(consoleId, game._favoriteKey || key);
-        showToast(nowFav ? "Adicionado aos favoritos!" : "Removido dos favoritos.");
-        openGameModal(consoleId, game);
-        renderMobileGames();
-      } else if (act === "hash") {
-        const modalRequest = activeGameModal;
-        playConfirm();
-        const localMatch = matchLocalRom(consoleId, game);
-        const hashResultEl = document.getElementById("game-modal-hash-result");
-        if (hashResultEl) {
-          hashResultEl.classList.remove("hidden");
-          hashResultEl.innerHTML = `<span class="sb-desc">Calculando hashes (CRC32, MD5, SHA-1)...</span>`;
-        }
-        try {
-          const res = await verifyLocalRomHash(consoleId, localMatch);
-          if (activeGameModal !== modalRequest) return;
-          if (!hashResultEl) return;
-          if (!res || !res.ok) {
-            hashResultEl.innerHTML = `<span style="color:#f87171;">Falha ao calcular hash: ${escapeHtml(res?.error || "arquivo inacessível ou > 64 MB")}</span>`;
-            return;
-          }
-          const matchNotice = res.hashMatch
-            ? `<div style="color:var(--accent);font-weight:700;margin-top:4px;">✓ Correspondência verificada no banco Hasheous</div>`
-            : `<div class="sb-desc" style="margin-top:4px;">Sem correspondência exata no banco Hasheous.</div>`;
-
-          hashResultEl.innerHTML = `
-            <div><strong>Tamanho:</strong> ${formatBytes(res.size || localMatch?.localSize || 0)} (${(res.size || 0).toLocaleString("pt-BR")} bytes)</div>
-            <div><strong>CRC32:</strong> ${escapeHtml(res.crc32 || "-")}</div>
-            <div><strong>MD5:</strong> ${escapeHtml(res.md5 || "-")}</div>
-            <div><strong>SHA-1:</strong> ${escapeHtml(res.sha1 || "-")}</div>
-            ${matchNotice}
-          `;
-        } catch (err) {
-          if (activeGameModal !== modalRequest) return;
-          if (hashResultEl) {
-            hashResultEl.innerHTML = `<span style="color:#f87171;">Erro: ${escapeHtml(err?.message || "falha na verificação")}</span>`;
-          }
-        }
-      } else if (act === "delete") {
-        const localMatch = matchLocalRom(consoleId, game);
-        if (localMatch) {
-          playSwitch();
-          confirmDeleteGame(consoleId, game, localMatch, () => {
-            openGameModal(consoleId, game);
-            renderMobileGames();
-          });
-        }
-      }
+      await executeGameModalAction(actionBtn.dataset.modalAction);
     });
   }
 
@@ -1495,6 +1428,76 @@ function bindModalEvents() {
   }
 }
 
+async function executeGameModalAction(act) {
+  if (!activeGameModal || !act) return;
+  const { consoleId, game } = activeGameModal;
+
+  if (act === "download") {
+    playConfirm();
+    await downloadGame(consoleId, game);
+  } else if (act === "copy") {
+    playConfirm();
+    const url = getDownloadUrl(consoleId, game);
+    try {
+      await navigator.clipboard.writeText(url);
+      showToast("Link copiado para a área de transferência!");
+    } catch {
+      showToast("Não foi possível copiar o link.");
+    }
+  } else if (act === "fav") {
+    playConfirm();
+    const key = getGameKey(consoleId, game);
+    const nowFav = toggleFavorite(consoleId, game._favoriteKey || key);
+    showToast(nowFav ? "Adicionado aos favoritos!" : "Removido dos favoritos.");
+    openGameModal(consoleId, game);
+    renderMobileGames();
+  } else if (act === "hash") {
+    const localMatch = matchLocalRom(consoleId, game);
+    if (!localMatch) return;
+    const modalRequest = activeGameModal;
+    playConfirm();
+    const hashResultEl = document.getElementById("game-modal-hash-result");
+    if (hashResultEl) {
+      hashResultEl.classList.remove("hidden");
+      hashResultEl.innerHTML = `<span class="sb-desc">Calculando hashes (CRC32, MD5, SHA-1)...</span>`;
+    }
+    try {
+      const res = await verifyLocalRomHash(consoleId, localMatch);
+      if (activeGameModal !== modalRequest) return;
+      if (!hashResultEl) return;
+      if (!res || !res.ok) {
+        hashResultEl.innerHTML = `<span style="color:#f87171;">Falha ao calcular hash: ${escapeHtml(res?.error || "arquivo inacessível ou > 64 MB")}</span>`;
+        return;
+      }
+      const matchNotice = res.hashMatch
+        ? `<div style="color:var(--accent);font-weight:700;margin-top:4px;">✓ Correspondência verificada no banco Hasheous</div>`
+        : `<div class="sb-desc" style="margin-top:4px;">Sem correspondência exata no banco Hasheous.</div>`;
+
+      hashResultEl.innerHTML = `
+        <div><strong>Tamanho:</strong> ${formatBytes(res.size || localMatch?.localSize || 0)} (${(res.size || 0).toLocaleString("pt-BR")} bytes)</div>
+        <div><strong>CRC32:</strong> ${escapeHtml(res.crc32 || "-")}</div>
+        <div><strong>MD5:</strong> ${escapeHtml(res.md5 || "-")}</div>
+        <div><strong>SHA-1:</strong> ${escapeHtml(res.sha1 || "-")}</div>
+        ${matchNotice}
+      `;
+    } catch (err) {
+      if (activeGameModal !== modalRequest) return;
+      if (hashResultEl) {
+        hashResultEl.innerHTML = `<span style="color:#f87171;">Erro: ${escapeHtml(err?.message || "falha na verificação")}</span>`;
+      }
+    }
+  } else if (act === "delete") {
+    const localMatch = matchLocalRom(consoleId, game);
+    if (localMatch) {
+      playSwitch();
+      confirmDeleteGame(consoleId, game, localMatch, () => {
+        openGameModal(consoleId, game);
+        renderMobileGames();
+      });
+    }
+  }
+}
+
 /* ==========================================================================
    GAMEPAD & D-PAD INPUT ROUTING
    ========================================================================== */
@@ -1521,6 +1524,44 @@ function handleInputAction(action) {
     if (isGameModalOpen() && !isConfirmModalOpen() && activeModalPhotos.length > 0) {
       playConfirm();
       openPhotoLightbox(activeModalPhotoIndex);
+    }
+    return;
+  }
+
+  // Inside Game Details Modal, cursor navigates ONLY gallery photos; all other actions use controller shortcuts.
+  if (isGameModalOpen() && !isConfirmModalOpen()) {
+    switch (action) {
+      case "up":
+      case "down":
+      case "left":
+      case "right": {
+        const moved = focusMove(action);
+        if (moved) playMove();
+        break;
+      }
+      case "confirm":
+        triggerRumble(45, 0.2, 0.3);
+        executeGameModalAction("download");
+        break;
+      case "search":
+        executeGameModalAction("fav");
+        break;
+      case "menu":
+        executeGameModalAction("copy");
+        break;
+      case "prevTab":
+        executeGameModalAction("hash");
+        break;
+      case "nextTab":
+        executeGameModalAction("delete");
+        break;
+      case "back":
+        lastLayerDismissedAt = Date.now();
+        playBack();
+        closeGameModal();
+        break;
+      default:
+        break;
     }
     return;
   }

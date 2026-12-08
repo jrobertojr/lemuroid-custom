@@ -27,6 +27,15 @@ test('TV main screen HTML has zero data-focusable elements outside the game grid
   const viewsTv = fs.readFileSync(path.join(assetsDir, 'js/views-tv.js'), 'utf8');
   assert.equal(/data-focus-group="tv-consoles"/.test(viewsTv), false, 'Console rail cards must not be focusable');
   assert.equal(/tv-catalog-visibility[\s\S]{0,200}focusable\s*=\s*"true"/.test(viewsTv), false, 'Visibility button must not be focusable');
+  assert.equal(/tv-repository-filter[\s\S]{0,200}focusable\s*=\s*"true"/.test(viewsTv), false, 'Repository filter button must not be focusable');
+
+  const modalStart = html.indexOf('<div id="game-modal"');
+  const modalEnd = html.indexOf('<div id="game-photo-lightbox"');
+  assert.ok(modalStart > 0 && modalEnd > modalStart);
+  assert.equal(/data-focusable="true"/.test(html.slice(modalStart, modalEnd)), false, 'Static #game-modal shell (including close button) must not be focusable');
+
+  const mainJs = fs.readFileSync(path.join(assetsDir, 'js/main.js'), 'utf8');
+  assert.equal(/data-modal-action="[^"]+"[\s\S]{0,120}data-focusable="true"/.test(mainJs), false, 'Game modal action buttons must use controller shortcuts, not focus cursor');
 });
 
 test('getArtUrls exposes titleUrl and titleFallbackUrl alongside boxUrl and snapUrl', () => {
