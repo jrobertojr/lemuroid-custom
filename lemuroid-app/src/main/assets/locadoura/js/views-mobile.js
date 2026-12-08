@@ -325,6 +325,14 @@ function disconnectMobileThumbObserver() {
   mobileThumbObserver = null;
 }
 
+const BLANK_IMG_URI = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+
+function unloadMobileThumb(img) {
+  if (!img || !img.getAttribute("src")) return;
+  img.src = BLANK_IMG_URI;
+  img.removeAttribute("src");
+}
+
 function observeMobileThumbnails(gameList) {
   if (typeof IntersectionObserver !== "function" || typeof gameList.querySelectorAll !== "function") return;
   const imgs = gameList.querySelectorAll("img.mobile-game-thumb[data-src]");
@@ -341,7 +349,7 @@ function observeMobileThumbnails(gameList) {
             img.src = desired;
           }
         } else if (img.getAttribute("src")) {
-          img.removeAttribute("src");
+          unloadMobileThumb(img);
         }
       }
     }, { root: document.getElementById("mobile-content-scroll"), rootMargin: "80px 0px 80px 0px" });
@@ -365,7 +373,7 @@ export function trimMobileThumbnails() {
     if (!bounds || typeof img.getBoundingClientRect !== "function") continue;
     const rect = img.getBoundingClientRect();
     if (rect.bottom < bounds.top - 40 || rect.top > bounds.bottom + 40) {
-      img.removeAttribute("src");
+      unloadMobileThumb(img);
     }
   }
 }

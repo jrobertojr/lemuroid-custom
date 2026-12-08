@@ -353,6 +353,14 @@ function cardMarkup(entries, startFilteredPos = 0) {
 
 }
 
+const BLANK_IMG_URI = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+
+function unloadThumbImage(img) {
+  if (!img || !img.getAttribute("src")) return;
+  img.src = BLANK_IMG_URI;
+  img.removeAttribute("src");
+}
+
 function observeTvThumbnails(gameGrid) {
   if (typeof IntersectionObserver !== "function" || typeof gameGrid.querySelectorAll !== "function") return;
   const imgs = gameGrid.querySelectorAll("img.tv-game-thumb[data-src]");
@@ -372,7 +380,7 @@ function observeTvThumbnails(gameGrid) {
           }
         } else if (img.getAttribute("src")) {
           // Release decoded GPU/Skia bitmap memory for off-screen cards; cash/ disk cache reloads instantly.
-          img.removeAttribute("src");
+          unloadThumbImage(img);
         }
       }
     }, { root, rootMargin: "80px 0px 80px 0px" });
@@ -394,7 +402,7 @@ export function trimTvThumbnails() {
     if (!bounds || typeof img.getBoundingClientRect !== "function") continue;
     const rect = img.getBoundingClientRect();
     if (rect.bottom < bounds.top - 40 || rect.top > bounds.bottom + 40) {
-      img.removeAttribute("src");
+      unloadThumbImage(img);
     }
   }
 }

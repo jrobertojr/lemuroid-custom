@@ -47,6 +47,7 @@
         android:icon="@mipmap/lemuroid_launcher"
         android:isGame="true"
         android:label="@string/lemuroid_name"
+        android:largeHeap="true"
         android:networkSecurityConfig="@xml/network_security_config"
         android:requestLegacyExternalStorage="true"
         android:roundIcon="@mipmap/lemuroid_launcher_round"
@@ -166,7 +167,12 @@
             android:name=".app.shared.hub.LocadoraWebActivity"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|navigation|uiMode"
             android:exported="false"
+            android:process=":locadora"
             android:theme="@style/LemuroidMaterialTheme.Game" />
+
+        <receiver
+            android:name=".app.shared.hub.LocadoraLibrarySyncReceiver"
+            android:exported="false" />
 
         <activity
             android:name=".app.shared.gamecrash.GameCrashActivity"

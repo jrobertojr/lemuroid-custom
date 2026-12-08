@@ -60,7 +60,9 @@ object GamePresentationRepository {
     }
     private const val MAX_WEB_IMAGE_BYTES = 1024 * 1024
     private const val GRID_COVER_MAX_DIM_PX = 320
+    private const val GRID_COVER_MAX_DIM_32BIT_PX = 240
     private const val DETAIL_MEDIA_MAX_DIM_PX = 720
+    private const val DETAIL_MEDIA_MAX_DIM_32BIT_PX = 560
 
     internal fun safeHintUrl(raw: String): String? {
         val url = raw.toHttpUrlOrNull() ?: return null
@@ -185,8 +187,14 @@ object GamePresentationRepository {
             uri.getQueryParameter("file")?.ifBlank { null } ?: uri.getQueryParameter("rom").orEmpty(), uri.getQueryParameter("docUri").orEmpty())
         val hint = safeHintUrl(uri.getQueryParameter("hint").orEmpty())
         val isFullDetail = uri.getQueryParameter("full") == "1" || kind != "cover"
-        val maxDimPx = if (isFullDetail) DETAIL_MEDIA_MAX_DIM_PX else GRID_COVER_MAX_DIM_PX
-        val sizeBucket = if (isFullDetail) "f$DETAIL_MEDIA_MAX_DIM_PX" else "t$GRID_COVER_MAX_DIM_PX"
+        val is32BitOnly = Build.SUPPORTED_64_BIT_ABIS.isEmpty()
+        val maxDimPx =
+            if (isFullDetail) {
+                if (is32BitOnly) DETAIL_MEDIA_MAX_DIM_32BIT_PX else DETAIL_MEDIA_MAX_DIM_PX
+            } else {
+                if (is32BitOnly) GRID_COVER_MAX_DIM_32BIT_PX else GRID_COVER_MAX_DIM_PX
+            }
+        val sizeBucket = if (isFullDetail) "f$maxDimPx" else "t$maxDimPx"
         // Disk cache in `cash/` owns persistence; `no-store` prevents Chromium from duplicating bitmaps in WebView cache/RAM.
         val cacheHeader = "no-store"
         val diskKey = CoverDiskCache.cacheKey(kind, sizeBucket, seed.system, seed.custom.orEmpty(), seed.cover.orEmpty(), hint.orEmpty())

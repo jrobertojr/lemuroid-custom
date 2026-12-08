@@ -10,6 +10,10 @@ fun Context.isMainProcess(): Boolean {
     return retrieveProcessName(this) == this.packageName
 }
 
+fun Context.isLocadoraProcess(): Boolean {
+    return retrieveProcessName(this)?.endsWith(":locadora") == true
+}
+
 private fun retrieveProcessName(context: Context): String? {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
         return DaggerApplication.getProcessName()

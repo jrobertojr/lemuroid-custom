@@ -35,9 +35,10 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.documentfile.provider.DocumentFile
 import coil.imageLoader
+import com.swordfish.lemuroid.app.LemuroidApplication
 import com.swordfish.lemuroid.app.shared.covers.CoverFallbackInterceptor
-import com.swordfish.lemuroid.app.shared.library.LibraryIndexScheduler
 import com.swordfish.lemuroid.app.shared.metadata.CoverDiskCache
+import com.swordfish.lemuroid.app.utils.android.isLocadoraProcess
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
@@ -125,6 +126,11 @@ class LocadoraWebActivity : AppCompatActivity() {
 
         trimMemoryForWebView()
         ioExecutor.execute {
+            runCatching {
+                (application as? LemuroidApplication)?.retrogradeDatabase?.get()?.let { db ->
+                    HubConfigManager.bindDatabase(db)
+                }
+            }
             runCatching { CoverDiskCache.warmUpAndPrune(applicationContext) }
         }
 
@@ -144,6 +150,8 @@ class LocadoraWebActivity : AppCompatActivity() {
         if (constrained) {
             runCatching { applicationContext.imageLoader.memoryCache?.clear() }
             runCatching { CoverFallbackInterceptor.clearCaches() }
+            runCatching { com.swordfish.lemuroid.app.mobile.shared.compose.ui.Hardware3DRenderer.clearMeshCache() }
+            runCatching { com.swordfish.lemuroid.app.mobile.shared.compose.ui.clearConsole3DMeshCache() }
         }
     }
 
@@ -198,8 +206,14 @@ class LocadoraWebActivity : AppCompatActivity() {
                     mediaPlaybackRequiresUserGesture = false
                     useWideViewPort = true
                     loadWithOverviewMode = true
+                    if (isAndroidTvDevice() || Build.SUPPORTED_64_BIT_ABIS.isEmpty()) {
+                        cacheMode = WebSettings.LOAD_NO_CACHE
+                    }
                 }
                 addJavascriptInterface(NativeBridge(), "LemuroidLocadoraNative")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_BOUND, true)
+                }
                 webChromeClient = WebChromeClient()
                 webViewClient =
                     object : WebViewClient() {
@@ -737,7 +751,7 @@ class LocadoraWebActivity : AppCompatActivity() {
                     val triggerRescan = args.optBoolean("triggerRescan", false)
                     val knownRevision = args.optLong("knownRevision", -1L)
                     if (triggerRescan) {
-                        runCatching { LibraryIndexScheduler.scheduleLibrarySync(applicationContext) }
+                        runCatching { LocadoraLibrarySyncReceiver.requestSync(applicationContext) }
                     }
                     if (!triggerRescan && knownRevision > 0L && knownRevision == HubConfigManager.getLibraryRevision()) {
                         resolveJsPromise(
@@ -828,7 +842,7 @@ class LocadoraWebActivity : AppCompatActivity() {
                             }.getOrDefault(false)
                         if (deleted) {
                             runCatching { deletedUri?.let { uri -> runBlocking { HubConfigManager.removeDeletedRomFromIndex(uri) } } }
-                            LibraryIndexScheduler.scheduleLibrarySync(applicationContext)
+                            LocadoraLibrarySyncReceiver.requestSync(applicationContext)
                         }
                         resolveJsPromise(cbId, JSONObject().put("deleted", deleted))
                     }
@@ -1096,7 +1110,7 @@ class LocadoraWebActivity : AppCompatActivity() {
             }
 
             emitDownloadProgress(id, filename, "completed", downloaded, totalBytes, null)
-            LibraryIndexScheduler.scheduleLibrarySync(applicationContext)
+            LocadoraLibrarySyncReceiver.requestSync(applicationContext)
             resolveJsPromise(
                 cbId,
                 JSONObject()
@@ -1431,7 +1445,15 @@ class LocadoraWebActivity : AppCompatActivity() {
         }
         webView = null
         rootContainer = null
+        val shouldReclaimProcess = isFinishing && isLocadoraProcess()
         super.onDestroy()
+        if (shouldReclaimProcess) {
+            // Release Chromium's native library (~200 MB) back to Android TV immediately after exit.
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
+                { android.os.Process.killProcess(android.os.Process.myPid()) },
+                150L,
+            )
+        }
     }
 
     companion object {

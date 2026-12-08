@@ -3,6 +3,8 @@ package com.swordfish.lemuroid.app
 import android.annotation.SuppressLint
 import android.content.ComponentCallbacks2
 import android.content.Context
+import android.os.Build
+import android.webkit.WebView
 import androidx.startup.AppInitializer
 import androidx.work.WorkManagerInitializer
 import androidx.work.ListenableWorker
@@ -12,9 +14,11 @@ import com.google.android.material.color.DynamicColors
 import com.swordfish.lemuroid.app.shared.covers.CoverFallbackInterceptor
 import com.swordfish.lemuroid.app.shared.covers.CoverUtils
 import com.swordfish.lemuroid.app.shared.hub.AppEntrySessionTracker
+import com.swordfish.lemuroid.app.shared.hub.HubConfigManager
 import com.swordfish.lemuroid.app.shared.startup.DebugInitializer
 import com.swordfish.lemuroid.app.shared.startup.GameProcessInitializer
 import com.swordfish.lemuroid.app.shared.startup.MainProcessInitializer
+import com.swordfish.lemuroid.app.utils.android.isLocadoraProcess
 import com.swordfish.lemuroid.app.utils.android.isMainProcess
 import com.swordfish.lemuroid.ext.feature.context.ContextHandler
 import com.swordfish.lemuroid.lib.injection.HasWorkerInjector
@@ -36,13 +40,20 @@ class LemuroidApplication : DaggerApplication(), HasWorkerInjector, ImageLoaderF
     @Inject
     lateinit var gameMetadataProvider: dagger.Lazy<com.swordfish.lemuroid.lib.library.metadata.GameMetadataProvider>
 
+    @Inject
+    lateinit var retrogradeDatabase: dagger.Lazy<com.swordfish.lemuroid.lib.library.db.RetrogradeDatabase>
+
     private val appStartupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     @SuppressLint("CheckResult")
     override fun onCreate() {
+        if (isLocadoraProcess() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            runCatching { WebView.setDataDirectorySuffix("locadora") }
+        }
         super.onCreate()
 
         val mainProcess = isMainProcess()
+        val locadoraProcess = isLocadoraProcess()
         if (mainProcess) {
             // Activities observe WorkManager immediately; its provider is disabled in the manifest.
             // Keep essential initialization and the debug thread policy on the main thread.
@@ -55,6 +66,11 @@ class LemuroidApplication : DaggerApplication(), HasWorkerInjector, ImageLoaderF
                     AppInitializer.getInstance(this@LemuroidApplication)
                         .initializeComponent(MainProcessInitializer::class.java)
                 }
+            }
+        } else if (locadoraProcess) {
+            AppInitializer.getInstance(this).initializeComponent(DebugInitializer::class.java)
+            appStartupScope.launch {
+                runCatching { HubConfigManager.bindDatabase(retrogradeDatabase.get()) }
             }
         } else {
             AppInitializer.getInstance(this).initializeComponent(GameProcessInitializer::class.java)
