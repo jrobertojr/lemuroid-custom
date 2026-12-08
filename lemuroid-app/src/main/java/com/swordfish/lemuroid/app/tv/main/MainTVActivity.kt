@@ -178,6 +178,7 @@ class MainTVActivity : BaseTVActivity(), BusyActivity, DescriptionScrollHost {
         super.onStop()
         runCatching { imageLoader.memoryCache?.clear() }
         runCatching { com.swordfish.lemuroid.app.shared.covers.CoverFallbackInterceptor.clearCaches() }
+        runCatching { com.swordfish.lemuroid.app.shared.metadata.GamePresentationRepository.clearTransientCaches() }
         if (!(GameLauncher.pendingLaunchProfile ?: PerformanceProfileManager.getActiveProfile(this)).isQuality) {
             isForegroundVisible.value = false
         }

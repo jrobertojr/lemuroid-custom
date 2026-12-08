@@ -46,7 +46,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import coil.size.Precision
 import com.swordfish.lemuroid.R
+import com.swordfish.lemuroid.app.shared.covers.CoverUtils
 import com.swordfish.lemuroid.app.shared.games.GroupedGameEntry
 import com.swordfish.lemuroid.lib.library.db.entity.Game
 import com.swordfish.lemuroid.lib.preferences.PerformanceProfile
@@ -82,8 +84,12 @@ fun HardRockVinylLayout(
     val context = LocalContext.current
     val backstageRequest =
         remember(context) {
+            val (maxW, maxH) = CoverUtils.backdropMaxDimensionsPx(context)
             ImageRequest.Builder(context)
                 .data(R.drawable.hard_rock_backstage)
+                .size(maxW, maxH)
+                .precision(Precision.INEXACT)
+                .allowRgb565(true)
                 .allowHardware(true)
                 .crossfade(false)
                 .build()
@@ -314,6 +320,7 @@ private fun RecordSelector(
                         LemuroidGameImage(
                             game = entry.vinylGame,
                             preserveAspect = true,
+                            isHero = true,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.weight(1f).fillMaxWidth().clip(CircleShape),
                         )

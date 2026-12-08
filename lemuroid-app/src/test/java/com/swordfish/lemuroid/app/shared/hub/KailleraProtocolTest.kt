@@ -942,4 +942,143 @@ class KailleraProtocolTest {
             worker.join(1_000L)
         }
     }
+
+    @Test
+    fun manualStartLobbyWaitsForHostStartTracksPlayersAndHandoffsReadyToPlay() {
+        val serverSock = DatagramSocket(0, InetAddress.getByName("127.0.0.1"))
+        serverSock.soTimeout = 300
+        val stopServer = AtomicBoolean(false)
+        val serverSeq = AtomicInteger(0)
+        val clientAddr = AtomicReference<InetAddress?>(null)
+        val clientPort = AtomicInteger(-1)
+        val createGameReceived = AtomicBoolean(false)
+        val startGameReceived = AtomicInteger(0)
+        val readyToPlayReceived = AtomicBoolean(false)
+
+        fun sendFromServer(addr: InetAddress, port: Int, msgId: Int, body: ByteArray) {
+            val bundle = KailleraWire.encodeBundle(listOf(KailleraMsg(serverSeq.getAndIncrement(), msgId, body)))
+            serverSock.send(DatagramPacket(bundle, bundle.size, addr, port))
+        }
+
+        val worker =
+            Thread {
+                val buf = ByteArray(4096)
+                val seen = HashSet<Int>()
+                while (!stopServer.get()) {
+                    try {
+                        val pkt = DatagramPacket(buf, buf.size)
+                        serverSock.receive(pkt)
+                        val str = String(pkt.data, 0, pkt.length, Charsets.ISO_8859_1)
+                        if (str.startsWith("HELLO")) {
+                            val reply = "HELLOD00D${serverSock.localPort}\u0000".toByteArray(Charsets.ISO_8859_1)
+                            serverSock.send(DatagramPacket(reply, reply.size, pkt.address, pkt.port))
+                            continue
+                        }
+                        clientAddr.set(pkt.address)
+                        clientPort.set(pkt.port)
+                        for (m in KailleraWire.decodeBundle(pkt.data, pkt.length)) {
+                            if (!seen.add(m.seq)) continue
+                            when (m.id) {
+                                0x03 -> {
+                                    val ack = ByteBuffer.allocate(17).order(ByteOrder.LITTLE_ENDIAN)
+                                        .put(0.toByte()).putInt(0).putInt(1).putInt(2).putInt(3).array()
+                                    sendFromServer(pkt.address, pkt.port, 0x05, ack)
+                                }
+                                0x06 -> {
+                                    val status = ByteBuffer.allocate(9).order(ByteOrder.LITTLE_ENDIAN)
+                                        .put(0.toByte()).putInt(0).putInt(0).array()
+                                    sendFromServer(pkt.address, pkt.port, 0x04, status)
+                                }
+                                0x0A -> createGameReceived.set(true)
+                                0x11 -> {
+                                    startGameReceived.incrementAndGet()
+                                    val startBody = ByteBuffer.allocate(5).order(ByteOrder.LITTLE_ENDIAN)
+                                        .put(0.toByte())
+                                        .putShort(2.toShort())
+                                        .put(1.toByte())
+                                        .put(2.toByte())
+                                        .array()
+                                    sendFromServer(pkt.address, pkt.port, 0x11, startBody)
+                                }
+                                0x15 -> readyToPlayReceived.set(true)
+                            }
+                        }
+                    } catch (_: SocketTimeoutException) {
+                        continue
+                    } catch (_: Exception) {
+                        break
+                    }
+                }
+            }.apply {
+                isDaemon = true
+                start()
+            }
+
+        val session =
+            KailleraNetplaySession(
+                config =
+                    MultiplayerSessionConfig(
+                        isHost = true,
+                        protocol = MultiplayerProtocol.KAILLERA,
+                        hostIp = "127.0.0.1",
+                        port = serverSock.localPort,
+                        hostDisplayName = "HostManual",
+                        gameTitle = "Streets of Rage 2",
+                    ),
+                onStatusNotice = {},
+                onRemoteKeyEvent = { _, _, _ -> },
+                onRemoteMotionEvent = { _, _, _, _ -> },
+                manualStartLobby = true,
+            )
+
+        try {
+            session.start()
+            assertTrue("Host must create room and enter ready state", awaitUntil { createGameReceived.get() && session.roomReady.value })
+            assertEquals(1, session.roomPlayers.value.size)
+
+            val addr = clientAddr.get()!!
+            val cPort = clientPort.get()
+            val joinBody =
+                ByteArrayOutputStream().apply {
+                    write(0)
+                    write(ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(1).array())
+                    write("Challenger\u0000".toByteArray(Charsets.ISO_8859_1))
+                    write(ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(22).array())
+                    write(byteArrayOf(2, 0, 1))
+                }.toByteArray()
+            sendFromServer(addr, cPort, 0x0C, joinBody)
+            assertTrue("roomPlayers must include joined challenger", awaitUntil { session.roomPlayers.value.size == 2 })
+
+            // Manual start lobby MUST NOT auto-send 0x11 START_GAME when P2 joins
+            Thread.sleep(150L)
+            assertEquals("manualStartLobby must wait for host to press Play", 0, startGameReceived.get())
+            assertFalse("gameStarted must remain false before host presses Play", session.gameStarted.value)
+
+            // Host presses Play -> sends 0x11 START_GAME -> server echoes 0x11 -> gameStarted flips true
+            session.requestHostStartGame()
+            assertTrue("Host Start must trigger 0x11 and gameStarted", awaitUntil { startGameReceived.get() == 1 && session.gameStarted.value })
+
+            // In manualStartLobby, 0x15 READY_TO_PLAY must wait until BaseGameActivity boots and calls notifyEmulatorReady()
+            Thread.sleep(150L)
+            assertFalse("0x15 READY_TO_PLAY must wait for emulator handoff", readyToPlayReceived.get())
+
+            val token = KailleraSessionHandoff.store(session)
+            val reclaimed = KailleraSessionHandoff.take(token)
+            assertTrue("Handoff must return the exact live session", reclaimed === session)
+            assertTrue("Handoff token must be single-use", KailleraSessionHandoff.take(token) == null)
+
+            reclaimed!!.attachGameCallbacks(
+                onStatusNotice = {},
+                onRemoteKeyEvent = { _, _, _ -> },
+                onRemoteMotionEvent = { _, _, _, _ -> },
+            )
+            reclaimed.notifyEmulatorReady()
+            assertTrue("notifyEmulatorReady() must send 0x15 READY_TO_PLAY", awaitUntil { readyToPlayReceived.get() })
+        } finally {
+            session.close()
+            stopServer.set(true)
+            runCatching { serverSock.close() }
+            worker.join(1_000L)
+        }
+    }
 }

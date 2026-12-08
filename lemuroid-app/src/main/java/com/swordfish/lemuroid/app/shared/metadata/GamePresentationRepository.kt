@@ -47,8 +47,19 @@ object GamePresentationRepository {
     private val extras = TimedMetadataCache<String>(192, TimeUnit.MINUTES.toMillis(15), 30_000)
     private val locks = Array(32) { Mutex() }
     private val imagePermits = Semaphore(2)
-    private val metadataPermits = Semaphore(3)
+    private val metadataPermits = Semaphore(2)
+    private val fallbackCoverPermits = Semaphore(if (Build.SUPPORTED_64_BIT_ABIS?.isEmpty() == true) 1 else 2)
     private val webImageNotFound = TimedMetadataCache<Boolean>(512, TimeUnit.MINUTES.toMillis(5), 60_000)
+    @Volatile private var cachedPolicyState: Pair<String, String>? = null
+    private const val FALLBACK_COVER_TIMEOUT_MS = 5_000L
+
+    fun clearTransientCaches() {
+        seeds.clear()
+        extras.clear()
+        webImageNotFound.clear()
+        SharedWikipediaMetadata.clearCache()
+        cachedPolicyState = null
+    }
     private val webImageClient: OkHttpClient by lazy {
         SharedHttpClient.newBuilder()
             .connectTimeout(4, TimeUnit.SECONDS)
@@ -80,15 +91,33 @@ object GamePresentationRepository {
 
     internal fun findLocal(games: List<Game>, systemId: String, filename: String, docUri: String = ""): Game? {
         val system = GameMediaIdentity.canonicalSystem(systemId)
-        val scoped = games.filter {
-            val candidate = GameMediaIdentity.canonicalSystem(it.systemId)
-            candidate == system || (system == "mame" && candidate in setOf("fbneo", "mame2003plus"))
-        }
         val basename = filename.substringAfterLast('/').substringAfterLast('\\')
-        if (docUri.isNotBlank()) scoped.singleOrNull { it.fileUri == docUri && (basename.isBlank() || it.fileName.equals(basename, ignoreCase = true)) }?.let { return it }
+        if (docUri.isBlank() && basename.isBlank()) return null
+
+        var uriMatch: Game? = null
+        var uriMatchCount = 0
+        var nameMatch: Game? = null
+        var nameMatchCount = 0
+
+        for (i in games.indices) {
+            val game = games[i]
+            val candidate = GameMediaIdentity.canonicalSystem(game.systemId)
+            val systemMatches = candidate == system || (system == "mame" && (candidate == "fbneo" || candidate == "mame2003plus"))
+            if (!systemMatches) continue
+
+            if (docUri.isNotBlank() && game.fileUri == docUri && (basename.isBlank() || game.fileName.equals(basename, ignoreCase = true))) {
+                uriMatch = game
+                uriMatchCount++
+            }
+            if (basename.isNotBlank() && game.fileName.equals(basename, ignoreCase = true)) {
+                nameMatch = game
+                nameMatchCount++
+            }
+        }
+        if (docUri.isNotBlank() && uriMatchCount == 1) return uriMatch
         if (basename.isBlank()) return null
         // Approximate/mod/region matches must never steal another file's personalized cover.
-        return scoped.filter { it.fileName.equals(basename, ignoreCase = true) }.singleOrNull()
+        return if (nameMatchCount == 1) nameMatch else null
     }
 
     suspend fun seed(context: Context, systemId: String, title: String, filename: String, docUri: String = ""): Seed = withContext(Dispatchers.IO) {
@@ -152,19 +181,46 @@ object GamePresentationRepository {
         val store = LocadoraRepoStore(context.applicationContext)
         val state = listOf(store.isWikipediaEnabled(), store.isHasheousEnabled(), store.isScreenScraperEnabled(),
             store.isSteamGridDbEnabled(), store.getScreenScraperUser(), store.getScreenScraperPassword(), store.getSteamGridDbKey()).joinToString("\u0000")
-        return MessageDigest.getInstance("SHA-256").digest(state.toByteArray()).joinToString("") { "%02x".format(it) }
+        cachedPolicyState?.let { (prevState, prevHash) ->
+            if (prevState == state) return prevHash
+        }
+        val hash = MessageDigest.getInstance("SHA-256").digest(state.toByteArray()).joinToString("") { "%02x".format(it) }
+        cachedPolicyState = state to hash
+        return hash
     }
+
+    internal fun galleryFromMetadata(meta: JSONObject): List<String> =
+        listOf("snapUrl", "titleUrl", "heroUrl", "coverUrl", "wikiImageUrl", "logoUrl").mapNotNull {
+            meta.optString(it).takeIf(String::isNotBlank)
+        }.distinct()
 
     suspend fun gallery(context: Context, game: Game): List<String> {
         val meta = metadata(context, game.systemId, game.title, game.fileName, docUri = game.fileUri)
-        return listOf("snapUrl", "titleUrl", "heroUrl", "coverUrl", "wikiImageUrl", "logoUrl").mapNotNull {
-            meta.optString(it).takeIf(String::isNotBlank)
-        }.distinct()
+        return galleryFromMetadata(meta)
+    }
+
+    /** Memory-only fallback lookup used by scrolling grid thumbnails (zero network, zero blocking). */
+    fun cachedFallbackCover(context: Context, systemId: String, title: String, filename: String): String? {
+        val system = GameMediaIdentity.canonicalSystem(systemId)
+        val cleanTitle = GameMediaIdentity.cleanTitle(title)
+        val key = "$system\u0000${GameMediaIdentity.titleKey(cleanTitle)}\u0000$filename\u0000\u0000${policyKey(context)}"
+        val raw = extras.get(key)?.value ?: return null
+        val extra = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+        return listOf("coverUrl", "wikiImageUrl", "heroUrl").firstNotNullOfOrNull { field ->
+            GameMetadataEnricher.safeImageUrl(extra.optString(field))
+        }
     }
 
     /** Called by the shared image interceptor only after exact Libretro candidates have failed. */
     fun fallbackCover(context: Context, systemId: String, title: String, filename: String, cancelled: () -> Boolean = { false }): String? = runBlocking {
-        val lookup = async { enrichment(context, Seed(GameMediaIdentity.canonicalSystem(systemId), title, filename, null, null), null) }
+        if (cancelled()) return@runBlocking null
+        val lookup = async {
+            withTimeoutOrNull(FALLBACK_COVER_TIMEOUT_MS) {
+                fallbackCoverPermits.withPermit {
+                    enrichment(context, Seed(GameMediaIdentity.canonicalSystem(systemId), title, filename, null, null), null)
+                }
+            }
+        }
         val watcher = launch {
             while (lookup.isActive) {
                 if (cancelled()) { lookup.cancel(); break }
@@ -172,7 +228,7 @@ object GamePresentationRepository {
             }
         }
         try {
-            val extra = lookup.await()
+            val extra = lookup.await() ?: return@runBlocking null
             listOf("coverUrl", "wikiImageUrl", "heroUrl").firstNotNullOfOrNull { field ->
                 GameMetadataEnricher.safeImageUrl(extra.optString(field))
             }

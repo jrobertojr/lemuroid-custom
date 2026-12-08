@@ -116,13 +116,13 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.flowWithLifecycle
 import coil.compose.AsyncImage
-import coil.request.ImageRequest
 import com.swordfish.lemuroid.app.mobile.shared.compose.ui.ConsoleRoom3DView
 import com.swordfish.lemuroid.app.mobile.shared.compose.ui.Game3DObject
 import com.swordfish.lemuroid.app.mobile.shared.compose.ui.LemuroidGameImage
 import com.swordfish.lemuroid.app.mobile.shared.compose.ui.LocalFrontendTheme
 import com.swordfish.lemuroid.app.mobile.shared.compose.ui.LocadoraRing3DView
 import com.swordfish.lemuroid.app.shared.GameInteractor
+import com.swordfish.lemuroid.app.shared.covers.CoverUtils
 import com.swordfish.lemuroid.app.shared.games.GroupedGameEntry
 import com.swordfish.lemuroid.app.shared.games.MultiDiscGrouper
 import com.swordfish.lemuroid.app.shared.ui.FrontendSoundEngine
@@ -498,9 +498,12 @@ private fun MobilePortraitThemedFrontend(
     var description by remember(selectedGame?.id) { mutableStateOf("") }
     LaunchedEffect(selectedGame?.id, selectedGame?.coverFrontUrl, selectedGame?.customCoverUri) {
         val target = selectedGame ?: return@LaunchedEffect
-        delay(120L)
-        description = TVGameMetadataHelper.fetchGameDescription(context, target)
-        screenshots = com.swordfish.lemuroid.app.shared.metadata.GamePresentationRepository.gallery(context, target)
+        delay(280L)
+        val presentation = TVGameMetadataHelper.fetchPresentation(context, target)
+        description = presentation.description
+        if (presentation.galleryUrls.isNotEmpty()) {
+            screenshots = presentation.galleryUrls
+        }
     }
 
     val onConfirmGame: (GroupedGameEntry) -> Unit = { entry ->
@@ -931,14 +934,10 @@ private fun MobileNetflixPortrait(
                 Box(modifier = Modifier.fillMaxSize()) {
                     val activeUrl = screenshots.getOrNull(screenshotIdx % screenshots.size.coerceAtLeast(1))
                     if (activeUrl != null) {
-                        Crossfade(
-                            targetState = activeUrl,
-                            animationSpec = tween(motion.mediaMillis),
-                            label = "nf_mob_hero",
-                        ) { url ->
+                        val renderShot: @Composable (String) -> Unit = { url ->
                             val imageRequest =
-                                remember(context, url) {
-                                    ImageRequest.Builder(context).data(url).crossfade(false).build()
+                                remember(context, url, heroGame.systemId, heroGame.fileName) {
+                                    CoverUtils.buildHeroMediaRequest(context, url, heroGame)
                                 }
                             AsyncImage(
                                 model = imageRequest,
@@ -947,9 +946,19 @@ private fun MobileNetflixPortrait(
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }
+                        if (motion.mediaMillis > 0) {
+                            Crossfade(
+                                targetState = activeUrl,
+                                animationSpec = tween(motion.mediaMillis),
+                                label = "nf_mob_hero",
+                            ) { url -> renderShot(url) }
+                        } else {
+                            renderShot(activeUrl)
+                        }
                     } else {
                         LemuroidGameImage(
                             game = heroGame,
+                            isHero = true,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),
                         )
@@ -1143,14 +1152,10 @@ private fun MobileRetroTubePortrait(
                 ) {
                     val activeUrl = screenshots.getOrNull(screenshotIdx % screenshots.size.coerceAtLeast(1))
                     if (activeUrl != null) {
-                        Crossfade(
-                            targetState = activeUrl,
-                            animationSpec = tween(motion.mediaMillis),
-                            label = "crt_mob",
-                        ) { url ->
+                        val renderShot: @Composable (String) -> Unit = { url ->
                             val imageRequest =
-                                remember(context, url) {
-                                    ImageRequest.Builder(context).data(url).crossfade(false).build()
+                                remember(context, url, selectedGame.systemId, selectedGame.fileName) {
+                                    CoverUtils.buildHeroMediaRequest(context, url, selectedGame)
                                 }
                             AsyncImage(
                                 model = imageRequest,
@@ -1159,8 +1164,17 @@ private fun MobileRetroTubePortrait(
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }
+                        if (motion.mediaMillis > 0) {
+                            Crossfade(
+                                targetState = activeUrl,
+                                animationSpec = tween(motion.mediaMillis),
+                                label = "crt_mob",
+                            ) { url -> renderShot(url) }
+                        } else {
+                            renderShot(activeUrl)
+                        }
                     } else {
-                        LemuroidGameImage(game = selectedGame, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+                        LemuroidGameImage(game = selectedGame, isHero = true, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
                     }
                     // Scanlines
                     Box(
@@ -1289,14 +1303,10 @@ private fun MobileLocadoraShelfPortrait(
             ) {
                 val activeUrl = screenshots.getOrNull(screenshotIdx % screenshots.size.coerceAtLeast(1))
                 if (activeUrl != null) {
-                    Crossfade(
-                        targetState = activeUrl,
-                        animationSpec = tween(motion.mediaMillis),
-                        label = "loc_mob_snap",
-                    ) { url ->
+                    val renderShot: @Composable (String) -> Unit = { url ->
                         val imageRequest =
-                            remember(context, url) {
-                                ImageRequest.Builder(context).data(url).crossfade(false).build()
+                            remember(context, url, selectedGame.systemId, selectedGame.fileName) {
+                                CoverUtils.buildHeroMediaRequest(context, url, selectedGame)
                             }
                         AsyncImage(
                             model = imageRequest,
@@ -1305,8 +1315,17 @@ private fun MobileLocadoraShelfPortrait(
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
+                    if (motion.mediaMillis > 0) {
+                        Crossfade(
+                            targetState = activeUrl,
+                            animationSpec = tween(motion.mediaMillis),
+                            label = "loc_mob_snap",
+                        ) { url -> renderShot(url) }
+                    } else {
+                        renderShot(activeUrl)
+                    }
                 } else {
-                    LemuroidGameImage(game = selectedGame, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+                    LemuroidGameImage(game = selectedGame, isHero = true, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
                 }
             }
 
@@ -1523,14 +1542,10 @@ private fun MobileShowcaseAndGridPortrait(
                         ) {
                             val activeUrl = screenshots.getOrNull(screenshotIdx % screenshots.size.coerceAtLeast(1))
                             if (activeUrl != null) {
-                                Crossfade(
-                                    targetState = activeUrl,
-                                    animationSpec = tween(motion.mediaMillis),
-                                    label = "mob_snap",
-                                ) { url ->
+                                val renderShot: @Composable (String) -> Unit = { url ->
                                     val imageRequest =
-                                        remember(context, url) {
-                                            ImageRequest.Builder(context).data(url).crossfade(false).build()
+                                        remember(context, url, selectedGame.systemId, selectedGame.fileName) {
+                                            CoverUtils.buildHeroMediaRequest(context, url, selectedGame)
                                         }
                                     AsyncImage(
                                         model = imageRequest,
@@ -1539,8 +1554,17 @@ private fun MobileShowcaseAndGridPortrait(
                                         modifier = Modifier.fillMaxSize(),
                                     )
                                 }
+                                if (motion.mediaMillis > 0) {
+                                    Crossfade(
+                                        targetState = activeUrl,
+                                        animationSpec = tween(motion.mediaMillis),
+                                        label = "mob_snap",
+                                    ) { url -> renderShot(url) }
+                                } else {
+                                    renderShot(activeUrl)
+                                }
                             } else {
-                                LemuroidGameImage(game = selectedGame, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+                                LemuroidGameImage(game = selectedGame, isHero = true, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
                             }
                         }
                     }

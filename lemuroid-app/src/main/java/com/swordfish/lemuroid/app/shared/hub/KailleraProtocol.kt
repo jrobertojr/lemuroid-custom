@@ -584,15 +584,64 @@ class KailleraDataCache(
     }
 }
 
+data class KailleraRoomPlayer(
+    val username: String,
+    val pingMs: Int = 0,
+    val isSelf: Boolean = false,
+)
+
+/**
+ * Holds live pre-game [KailleraNetplaySession] instances during the seamless transition
+ * from [KailleraRoomLobbyScreen] into [BaseGameActivity], avoiding UDP disconnect/reconnect.
+ */
+object KailleraSessionHandoff {
+    private val sessions = java.util.concurrent.ConcurrentHashMap<String, KailleraNetplaySession>()
+
+    fun store(session: KailleraNetplaySession): String {
+        val token = java.util.UUID.randomUUID().toString()
+        sessions[token] = session
+        return token
+    }
+
+    fun take(token: String): KailleraNetplaySession? {
+        if (token.isBlank()) return null
+        return sessions.remove(token)
+    }
+
+    fun discard(token: String) {
+        if (token.isBlank()) return
+        sessions.remove(token)?.close()
+    }
+}
+
 /**
  * Live Kaillera v0.83 UDP Netplay session (Host or Client) implementing [NetplaySessionHandle].
  */
 class KailleraNetplaySession(
     private val config: MultiplayerSessionConfig,
-    private val onStatusNotice: (String) -> Unit,
-    private val onRemoteKeyEvent: (action: Int, keyCode: Int, port: Int) -> Unit,
-    private val onRemoteMotionEvent: (source: Int, x: Float, y: Float, port: Int) -> Unit = { _, _, _, _ -> },
+    onStatusNotice: (String) -> Unit,
+    onRemoteKeyEvent: (action: Int, keyCode: Int, port: Int) -> Unit,
+    onRemoteMotionEvent: (source: Int, x: Float, y: Float, port: Int) -> Unit = { _, _, _, _ -> },
+    private val manualStartLobby: Boolean = false,
 ) : NetplaySessionHandle {
+    @Volatile
+    private var statusNoticeCallback: (String) -> Unit = onStatusNotice
+
+    @Volatile
+    private var remoteKeyCallback: (action: Int, keyCode: Int, port: Int) -> Unit = onRemoteKeyEvent
+
+    @Volatile
+    private var remoteMotionCallback: (source: Int, x: Float, y: Float, port: Int) -> Unit = onRemoteMotionEvent
+
+    fun attachGameCallbacks(
+        onStatusNotice: (String) -> Unit,
+        onRemoteKeyEvent: (action: Int, keyCode: Int, port: Int) -> Unit,
+        onRemoteMotionEvent: (source: Int, x: Float, y: Float, port: Int) -> Unit,
+    ) {
+        statusNoticeCallback = onStatusNotice
+        remoteKeyCallback = onRemoteKeyEvent
+        remoteMotionCallback = onRemoteMotionEvent
+    }
     companion object {
         private const val DEFAULT_CONNECTION_TYPE = 2
         private const val MAX_RETRANSMIT_WINDOW = 5
@@ -721,6 +770,77 @@ class KailleraNetplaySession(
     private val _chatMessages = MutableStateFlow<List<MultiplayerChatMessage>>(emptyList())
     override val chatMessages: StateFlow<List<MultiplayerChatMessage>> = _chatMessages.asStateFlow()
 
+    private val _roomPlayers = MutableStateFlow<List<KailleraRoomPlayer>>(emptyList())
+    val roomPlayers: StateFlow<List<KailleraRoomPlayer>> = _roomPlayers.asStateFlow()
+
+    private val _roomReady = MutableStateFlow(false)
+    val roomReady: StateFlow<Boolean> = _roomReady.asStateFlow()
+
+    private val _gameStarted = MutableStateFlow(false)
+    val gameStarted: StateFlow<Boolean> = _gameStarted.asStateFlow()
+
+    private val _failureReason = MutableStateFlow<String?>(null)
+    val failureReason: StateFlow<String?> = _failureReason.asStateFlow()
+
+    private val readyToPlaySent = AtomicBoolean(false)
+    private val roomPlayerMap = LinkedHashMap<String, KailleraRoomPlayer>()
+
+    private fun updateRoomPlayer(
+        username: String,
+        pingMs: Int = 0,
+        isSelf: Boolean = false,
+    ) {
+        val clean = username.trim()
+        if (clean.isEmpty()) return
+        val key = clean.lowercase(Locale.ROOT)
+        synchronized(roomPlayerMap) {
+            val prev = roomPlayerMap[key]
+            roomPlayerMap[key] =
+                KailleraRoomPlayer(
+                    username = prev?.username ?: clean,
+                    pingMs = if (pingMs > 0) pingMs else (prev?.pingMs ?: 0),
+                    isSelf = isSelf || (prev?.isSelf == true),
+                )
+            _roomPlayers.value = roomPlayerMap.values.toList()
+        }
+    }
+
+    private fun removeRoomPlayer(username: String) {
+        val key = username.trim().lowercase(Locale.ROOT)
+        if (key.isEmpty()) return
+        synchronized(roomPlayerMap) {
+            if (roomPlayerMap.remove(key) != null) {
+                _roomPlayers.value = roomPlayerMap.values.toList()
+            }
+        }
+    }
+
+    /** Host manually presses Play/START inside the pre-game room lobby to begin the match. */
+    fun requestHostStartGame() {
+        if (!config.isHost || closed.get() || inGame || _gameStarted.value || gamePort <= 0) return
+        scope.launch {
+            val startBody =
+                ByteBuffer.allocate(5).order(ByteOrder.LITTLE_ENDIAN)
+                    .put(0.toByte())
+                    .putShort(0xFFFF.toShort())
+                    .put(0xFF.toByte())
+                    .put(0xFF.toByte())
+                    .array()
+            sendMsg(0x11, startBody)
+            emitStatus("Iniciando partida para todos os jogadores...")
+        }
+    }
+
+    /** Called by [BaseGameActivity] once the emulator has booted and rendered its first frame. */
+    fun notifyEmulatorReady() {
+        if (closed.get() || gamePort <= 0) return
+        if (readyToPlaySent.compareAndSet(false, true)) {
+            scope.launch {
+                sendMsg(0x15, byteArrayOf(0)) // READY_TO_PLAY
+            }
+        }
+    }
+
     private fun appendChatMessage(
         sender: String,
         text: String,
@@ -740,7 +860,7 @@ class KailleraNetplaySession(
             )
         _chatMessages.value = (_chatMessages.value + entry).takeLast(120)
         if (!isSystem && !isSelf) {
-            onStatusNotice("💬 $cleanSender: $cleanText")
+            statusNoticeCallback("💬 $cleanSender: $cleanText")
         }
     }
 
@@ -780,7 +900,7 @@ class KailleraNetplaySession(
 
     private fun emitStatus(message: String) {
         updateHudState(statusText = message)
-        onStatusNotice(message)
+        statusNoticeCallback(message)
     }
 
     override fun start() {
@@ -919,6 +1039,8 @@ class KailleraNetplaySession(
                                     loggedIn = true
                                     joinedPlayers.clear()
                                     joinedPlayers.add(localUsernameKey)
+                                    synchronized(roomPlayerMap) { roomPlayerMap.clear() }
+                                    updateRoomPlayer(localUsername, handshakePingMs ?: 0, isSelf = true)
                                     connectedPlayersCount = joinedPlayers.size
                                     if (config.isHost) {
                                         val createBody =
@@ -939,7 +1061,9 @@ class KailleraNetplaySession(
                                                 )
                                             }.toByteArray()
                                         sendMsg(0x0A, createBody)
-                                        emitStatus("Sala Kaillera criada! Aguardando Jogador 2...")
+                                        _roomReady.value = true
+                                        appendChatMessage("Sistema", "Sala criada! Aguardando jogadores entrarem...", isSystem = true)
+                                        emitStatus("Sala Kaillera criada! Aguardando jogadores...")
                                     } else {
                                         val joinBody =
                                             ByteBuffer.allocate(13).order(ByteOrder.LITTLE_ENDIAN)
@@ -951,6 +1075,8 @@ class KailleraNetplaySession(
                                                 .put(connectionType.toByte())
                                                 .array()
                                         sendMsg(0x0C, joinBody)
+                                        _roomReady.value = true
+                                        appendChatMessage("Sistema", "Entrou na sala #${config.kailleraGameId}. Aguardando o host iniciar...", isSystem = true)
                                         val isExternalEmu =
                                             config.coreName.isNotBlank() &&
                                                 !config.coreName.contains("VideoGame", ignoreCase = true)
@@ -963,25 +1089,6 @@ class KailleraNetplaySession(
                                             }
                                         emitStatus(notice)
                                     }
-                                }
-                            }
-                            0x0C -> { // PLAYER_JOINED
-                                val joinedUser = parseJoinedUsername(m.body)
-                                val normalized = joinedUser?.lowercase(Locale.ROOT).orEmpty()
-                                if (normalized.isNotEmpty() && normalized != localUsernameKey) {
-                                    joinedPlayers.add(normalized)
-                                }
-                                connectedPlayersCount = joinedPlayers.size.coerceAtLeast(1)
-                                updateHudState()
-                                if (config.isHost && !inGame && joinedPlayers.size >= 2) {
-                                    val startBody =
-                                        ByteBuffer.allocate(5).order(ByteOrder.LITTLE_ENDIAN)
-                                            .put(0.toByte())
-                                            .putShort(0xFFFF.toShort())
-                                            .put(0xFF.toByte())
-                                            .put(0xFF.toByte())
-                                            .array()
-                                    sendMsg(0x11, startBody)
                                 }
                             }
                             0x07, 0x08 -> { // GLOBAL_CHAT / GAME_CHAT
@@ -998,6 +1105,8 @@ class KailleraNetplaySession(
                                     throw IllegalStateException(translateServerReason(lastServerInfoMessage))
                                 } else if (normalized.isNotEmpty()) {
                                     joinedPlayers.remove(normalized)
+                                    removeRoomPlayer(quitUser)
+                                    appendChatMessage("Sistema", "${quitUser.trim()} saiu da sala.", isSystem = true)
                                     connectedPlayersCount = joinedPlayers.size.coerceAtLeast(1)
                                     updateHudState()
                                 }
@@ -1010,12 +1119,52 @@ class KailleraNetplaySession(
                                     for (idx in 0 until count) {
                                         if (pos >= m.body.size) break
                                         val (pName, afterName) = KailleraWire.readZStr(m.body, pos)
+                                        val pPing = if (afterName + 4 <= m.body.size) bb.getInt(afterName) else 0
                                         val norm = pName.trim().lowercase(Locale.ROOT)
-                                        if (norm.isNotEmpty()) joinedPlayers.add(norm)
+                                        if (norm.isNotEmpty()) {
+                                            joinedPlayers.add(norm)
+                                            updateRoomPlayer(pName, pPing, isSelf = norm == localUsernameKey)
+                                        }
                                         pos = afterName + 7 // ping(4) + userId(2) + connType(1)
                                     }
                                     connectedPlayersCount = joinedPlayers.size.coerceAtLeast(1)
                                     updateHudState()
+                                }
+                            }
+                            0x0C -> { // PLAYER_JOINED
+                                val joinedUser = parseJoinedUsername(m.body)
+                                val normalized = joinedUser?.lowercase(Locale.ROOT).orEmpty()
+                                if (normalized.isNotEmpty() && normalized != localUsernameKey) {
+                                    joinedPlayers.add(normalized)
+                                    val pingVal =
+                                        if (m.body.size >= 5) {
+                                            val (_, afterName) = KailleraWire.readZStr(m.body, 5)
+                                            if (afterName + 4 <= m.body.size) {
+                                                ByteBuffer.wrap(m.body).order(ByteOrder.LITTLE_ENDIAN).getInt(afterName)
+                                            } else {
+                                                0
+                                            }
+                                        } else {
+                                            0
+                                        }
+                                    updateRoomPlayer(joinedUser!!, pingVal, isSelf = false)
+                                    appendChatMessage("Sistema", "$joinedUser entrou na sala!", isSystem = true)
+                                }
+                                connectedPlayersCount = joinedPlayers.size.coerceAtLeast(1)
+                                updateHudState()
+                                if (config.isHost && !inGame && joinedPlayers.size >= 2) {
+                                    if (manualStartLobby) {
+                                        emitStatus("Jogador entrou (${joinedPlayers.size} na sala)! Pressione START para iniciar.")
+                                    } else {
+                                        val startBody =
+                                            ByteBuffer.allocate(5).order(ByteOrder.LITTLE_ENDIAN)
+                                                .put(0.toByte())
+                                                .putShort(0xFFFF.toShort())
+                                                .put(0xFF.toByte())
+                                                .put(0xFF.toByte())
+                                                .array()
+                                        sendMsg(0x11, startBody)
+                                    }
                                 }
                             }
                             0x10 -> { // CLOSE_GAME
@@ -1042,10 +1191,14 @@ class KailleraNetplaySession(
                                 } else {
                                     connectedPlayersCount = maxOf(2, joinedPlayers.size)
                                 }
-                                sendMsg(0x15, byteArrayOf(0)) // READY_TO_PLAY
                                 awaitingAllReady = true
                                 isConnecting = false
                                 isPeerConnected = true
+                                _gameStarted.value = true
+                                if (!manualStartLobby) {
+                                    readyToPlaySent.set(true)
+                                    sendMsg(0x15, byteArrayOf(0)) // READY_TO_PLAY
+                                }
                                 emitStatus("Kaillera sincronizando (Jogador ${localPortIndex + 1}, delay ${frameDelay}f)...")
                             }
                             0x15 -> { // ALL_READY: all players ready -> reset caches (UserReadyAction.kt:23) and begin gameplay
@@ -1109,6 +1262,8 @@ class KailleraNetplaySession(
                                     val normalized = droppedUser.trim().lowercase(Locale.ROOT)
                                     if (normalized.isNotEmpty() && normalized != localUsernameKey) {
                                         joinedPlayers.remove(normalized)
+                                        removeRoomPlayer(droppedUser)
+                                        appendChatMessage("Sistema", "${droppedUser.trim()} saiu da sala.", isSystem = true)
                                     }
                                 }
                                 releaseAllRemoteKeys()
@@ -1127,7 +1282,9 @@ class KailleraNetplaySession(
                     isPeerConnected = false
                     connectedPlayersCount = 1
                     releaseAllRemoteKeys()
-                    emitStatus("Kaillera indisponível (${e.message ?: "tempo esgotado"}). Conexão encerrada.")
+                    val reason = e.message ?: "tempo esgotado"
+                    _failureReason.value = reason
+                    emitStatus("Kaillera indisponível ($reason). Conexão encerrada.")
                 }
             } finally {
                 pumpJob?.cancel()
@@ -1319,7 +1476,7 @@ class KailleraNetplaySession(
             if ((diff and (1 shl bit)) != 0) {
                 val kc = bitToKeyCode(bit) ?: continue
                 val action = if ((newMask and (1 shl bit)) != 0) KeyEvent.ACTION_DOWN else KeyEvent.ACTION_UP
-                onRemoteKeyEvent(action, kc, port)
+                remoteKeyCallback(action, kc, port)
             }
         }
         if ((diff and DPAD_BITS_MASK) != 0) {
@@ -1329,7 +1486,7 @@ class KailleraNetplaySession(
             val right = (newMask and (1 shl 7)) != 0
             val dx = (if (right) 1f else 0f) - (if (left) 1f else 0f)
             val dy = (if (down) 1f else 0f) - (if (up) 1f else 0f)
-            onRemoteMotionEvent(GLRetroView.MOTION_SOURCE_DPAD, dx, dy, port)
+            remoteMotionCallback(GLRetroView.MOTION_SOURCE_DPAD, dx, dy, port)
         }
     }
 
@@ -1344,11 +1501,11 @@ class KailleraNetplaySession(
                 for (bit in 0 until 16) {
                     if ((oldMask and (1 shl bit)) != 0) {
                         val kc = bitToKeyCode(bit) ?: continue
-                        onRemoteKeyEvent(KeyEvent.ACTION_UP, kc, port)
+                        remoteKeyCallback(KeyEvent.ACTION_UP, kc, port)
                     }
                 }
                 if ((oldMask and DPAD_BITS_MASK) != 0) {
-                    onRemoteMotionEvent(GLRetroView.MOTION_SOURCE_DPAD, 0f, 0f, port)
+                    remoteMotionCallback(GLRetroView.MOTION_SOURCE_DPAD, 0f, 0f, port)
                 }
             }
         }

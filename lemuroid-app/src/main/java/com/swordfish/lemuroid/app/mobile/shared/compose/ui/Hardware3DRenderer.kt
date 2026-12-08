@@ -430,12 +430,13 @@ class Hardware3DRenderer(
             GLES20.glVertexAttribPointer(aTexCoordLoc, 2, GLES20.GL_FLOAT, false, STRIDE_BYTES, 24)
 
             val desiredTextureId = if (part.useAtlas) atlasTextureId else textureId
-            if (boundTextureId != desiredTextureId) {
+            if (desiredTextureId != 0 && boundTextureId != desiredTextureId) {
                 GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, desiredTextureId)
                 boundTextureId = desiredTextureId
             }
             GLES20.glUniform4fv(uColorLoc, 1, part.color, 0)
-            GLES20.glUniform1f(uUseTextureLoc, if (part.useAtlas || (part.useTexture && hasUploadedTexture)) 1.0f else 0.0f)
+            val useTexture = (part.useAtlas && atlasTextureId != 0) || (part.useTexture && hasUploadedTexture)
+            GLES20.glUniform1f(uUseTextureLoc, if (useTexture) 1.0f else 0.0f)
             GLES20.glUniform1f(uShininessLoc, part.shininess)
             GLES20.glUniform1f(uSpecStrengthLoc, part.specStrength)
             GLES20.glUniform1f(uEmissiveLoc, part.emissive)
@@ -496,25 +497,30 @@ class Hardware3DRenderer(
         fallback.recycle()
     }
 
-    private fun prepareLetterboxedTexture(source: Bitmap): Bitmap {
-        val size = if (source.width <= 256 && source.height <= 256) 256 else TEX_SIZE
-        val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(out)
-        canvas.drawColor(Color.rgb(16, 18, 26))
+    private fun prepareLetterboxedTexture(source: Bitmap): Bitmap? {
+        return try {
+            val size = if (source.width <= 256 && source.height <= 256) 256 else TEX_SIZE
+            // Opaque dark letterboxed canvas: RGB_565 halves CPU and GL texture memory without alpha loss.
+            val out = Bitmap.createBitmap(size, size, Bitmap.Config.RGB_565)
+            val canvas = Canvas(out)
+            canvas.drawColor(Color.rgb(16, 18, 26))
 
-        val srcW = source.width.coerceAtLeast(1).toFloat()
-        val srcH = source.height.coerceAtLeast(1).toFloat()
-        val scale = min(size / srcW, size / srcH)
-        val dstW = srcW * scale
-        val dstH = srcH * scale
-        val left = (size - dstW) * 0.5f
-        val top = (size - dstH) * 0.5f
+            val srcW = source.width.coerceAtLeast(1).toFloat()
+            val srcH = source.height.coerceAtLeast(1).toFloat()
+            val scale = min(size / srcW, size / srcH)
+            val dstW = srcW * scale
+            val dstH = srcH * scale
+            val left = (size - dstW) * 0.5f
+            val top = (size - dstH) * 0.5f
 
-        synchronized(letterboxLock) {
-            letterboxRectF.set(left, top, left + dstW, top + dstH)
-            canvas.drawBitmap(source, null, letterboxRectF, letterboxPaint)
+            synchronized(letterboxLock) {
+                letterboxRectF.set(left, top, left + dstW, top + dstH)
+                canvas.drawBitmap(source, null, letterboxRectF, letterboxPaint)
+            }
+            out
+        } catch (_: OutOfMemoryError) {
+            null
         }
-        return out
     }
 
     // -------------------------------------------------------------------------

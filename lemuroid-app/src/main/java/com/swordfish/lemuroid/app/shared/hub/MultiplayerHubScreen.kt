@@ -253,6 +253,7 @@ fun MultiplayerHubScreen(
     var showCreateOptionsModal by remember { mutableStateOf(false) }
     var showNavigationMenu by remember { mutableStateOf(false) }
     var activePreGameChatTarget by remember { mutableStateOf<PreGameChatTarget?>(null) }
+    var activeKailleraRoomLobby by remember { mutableStateOf<Pair<Game, MultiplayerSessionConfig>?>(null) }
 
     val availableRoomConsoles =
         remember(rooms) {
@@ -387,7 +388,8 @@ fun MultiplayerHubScreen(
             showNicknameModal ||
             showCreateOptionsModal ||
             showNavigationMenu ||
-            activePreGameChatTarget != null
+            activePreGameChatTarget != null ||
+            activeKailleraRoomLobby != null
 
     val currentAnyModalOpen by rememberUpdatedState(anyModalOpen)
     val focusRequester = remember { FocusRequester() }
@@ -632,33 +634,38 @@ fun MultiplayerHubScreen(
             return
         }
         fun launchMatchedLocalGame(localMatch: Game) {
+            val sessionConfig =
+                MultiplayerSessionConfig(
+                    isHost = false,
+                    protocol = room.protocol,
+                    kailleraGameId = room.kailleraGameId,
+                    hostIp = room.ip,
+                    port = room.port,
+                    mitmIp = room.mitmIp,
+                    mitmPort = room.mitmPort,
+                    mitmSession = room.mitmSession,
+                    hostMethod = room.hostMethod,
+                    hostFrontend = room.frontend,
+                    mitmHandle = activeServer.mitmHandle,
+                    relayHost = activeServer.relayHost,
+                    relayPort = activeServer.relayPort,
+                    hostDisplayName = playerDisplayName,
+                    gameTitle = room.gameName,
+                    romFileName = room.romVersionName,
+                    gameCrcHex = "",
+                    consoleId = room.consoleId,
+                    coreName = room.coreName,
+                    coreVersion = "",
+                    roomPassword = providedPassword.orEmpty(),
+                )
+            if (room.protocol == MultiplayerProtocol.KAILLERA) {
+                activeKailleraRoomLobby = localMatch to sessionConfig
+                return
+            }
             val token =
                 com.swordfish.lemuroid.app.shared.game.GameLauncher.stageMultiplayerSession(
                     gameId = localMatch.id,
-                    config =
-                        MultiplayerSessionConfig(
-                            isHost = false,
-                            protocol = room.protocol,
-                            kailleraGameId = room.kailleraGameId,
-                            hostIp = room.ip,
-                            port = room.port,
-                            mitmIp = room.mitmIp,
-                            mitmPort = room.mitmPort,
-                            mitmSession = room.mitmSession,
-                            hostMethod = room.hostMethod,
-                            hostFrontend = room.frontend,
-                            mitmHandle = activeServer.mitmHandle,
-                            relayHost = activeServer.relayHost,
-                            relayPort = activeServer.relayPort,
-                            hostDisplayName = playerDisplayName,
-                            gameTitle = room.gameName,
-                            romFileName = room.romVersionName,
-                            gameCrcHex = "",
-                            consoleId = room.consoleId,
-                            coreName = room.coreName,
-                            coreVersion = "",
-                            roomPassword = providedPassword.orEmpty(),
-                        ),
+                    config = sessionConfig,
                 )
             statusBanner = "Conectando à sala de ${room.hostName}..."
             onLaunchGame(localMatch, token)
@@ -740,7 +747,8 @@ fun MultiplayerHubScreen(
                         )
                     // Reading a large ROM must not commit an abandoned selection or launch beneath a modal.
                     val modalNow = pendingPasswordRoom != null || pendingDownloadRoom != null || showDirectIpModal ||
-                        showNicknameModal || showCreateOptionsModal || showNavigationMenu || activePreGameChatTarget != null
+                        showNicknameModal || showCreateOptionsModal || showNavigationMenu ||
+                        activePreGameChatTarget != null || activeKailleraRoomLobby != null
                     if (pendingJoinIntent !== intent || activeServer != requestedServer || activeTab != requestedTab ||
                         activeTab != MultiplayerTab.ROOMS || selectedRowIndex != requestedSelection ||
                         roomSearchQuery != requestedSearch || roomQuickFilter != requestedQuickFilter ||
@@ -790,49 +798,54 @@ fun MultiplayerHubScreen(
                 enableBuiltinServer = createPpssppBuiltinServer,
             )
         }
+        val createConfig =
+            MultiplayerSessionConfig(
+                isHost = !joinDirectAsClient,
+                protocol =
+                    when {
+                        isKaillera -> MultiplayerProtocol.KAILLERA
+                        isPpssppAdhoc -> MultiplayerProtocol.PPSSPP_ADHOC
+                        else -> MultiplayerProtocol.RETROARCH
+                    },
+                hostIp =
+                    when {
+                        joinDirectAsClient -> resolvedDirectHost
+                        isPpssppAdhoc -> activeServer.relayHost
+                        else -> ""
+                    },
+                port =
+                    if (joinDirectAsClient) {
+                        resolvedDirectPort
+                    } else if (isKaillera) {
+                        27888
+                    } else {
+                        activeServer.relayPort
+                    },
+                mitmHandle = activeServer.mitmHandle,
+                relayHost =
+                    if (activeServer.isLan || isKaillera || isDirectIp || isPpssppAdhoc) {
+                        ""
+                    } else {
+                        activeServer.relayHost
+                    },
+                relayPort = activeServer.relayPort,
+                hostDisplayName = playerDisplayName,
+                gameTitle = game.title,
+                romFileName = game.fileName,
+                consoleId = game.systemId,
+                coreName = game.systemId.uppercase(Locale.ROOT),
+                roomPassword = createRoomPassword.trim(),
+                maxPlayers = createMaxPlayers.coerceIn(2, 4),
+                enablePpssppBuiltinServer = isPpssppAdhoc && createPpssppBuiltinServer,
+            )
+        if (isKaillera) {
+            activeKailleraRoomLobby = game to createConfig
+            return
+        }
         val token =
             com.swordfish.lemuroid.app.shared.game.GameLauncher.stageMultiplayerSession(
                 gameId = game.id,
-                config =
-                    MultiplayerSessionConfig(
-                        isHost = !joinDirectAsClient,
-                        protocol =
-                            when {
-                                isKaillera -> MultiplayerProtocol.KAILLERA
-                                isPpssppAdhoc -> MultiplayerProtocol.PPSSPP_ADHOC
-                                else -> MultiplayerProtocol.RETROARCH
-                            },
-                        hostIp =
-                            when {
-                                joinDirectAsClient -> resolvedDirectHost
-                                isPpssppAdhoc -> activeServer.relayHost
-                                else -> ""
-                            },
-                        port =
-                            if (joinDirectAsClient) {
-                                resolvedDirectPort
-                            } else if (isKaillera) {
-                                27888
-                            } else {
-                                activeServer.relayPort
-                            },
-                        mitmHandle = activeServer.mitmHandle,
-                        relayHost =
-                            if (activeServer.isLan || isKaillera || isDirectIp || isPpssppAdhoc) {
-                                ""
-                            } else {
-                                activeServer.relayHost
-                            },
-                        relayPort = activeServer.relayPort,
-                        hostDisplayName = playerDisplayName,
-                        gameTitle = game.title,
-                        romFileName = game.fileName,
-                        consoleId = game.systemId,
-                        coreName = game.systemId.uppercase(Locale.ROOT),
-                        roomPassword = createRoomPassword.trim(),
-                        maxPlayers = createMaxPlayers.coerceIn(2, 4),
-                        enablePpssppBuiltinServer = isPpssppAdhoc && createPpssppBuiltinServer,
-                    ),
+                config = createConfig,
             )
         statusBanner =
             when {
@@ -1402,6 +1415,28 @@ fun MultiplayerHubScreen(
                 onProceedToGame = { room ->
                     activePreGameChatTarget = null
                     handleSelectRoom(room)
+                },
+            )
+        }
+
+        // PRE-GAME KAILLERA WAITING ROOM (Host creates & waits for players; Guest joins & waits for Host)
+        activeKailleraRoomLobby?.let { (lobbyGame, lobbyConfig) ->
+            KailleraRoomLobbyScreen(
+                game = lobbyGame,
+                sessionConfig = lobbyConfig,
+                activeTheme = activeTheme,
+                visuals = visuals,
+                isTvMode = isTvMode,
+                onBack = { activeKailleraRoomLobby = null },
+                onStartMatch = { readyGame, readyConfig ->
+                    activeKailleraRoomLobby = null
+                    val token =
+                        com.swordfish.lemuroid.app.shared.game.GameLauncher.stageMultiplayerSession(
+                            gameId = readyGame.id,
+                            config = readyConfig,
+                        )
+                    statusBanner = "Iniciando partida Kaillera (${readyGame.title})..."
+                    onLaunchGame(readyGame, token)
                 },
             )
         }

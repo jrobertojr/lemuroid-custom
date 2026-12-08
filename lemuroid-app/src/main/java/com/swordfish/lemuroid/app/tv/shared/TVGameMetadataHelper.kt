@@ -36,6 +36,27 @@ object TVGameMetadataHelper {
             game.displayCoverUrl()?.takeIf { it.isNotBlank() }?.let(::add)
         }.distinct()
 
+    data class GamePresentation(
+        val description: String,
+        val galleryUrls: List<String>,
+    )
+
+    /**
+     * Fetches both the formatted description and gallery URLs from a single repository metadata
+     * lookup so browsing screens never duplicate seed/enrichment/policy hashing work.
+     */
+    suspend fun fetchPresentation(
+        context: Context,
+        game: Game,
+    ): GamePresentation {
+        val baseHeader = buildBaseHeader(context, game)
+        val metadata = GamePresentationRepository.metadata(context, game.systemId, game.title, game.fileName, docUri = game.fileUri)
+        currentCoroutineContext().ensureActive()
+        val description = formatDescription(baseHeader, metadata.optString("synopsis", ""), game)
+        val gallery = GamePresentationRepository.galleryFromMetadata(metadata)
+        return GamePresentation(description = description, galleryUrls = gallery)
+    }
+
     /**
      * Combines the existing system/developer/region header with the shared repository's synopsis.
      * Cache ownership belongs to that repository; database row IDs are not metadata identities.
@@ -43,11 +64,14 @@ object TVGameMetadataHelper {
     suspend fun fetchGameDescription(
         context: Context,
         game: Game,
+    ): String = fetchPresentation(context, game).description
+
+    internal fun formatDescription(
+        baseHeader: String,
+        rawSynopsis: String,
+        game: Game,
     ): String {
-        val baseHeader = buildBaseHeader(context, game)
-        val metadata = GamePresentationRepository.metadata(context, game.systemId, game.title, game.fileName, docUri = game.fileUri)
-        currentCoroutineContext().ensureActive()
-        val extract = metadata.optString("synopsis", "").trim().takeIf { it.isNotEmpty() }
+        val extract = rawSynopsis.trim().takeIf { it.isNotEmpty() }
         return when {
             extract != null && baseHeader.isNotEmpty() -> "$baseHeader\n$extract"
             extract != null -> extract

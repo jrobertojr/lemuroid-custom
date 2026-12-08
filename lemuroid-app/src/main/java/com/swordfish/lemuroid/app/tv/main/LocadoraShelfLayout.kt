@@ -75,8 +75,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
-import coil.request.ImageRequest
 import com.swordfish.lemuroid.app.mobile.shared.compose.ui.LemuroidGameImage
+import com.swordfish.lemuroid.app.shared.covers.CoverUtils
 import com.swordfish.lemuroid.app.shared.games.GroupedGameEntry
 import com.swordfish.lemuroid.lib.library.db.entity.Game
 
@@ -429,20 +429,12 @@ private fun LocadoraLeftDetailsStage(
                     }
 
                 var mediaFailed by remember(activeScreenshotUrl) { mutableStateOf(false) }
-                Crossfade(
-                    targetState = activeScreenshotUrl to game?.id,
-                    animationSpec = tween(durationMillis = motion.mediaMillis),
-                    label = "locadoraScreenshotCrossfade",
-                    modifier = Modifier.fillMaxSize(),
-                ) { (url, _) ->
+                val renderStage: @Composable (Pair<String?, Int?>) -> Unit = { (url, _) ->
                     when {
                         !url.isNullOrBlank() && !mediaFailed -> {
                             val imageRequest =
-                                remember(context, url) {
-                                    ImageRequest.Builder(context)
-                                        .data(url)
-                                        .crossfade(false)
-                                        .build()
+                                remember(context, url, game?.systemId, game?.fileName) {
+                                    CoverUtils.buildHeroMediaRequest(context, url, game)
                                 }
                             AsyncImage(
                                 model = imageRequest,
@@ -472,6 +464,7 @@ private fun LocadoraLeftDetailsStage(
                             ) {
                                 LemuroidGameImage(
                                     game = game,
+                                    isHero = true,
                                     contentScale = ContentScale.Fit,
                                     modifier = Modifier.fillMaxSize(),
                                 )
@@ -491,6 +484,17 @@ private fun LocadoraLeftDetailsStage(
                             }
                         }
                     }
+                }
+                val stageTarget = activeScreenshotUrl to game?.id
+                if (motion.mediaMillis > 0) {
+                    Crossfade(
+                        targetState = stageTarget,
+                        animationSpec = tween(durationMillis = motion.mediaMillis),
+                        label = "locadoraScreenshotCrossfade",
+                        modifier = Modifier.fillMaxSize(),
+                    ) { target -> renderStage(target) }
+                } else {
+                    renderStage(stageTarget)
                 }
 
                 // Bottom gradient + slideshow dots
@@ -1230,10 +1234,10 @@ private fun SelectedPullOut3DBoxOverlay(
         )
     }
 
-    val p = pullProgress.value
-    val rotationYDeg = -80f * (1f - p) + (-10f) * p
-    val scaleVal = 0.66f + 0.34f * p
-    val slideOffsetPx = with(density) { (44.dp * (1f - p)).toPx() }
+    val maxSlidePx = with(density) { 44.dp.toPx() }
+    val baseShadowPx = with(density) { 10.dp.toPx() }
+    val deltaShadowPx = with(density) { 16.dp.toPx() }
+    val boxShadowShape = remember { RoundedCornerShape(10.dp) }
 
     BoxWithConstraints(
         modifier =
@@ -1260,23 +1264,23 @@ private fun SelectedPullOut3DBoxOverlay(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            // 3D Turned Authentic Console Game Box
+            // 3D Turned Authentic Console Game Box (read progress in graphicsLayer to avoid per-frame recomposition)
             Box(
                 modifier =
                     Modifier
                         .graphicsLayer {
-                            translationX = slideOffsetPx
+                            val p = pullProgress.value
+                            translationX = maxSlidePx * (1f - p)
+                            val scaleVal = 0.66f + 0.34f * p
                             scaleX = scaleVal
                             scaleY = scaleVal
-                            rotationY = rotationYDeg
+                            rotationY = -80f * (1f - p) + (-10f) * p
                             cameraDistance = 14f * density.density
+                            shadowElevation = baseShadowPx + deltaShadowPx * p
+                            shape = boxShadowShape
+                            ambientShadowColor = Color.Black
+                            spotShadowColor = Color.Black
                         }
-                        .shadow(
-                            elevation = (10f + 16f * p).dp,
-                            shape = RoundedCornerShape(10.dp),
-                            ambientColor = Color.Black,
-                            spotColor = Color.Black,
-                        )
                         .focusProperties { canFocus = false }
                         .clickable(onClick = onConfirm),
             ) {
@@ -1296,7 +1300,7 @@ private fun SelectedPullOut3DBoxOverlay(
                 shadowElevation = 8.dp,
                 modifier =
                     Modifier
-                        .graphicsLayer { alpha = p }
+                        .graphicsLayer { alpha = pullProgress.value }
                         .focusProperties { canFocus = false }
                         .clickable(onClick = onConfirm),
             ) {
@@ -1433,6 +1437,7 @@ private fun AuthenticFrontGameBox3D(
 
                     LemuroidGameImage(
                         game = entry.shelfGame,
+                        isHero = true,
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize(),
                     )

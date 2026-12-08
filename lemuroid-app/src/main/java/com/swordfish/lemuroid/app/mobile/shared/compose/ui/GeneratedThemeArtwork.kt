@@ -13,7 +13,9 @@ import androidx.compose.ui.platform.LocalContext
 import coil.compose.AsyncImage
 import coil.compose.rememberAsyncImagePainter
 import coil.request.ImageRequest
+import coil.size.Precision
 import com.swordfish.lemuroid.R
+import com.swordfish.lemuroid.app.shared.covers.CoverUtils
 
 /** Stable keys stay independent from the original, generated artwork bundled with each theme. */
 @DrawableRes
@@ -30,15 +32,19 @@ fun FrontendTheme.artworkResource(): Int =
         FrontendTheme.THREE_D -> R.drawable.theme_art_showcase
     }
 
-/** Static, decoded asynchronously via Coil; no slideshow or per-frame bitmap work. */
+/** Static, decoded asynchronously via Coil at a bounded resolution; no per-frame bitmap work. */
 @Composable
 fun Modifier.themeArtwork(theme: FrontendTheme): Modifier {
     val context = LocalContext.current
     val resId = theme.artworkResource()
     val request =
         remember(context, resId) {
+            val (maxW, maxH) = CoverUtils.backdropMaxDimensionsPx(context)
             ImageRequest.Builder(context)
                 .data(resId)
+                .size(maxW, maxH)
+                .precision(Precision.INEXACT)
+                .allowRgb565(true)
                 .allowHardware(true)
                 .crossfade(false)
                 .build()
@@ -61,8 +67,12 @@ fun GeneratedThemeBackdrop(
     val resId = theme.artworkResource()
     val request =
         remember(context, resId) {
+            val (maxW, maxH) = CoverUtils.backdropMaxDimensionsPx(context)
             ImageRequest.Builder(context)
                 .data(resId)
+                .size(maxW, maxH)
+                .precision(Precision.INEXACT)
+                .allowRgb565(true)
                 .allowHardware(true)
                 .crossfade(false)
                 .build()

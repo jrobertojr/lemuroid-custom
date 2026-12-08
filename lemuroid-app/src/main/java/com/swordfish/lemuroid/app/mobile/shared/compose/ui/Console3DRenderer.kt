@@ -1956,9 +1956,12 @@ internal fun createPixelArtAtlasTexture(
     assetPath: String = "textures/pixel_atlas_v2.png",
 ): Int {
     val atlas = context?.let {
-        runCatching { it.assets.open(assetPath).use { stream ->
-            BitmapFactory.decodeStream(stream)
-        } }.getOrNull()
+        runCatching {
+            val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 }
+            it.assets.open(assetPath).use { stream ->
+                BitmapFactory.decodeStream(stream, null, opts)
+            }
+        }.getOrNull()
     }
     if (atlas != null) {
         val ids = IntArray(1)
@@ -2080,7 +2083,10 @@ internal fun createPixelArtAtlasTexture(
         }
     }
 
-    val bmp = Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
+    val bmp =
+        runCatching {
+            Bitmap.createBitmap(pixels, w, h, Bitmap.Config.RGB_565)
+        }.getOrNull() ?: return 0
     val texIds = IntArray(1)
     GLES20.glGenTextures(1, texIds, 0)
     GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texIds[0])

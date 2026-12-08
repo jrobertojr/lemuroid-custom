@@ -74,8 +74,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import coil.request.ImageRequest
 import com.swordfish.lemuroid.app.mobile.shared.compose.ui.LemuroidGameImage
+import com.swordfish.lemuroid.app.shared.covers.CoverUtils
 import com.swordfish.lemuroid.app.shared.games.GroupedGameEntry
 import com.swordfish.lemuroid.lib.library.db.entity.Game
 import java.util.Locale
@@ -752,22 +752,14 @@ private fun NetflixHeroBillboard(
                 .fillMaxWidth()
                 .background(NetflixBg),
     ) {
-        // Full-bleed widescreen artwork on the right/full canvas with smooth Crossfade
-        Crossfade(
-            targetState = heroMediaKey,
-            animationSpec = tween(durationMillis = motion.mediaMillis),
-            modifier = Modifier.fillMaxSize(),
-            label = "netflix_hero_crossfade",
-        ) { (mediaGame, mediaUrl) ->
+        // Full-bleed widescreen artwork on the right/full canvas
+        val renderHeroMedia: @Composable (Pair<Game, String?>) -> Unit = { (mediaGame, mediaUrl) ->
             var mediaFailed by remember(mediaUrl) { mutableStateOf(false) }
             if (mediaUrl != null && !mediaFailed) {
                 val context = LocalContext.current
                 val imageRequest =
-                    remember(context, mediaUrl) {
-                        ImageRequest.Builder(context)
-                            .data(mediaUrl)
-                            .crossfade(false)
-                            .build()
+                    remember(context, mediaUrl, mediaGame.systemId, mediaGame.fileName) {
+                        CoverUtils.buildHeroMediaRequest(context, mediaUrl, mediaGame)
                     }
                 AsyncImage(
                     model = imageRequest,
@@ -789,10 +781,21 @@ private fun NetflixHeroBillboard(
                         game = mediaGame,
                         contentScale = ContentScale.Fit,
                         preserveAspect = true,
+                        isHero = true,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
             }
+        }
+        if (motion.mediaMillis > 0) {
+            Crossfade(
+                targetState = heroMediaKey,
+                animationSpec = tween(durationMillis = motion.mediaMillis),
+                modifier = Modifier.fillMaxSize(),
+                label = "netflix_hero_crossfade",
+            ) { target -> renderHeroMedia(target) }
+        } else {
+            renderHeroMedia(heroMediaKey)
         }
 
         // Cinematic left-to-right scrim

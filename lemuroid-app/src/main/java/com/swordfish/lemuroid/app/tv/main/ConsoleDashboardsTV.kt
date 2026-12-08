@@ -54,6 +54,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -62,12 +63,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import coil.request.ImageRequest
 import com.swordfish.lemuroid.app.mobile.shared.compose.ui.GamepadButtonIcon
 import com.swordfish.lemuroid.app.mobile.shared.compose.ui.GamepadGlyph
 import com.swordfish.lemuroid.app.mobile.shared.compose.ui.GamepadHintBar
 import com.swordfish.lemuroid.app.mobile.shared.compose.ui.GamepadHintPill
 import com.swordfish.lemuroid.app.mobile.shared.compose.ui.LemuroidGameImage
+import com.swordfish.lemuroid.app.shared.covers.CoverUtils
 import com.swordfish.lemuroid.app.shared.games.GroupedGameEntry
 import com.swordfish.lemuroid.lib.library.db.entity.Game
 import java.util.Locale
@@ -217,19 +218,11 @@ private fun DashboardScreenshotMedia(
         contentAlignment = Alignment.Center,
     ) {
         if (screenshotUrl != null) {
-            Crossfade(
-                targetState = screenshotUrl,
-                animationSpec = tween(durationMillis = motion.mediaMillis),
-                label = "dashboardScreenshotCrossfade",
-                modifier = Modifier.fillMaxSize(),
-            ) { url ->
-                val context = LocalContext.current
+            val context = LocalContext.current
+            val renderShot: @Composable (String) -> Unit = { url ->
                 val imageRequest =
-                    remember(context, url) {
-                        ImageRequest.Builder(context)
-                            .data(url)
-                            .crossfade(false)
-                            .build()
+                    remember(context, url, game?.systemId, game?.fileName) {
+                        CoverUtils.buildHeroMediaRequest(context, url, game)
                     }
                 AsyncImage(
                     model = imageRequest,
@@ -238,11 +231,22 @@ private fun DashboardScreenshotMedia(
                     modifier = Modifier.fillMaxSize(),
                 )
             }
+            if (motion.mediaMillis > 0) {
+                Crossfade(
+                    targetState = screenshotUrl,
+                    animationSpec = tween(durationMillis = motion.mediaMillis),
+                    label = "dashboardScreenshotCrossfade",
+                    modifier = Modifier.fillMaxSize(),
+                ) { url -> renderShot(url) }
+            } else {
+                renderShot(screenshotUrl)
+            }
         } else if (game != null) {
             LemuroidGameImage(
                 game = game,
                 contentScale = ContentScale.Fit,
                 preserveAspect = true,
+                isHero = true,
                 modifier = Modifier.fillMaxSize().padding(10.dp),
             )
         }
@@ -661,7 +665,7 @@ private fun NintendoSwitchDashboard(
         }
     }
 
-    val pulseAlpha by rememberFrontendLoop(initialValue = 0.85f, targetValue = 1f, durationMillis = 1400, reverse = true)
+    val pulseAlphaState = rememberFrontendLoop(initialValue = 0.85f, targetValue = 1f, durationMillis = 1400, reverse = true)
 
     Column(
         modifier =
@@ -839,12 +843,16 @@ private fun NintendoSwitchDashboard(
                                 .aspectRatio(1f)
                                 .clip(tileShape)
                                 .background(Color(0xFF14171C))
-                                .border(
-                                    width = if (isSel) 3.5.dp else 1.dp,
-                                    color =
-                                        if (isSel) Color(0xFF00E5FF).copy(alpha = pulseAlpha)
-                                        else Color(0xFF3B414D),
-                                    shape = tileShape,
+                                .then(
+                                    if (!isSel) {
+                                        Modifier.border(
+                                            width = 1.dp,
+                                            color = Color(0xFF3B414D),
+                                            shape = tileShape,
+                                        )
+                                    } else {
+                                        Modifier
+                                    },
                                 )
                                 .clickable {
                                     if (isSel) onConfirmGame(entry) else onSelectIndex(idx)
@@ -855,6 +863,19 @@ private fun NintendoSwitchDashboard(
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),
                         )
+                        if (isSel) {
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .matchParentSize()
+                                        .graphicsLayer { alpha = pulseAlphaState.value }
+                                        .border(
+                                            width = 3.5.dp,
+                                            color = Color(0xFF00E5FF),
+                                            shape = tileShape,
+                                        ),
+                            )
+                        }
                     }
                 }
             }

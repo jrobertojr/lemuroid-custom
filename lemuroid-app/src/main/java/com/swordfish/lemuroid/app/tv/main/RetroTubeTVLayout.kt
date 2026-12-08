@@ -69,12 +69,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import coil.request.ImageRequest
 import com.swordfish.lemuroid.app.mobile.shared.compose.ui.Game3DObject
 import com.swordfish.lemuroid.app.mobile.shared.compose.ui.GamepadGlyph
 import com.swordfish.lemuroid.app.mobile.shared.compose.ui.GamepadHintPill
 import com.swordfish.lemuroid.app.mobile.shared.compose.ui.LemuroidGameImage
 import com.swordfish.lemuroid.app.mobile.shared.compose.ui.RetroCrtTv3DView
+import com.swordfish.lemuroid.app.shared.covers.CoverUtils
 import com.swordfish.lemuroid.app.shared.games.GroupedGameEntry
 import com.swordfish.lemuroid.lib.library.db.entity.Game
 import java.util.Locale
@@ -378,21 +378,13 @@ private fun RetroCrtTubeTV(
                     .border(2.dp, Color(0xFF14181F), RoundedCornerShape(14.dp))
                     .clickable(onClick = onScreenClick),
         ) {
-            Crossfade(
-                targetState = screenMediaKey,
-                animationSpec = tween(durationMillis = motion.mediaMillis),
-                label = "crt_3d_screen_media",
-                modifier = Modifier.fillMaxSize(),
-            ) { (mediaGame, mediaUrl) ->
+            val renderCrtMedia: @Composable (Pair<Game, String?>) -> Unit = { (mediaGame, mediaUrl) ->
                 var mediaFailed by remember(mediaUrl) { mutableStateOf(false) }
                 if (mediaUrl != null && !mediaFailed) {
                     val context = LocalContext.current
                     val imageRequest =
-                        remember(context, mediaUrl) {
-                            ImageRequest.Builder(context)
-                                .data(mediaUrl)
-                                .crossfade(false)
-                                .build()
+                        remember(context, mediaUrl, mediaGame.systemId, mediaGame.fileName) {
+                            CoverUtils.buildHeroMediaRequest(context, mediaUrl, mediaGame)
                         }
                     AsyncImage(
                         model = imageRequest,
@@ -406,12 +398,23 @@ private fun RetroCrtTubeTV(
                         game = mediaGame,
                         contentScale = ContentScale.Fit,
                         preserveAspect = true,
+                        isHero = true,
                         modifier =
                             Modifier
                                 .fillMaxSize()
                                 .padding(8.dp),
                     )
                 }
+            }
+            if (motion.mediaMillis > 0) {
+                Crossfade(
+                    targetState = screenMediaKey,
+                    animationSpec = tween(durationMillis = motion.mediaMillis),
+                    label = "crt_3d_screen_media",
+                    modifier = Modifier.fillMaxSize(),
+                ) { target -> renderCrtMedia(target) }
+            } else {
+                renderCrtMedia(screenMediaKey)
             }
 
             // Authentic CRT scanlines + phosphor glass curvature vignette

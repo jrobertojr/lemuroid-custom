@@ -5,15 +5,13 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import coil.size.Precision
 import com.google.accompanist.drawablepainter.rememberDrawablePainter
 import com.swordfish.lemuroid.app.shared.covers.CoverFallbackInterceptor
 import com.swordfish.lemuroid.app.shared.covers.CoverUtils
@@ -25,6 +23,8 @@ fun LemuroidGameImage(
     game: Game,
     contentScale: ContentScale = ContentScale.Crop,
     preserveAspect: Boolean = false,
+    isHero: Boolean = false,
+    maxSizePx: Int? = null,
 ) {
     val fallbackDrawable =
         remember(game.id, game.title, game.systemId) {
@@ -32,22 +32,7 @@ fun LemuroidGameImage(
         }
 
     val fallbackPainter = rememberDrawablePainter(drawable = fallbackDrawable)
-
-    val baseUrl = game.displayCoverUrl()
-    val candidates =
-        remember(baseUrl) {
-            if (baseUrl != null && baseUrl.contains("/Named_Boxarts/")) {
-                listOf(
-                    baseUrl,
-                    baseUrl.replace("/Named_Boxarts/", "/Named_Titles/"),
-                    baseUrl.replace("/Named_Boxarts/", "/Named_Snaps/"),
-                )
-            } else {
-                listOfNotNull(baseUrl)
-            }
-        }
-    var attemptIndex by remember(baseUrl) { mutableIntStateOf(0) }
-    val currentUrl = candidates.getOrNull(attemptIndex)
+    val coverUrl = game.displayCoverUrl()
 
     val imageModifier =
         if (preserveAspect) {
@@ -59,12 +44,22 @@ fun LemuroidGameImage(
         }
 
     val context = LocalContext.current
+    val resolvedMaxPx =
+        remember(context, isHero, maxSizePx) {
+            maxSizePx ?: if (isHero) CoverUtils.heroMediaMaxDimensionPx(context) else CoverUtils.coverCardMaxDimensionPx(context)
+        }
+    val scope = if (isHero) CoverFallbackInterceptor.SCOPE_HERO else CoverFallbackInterceptor.SCOPE_GRID
+    // CoverFallbackInterceptor already resolves exact mirror, index, title/snap, and optional enrichment once.
     val imageRequest =
-        remember(context, currentUrl, game.fileName) {
+        remember(context, coverUrl, game.systemId, game.fileName, resolvedMaxPx, scope) {
             ImageRequest.Builder(context)
-                .data(currentUrl)
+                .data(coverUrl)
+                .size(resolvedMaxPx, resolvedMaxPx)
+                .precision(Precision.INEXACT)
+                .allowRgb565(true)
                 .setHeader(CoverFallbackInterceptor.HEADER_GAME_SYSTEM, game.systemId)
-            .setHeader(CoverFallbackInterceptor.HEADER_GAME_FILENAME, Uri.encode(game.fileName))
+                .setHeader(CoverFallbackInterceptor.HEADER_GAME_FILENAME, Uri.encode(game.fileName))
+                .setHeader(CoverFallbackInterceptor.HEADER_MEDIA_SCOPE, scope)
                 .build()
         }
 
@@ -74,11 +69,6 @@ fun LemuroidGameImage(
         modifier = imageModifier,
         fallback = fallbackPainter,
         error = fallbackPainter,
-        onError = {
-            if (attemptIndex < candidates.lastIndex) {
-                attemptIndex++
-            }
-        },
         contentScale = contentScale,
     )
 }

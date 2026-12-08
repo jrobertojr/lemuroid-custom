@@ -130,6 +130,7 @@ data class MultiplayerSessionConfig(
     val romShareToken: String = "",
     val supportsSavestateSync: Boolean = true,
     val enablePpssppBuiltinServer: Boolean = false,
+    val kailleraHandoffToken: String = "",
     val sessionCoreVariables: HashMap<String, String> = hashMapOf(),
 ) : Serializable {
     companion object {
@@ -327,9 +328,9 @@ class LockstepFrameSyncEngine(
             pingMs: Int?,
             isLan: Boolean,
         ): Int {
-            if (pingMs == null) return if (isLan) 1 else 2
+            // Minimum 2 frames (33ms) absorbs Wi-Fi jitter cleanly without starving frame 1 on LAN.
+            if (pingMs == null) return 2
             return when {
-                pingMs < 22 -> 1
                 pingMs <= 48 -> 2
                 pingMs <= 82 -> 3
                 pingMs <= 125 -> 4

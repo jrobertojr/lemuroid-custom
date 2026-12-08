@@ -51,6 +51,7 @@ import androidx.core.graphics.drawable.toBitmap
 import coil.imageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
+import coil.size.Precision
 import com.swordfish.lemuroid.R
 import com.swordfish.lemuroid.app.shared.covers.CoverFallbackInterceptor
 import com.swordfish.lemuroid.app.shared.covers.CoverUtils
@@ -163,7 +164,8 @@ private fun OpenGLHardwareShowcase(
 ) {
     val context = LocalContext.current
     val profile = rememberFrontend3DProfile()
-    val coverSize = if (profile.isPerformance) 256 else 512
+    val constrainedDevice = remember(context) { CoverUtils.isConstrainedMemoryDevice(context) }
+    val coverSize = if (profile.isPerformance || constrainedDevice) 256 else 512
 
     // Single reusable renderer & GLSurfaceView — never keyed by game.id so EGL context is never recreated.
     val renderer =
@@ -183,7 +185,7 @@ private fun OpenGLHardwareShowcase(
 
     LaunchedEffect(game.fileUri, game.displayCoverUrl(), coverSize) {
         // Keep the current object and cover until navigation settles and its replacement is ready.
-        delay(140L)
+        delay(220L)
         withContext(Dispatchers.IO) {
             val loaded = loadCoverBitmapForGL(context = context, game = game, targetSize = coverSize)
             try {
@@ -267,33 +269,25 @@ private suspend fun loadCoverBitmapForGL(
     game: Game,
     targetSize: Int,
 ): LoadedCoverBitmap? {
-    val baseUrl = game.displayCoverUrl()
-    val candidates =
-        if (baseUrl != null && baseUrl.contains("/Named_Boxarts/")) {
-            listOf(
-                baseUrl,
-                baseUrl.replace("/Named_Boxarts/", "/Named_Titles/"),
-                baseUrl.replace("/Named_Boxarts/", "/Named_Snaps/"),
-            )
-        } else {
-            listOfNotNull(baseUrl)
-        }
-
+    val coverUrl = game.displayCoverUrl()
     val encodedFileName = Uri.encode(game.fileName)
-    for (url in candidates) {
+    if (!coverUrl.isNullOrBlank()) {
         val request =
             ImageRequest.Builder(context)
-                .data(url)
+                .data(coverUrl)
                 .allowHardware(false)
+                .allowRgb565(true)
+                .precision(Precision.INEXACT)
                 .size(targetSize, targetSize)
                 .setHeader(CoverFallbackInterceptor.HEADER_GAME_SYSTEM, game.systemId)
-            .setHeader(CoverFallbackInterceptor.HEADER_GAME_FILENAME, encodedFileName)
+                .setHeader(CoverFallbackInterceptor.HEADER_GAME_FILENAME, encodedFileName)
+                .setHeader(CoverFallbackInterceptor.HEADER_MEDIA_SCOPE, CoverFallbackInterceptor.SCOPE_HERO)
                 .build()
         val result = try {
             context.imageLoader.execute(request)
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             null
         }
         if (result is SuccessResult) {
@@ -303,7 +297,7 @@ private suspend fun loadCoverBitmapForGL(
                 return LoadedCoverBitmap(bitmap = cachedBmp, recycleAfterCopy = false)
             }
             val renderedBmp =
-                runCatching { drawable.toBitmap(targetSize, targetSize, Bitmap.Config.ARGB_8888) }.getOrNull()
+                runCatching { drawable.toBitmap(targetSize, targetSize, Bitmap.Config.RGB_565) }.getOrNull()
             if (renderedBmp != null && !renderedBmp.isRecycled) {
                 return LoadedCoverBitmap(bitmap = renderedBmp, recycleAfterCopy = true)
             }
@@ -312,7 +306,7 @@ private suspend fun loadCoverBitmapForGL(
 
     val fallbackBmp =
         runCatching {
-            CoverUtils.getFallbackDrawable(game).toBitmap(targetSize, targetSize, Bitmap.Config.ARGB_8888)
+            CoverUtils.getFallbackDrawable(game).toBitmap(targetSize, targetSize, Bitmap.Config.RGB_565)
         }.getOrNull()
     return if (fallbackBmp != null && !fallbackBmp.isRecycled) {
         LoadedCoverBitmap(bitmap = fallbackBmp, recycleAfterCopy = true)

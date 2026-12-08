@@ -73,8 +73,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import coil.request.ImageRequest
 import com.swordfish.lemuroid.app.mobile.shared.compose.ui.LemuroidGameImage
+import com.swordfish.lemuroid.app.shared.covers.CoverUtils
 import com.swordfish.lemuroid.app.shared.games.GroupedGameEntry
 import com.swordfish.lemuroid.lib.library.db.entity.Game
 
@@ -234,7 +234,7 @@ private fun ThrashVinylShowcase(
     val motion = LocalFrontendMotion.current
     val context = LocalContext.current
     val game = entry?.metalGame
-    val vinylAngle by rememberFrontendLoop(durationMillis = 4800)
+    val vinylAngleState = rememberFrontendLoop(durationMillis = 4800)
 
     Surface(
         modifier = modifier,
@@ -272,7 +272,7 @@ private fun ThrashVinylShowcase(
                             Modifier
                                 .align(Alignment.CenterEnd)
                                 .size(134.dp)
-                                .graphicsLayer { rotationZ = vinylAngle }
+                                .graphicsLayer { rotationZ = vinylAngleState.value }
                                 .drawWithCache {
                                     val r = size.minDimension / 2f
                                     val c = Offset(size.width / 2f, size.height / 2f)
@@ -360,17 +360,10 @@ private fun ThrashVinylShowcase(
                         }
                     var mediaFailed by remember(activeUrl) { mutableStateOf(false) }
                     if (activeUrl != null && !mediaFailed) {
-                        Crossfade(
-                            targetState = activeUrl,
-                            animationSpec = tween(motion.mediaMillis),
-                            label = "metal_snap",
-                        ) { url ->
+                        val renderScreenshot: @Composable (String) -> Unit = { url ->
                             val imageRequest =
-                                remember(context, url) {
-                                    ImageRequest.Builder(context)
-                                        .data(url)
-                                        .crossfade(false)
-                                        .build()
+                                remember(context, url, game?.systemId, game?.fileName) {
+                                    CoverUtils.buildHeroMediaRequest(context, url, game)
                                 }
                             AsyncImage(
                                 model = imageRequest,
@@ -380,9 +373,19 @@ private fun ThrashVinylShowcase(
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }
+                        if (motion.mediaMillis > 0) {
+                            Crossfade(
+                                targetState = activeUrl,
+                                animationSpec = tween(motion.mediaMillis),
+                                label = "metal_snap",
+                            ) { url -> renderScreenshot(url) }
+                        } else {
+                            renderScreenshot(activeUrl)
+                        }
                     } else if (game != null) {
                         LemuroidGameImage(
                             game = game,
+                            isHero = true,
                             contentScale = ContentScale.Fit,
                             modifier = Modifier.fillMaxSize(),
                         )

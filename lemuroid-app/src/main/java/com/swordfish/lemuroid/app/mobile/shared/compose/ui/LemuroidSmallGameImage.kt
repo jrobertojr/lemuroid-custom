@@ -7,16 +7,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import coil.size.Precision
 import com.google.accompanist.drawablepainter.rememberDrawablePainter
 import com.swordfish.lemuroid.app.shared.covers.CoverFallbackInterceptor
 import com.swordfish.lemuroid.app.shared.covers.CoverUtils
@@ -33,30 +31,20 @@ fun LemuroidSmallGameImage(
         }
 
     val fallbackPainter = rememberDrawablePainter(fallbackDrawable)
-
-    val baseUrl = game.displayCoverUrl()
-    val candidates =
-        remember(baseUrl) {
-            if (baseUrl != null && baseUrl.contains("/Named_Boxarts/")) {
-                listOf(
-                    baseUrl,
-                    baseUrl.replace("/Named_Boxarts/", "/Named_Titles/"),
-                    baseUrl.replace("/Named_Boxarts/", "/Named_Snaps/"),
-                )
-            } else {
-                listOfNotNull(baseUrl)
-            }
-        }
-    var attemptIndex by remember(baseUrl) { mutableIntStateOf(0) }
-    val currentUrl = candidates.getOrNull(attemptIndex)
+    val coverUrl = game.displayCoverUrl()
 
     val context = LocalContext.current
+    val maxPx = remember(context) { CoverUtils.smallCoverMaxDimensionPx(context) }
     val imageRequest =
-        remember(context, currentUrl, game.fileName) {
+        remember(context, coverUrl, game.systemId, game.fileName, maxPx) {
             ImageRequest.Builder(context)
-                .data(currentUrl)
+                .data(coverUrl)
+                .size(maxPx, maxPx)
+                .precision(Precision.INEXACT)
+                .allowRgb565(true)
                 .setHeader(CoverFallbackInterceptor.HEADER_GAME_SYSTEM, game.systemId)
-            .setHeader(CoverFallbackInterceptor.HEADER_GAME_FILENAME, Uri.encode(game.fileName))
+                .setHeader(CoverFallbackInterceptor.HEADER_GAME_FILENAME, Uri.encode(game.fileName))
+                .setHeader(CoverFallbackInterceptor.HEADER_MEDIA_SCOPE, CoverFallbackInterceptor.SCOPE_GRID)
                 .build()
         }
 
@@ -70,11 +58,6 @@ fun LemuroidSmallGameImage(
                 .background(MaterialTheme.colorScheme.surfaceColorAtElevation(2.dp)),
         fallback = fallbackPainter,
         error = fallbackPainter,
-        onError = {
-            if (attemptIndex < candidates.lastIndex) {
-                attemptIndex++
-            }
-        },
         contentScale = ContentScale.Crop,
     )
 }

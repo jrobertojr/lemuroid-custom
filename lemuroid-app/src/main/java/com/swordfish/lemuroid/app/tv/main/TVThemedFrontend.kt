@@ -98,13 +98,13 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.flowWithLifecycle
 import coil.compose.AsyncImage
-import coil.request.ImageRequest
 import com.swordfish.lemuroid.app.mobile.shared.compose.ui.Game3DObject
 import com.swordfish.lemuroid.app.mobile.shared.compose.ui.LemuroidGameImage
 import com.swordfish.lemuroid.app.mobile.shared.compose.ui.LocalFrontendTheme
 import com.swordfish.lemuroid.app.mobile.shared.compose.ui.ThemedGameGridItem
 import com.swordfish.lemuroid.app.mobile.shared.compose.ui.WoodenShelfDivider
 import com.swordfish.lemuroid.app.shared.GameInteractor
+import com.swordfish.lemuroid.app.shared.covers.CoverUtils
 import com.swordfish.lemuroid.app.shared.games.GroupedGameEntry
 import com.swordfish.lemuroid.app.shared.games.MultiDiscGrouper
 import com.swordfish.lemuroid.app.shared.ui.FrontendSoundEngine
@@ -120,7 +120,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private const val METADATA_DEBOUNCE_MS = 120L
+private const val METADATA_DEBOUNCE_MS = 280L
 private const val ARCADE_GROUP_KEY = "arcade"
 
 private val ARCADE_SYSTEM_IDS =
@@ -617,8 +617,11 @@ private fun TVThemedFrontendContent(
     LaunchedEffect(activeGame?.id, activeGame?.coverFrontUrl, activeGame?.customCoverUri) {
         val target = activeGame ?: return@LaunchedEffect
         delay(METADATA_DEBOUNCE_MS)
-        gameDescription = TVGameMetadataHelper.fetchGameDescription(context, target)
-        screenshots = com.swordfish.lemuroid.app.shared.metadata.GamePresentationRepository.gallery(context, target)
+        val presentation = TVGameMetadataHelper.fetchPresentation(context, target)
+        gameDescription = presentation.description
+        if (presentation.galleryUrls.isNotEmpty()) {
+            screenshots = presentation.galleryUrls
+        }
     }
 
     var activeMultiDiscGroup by remember { mutableStateOf<GroupedGameEntry.MultiDisc?>(null) }
@@ -1120,6 +1123,7 @@ private fun TVThemedFrontendContent(
                                     focusedGame = activeGame,
                                     versionCount = versionCount,
                                     description = gameDescription,
+                                    preloadedGalleryUrls = screenshots,
                                     entries = filteredEntries,
                                     selectedIndex = safeGameIndex,
                                     onSelectIndex = { idx ->
@@ -1203,7 +1207,8 @@ private fun TVThemedFrontendContent(
 // ---------------------------------------------------------------------------
 @Composable
 private fun TVThemeAmbientBackground(theme: FrontendTheme) {
-    if (theme == FrontendTheme.CONSOLE || theme == FrontendTheme.THREE_D) {
+    // ConsoleDashboardLayout already paints its own themed artwork; avoid double full-screen overdraw.
+    if (theme == FrontendTheme.THREE_D) {
         GeneratedThemeBackdrop(theme, Modifier.fillMaxSize())
     }
 }
@@ -1652,17 +1657,20 @@ private fun TVScreenshotSlideshow(
     accentColor: Color,
     modifier: Modifier = Modifier,
     showScanlines: Boolean = false,
+    preloadedGalleryUrls: List<String>? = null,
 ) {
     val motion = LocalFrontendMotion.current
     val context = LocalContext.current
-    var galleryUrls by remember(game?.id, game?.coverFrontUrl, game?.customCoverUri) {
+    var fetchedGalleryUrls by remember(game?.id, game?.coverFrontUrl, game?.customCoverUri) {
         mutableStateOf(game?.let { TVGameMetadataHelper.screenshotGalleryUrlsFor(it) } ?: emptyList())
     }
-    LaunchedEffect(game?.id, game?.coverFrontUrl, game?.customCoverUri) {
+    LaunchedEffect(game?.id, game?.coverFrontUrl, game?.customCoverUri, preloadedGalleryUrls != null) {
+        if (preloadedGalleryUrls != null) return@LaunchedEffect
         val target = game ?: return@LaunchedEffect
-        delay(120L)
-        galleryUrls = com.swordfish.lemuroid.app.shared.metadata.GamePresentationRepository.gallery(context, target)
+        delay(METADATA_DEBOUNCE_MS)
+        fetchedGalleryUrls = com.swordfish.lemuroid.app.shared.metadata.GamePresentationRepository.gallery(context, target)
     }
+    val galleryUrls = preloadedGalleryUrls ?: fetchedGalleryUrls
 
     var currentIndex by remember(game?.id) { mutableIntStateOf(0) }
 
@@ -1691,19 +1699,10 @@ private fun TVScreenshotSlideshow(
         contentAlignment = Alignment.Center,
     ) {
         if (activeUrl != null && !mediaFailed) {
-            Crossfade(
-                targetState = activeUrl,
-                animationSpec = tween(durationMillis = motion.mediaMillis),
-                label = "tv_slideshow_crossfade",
-                modifier = Modifier.fillMaxSize(),
-            ) { url ->
-                val context = LocalContext.current
+            val renderShot: @Composable (String) -> Unit = { url ->
                 val imageRequest =
-                    remember(context, url) {
-                        ImageRequest.Builder(context)
-                            .data(url)
-                            .crossfade(false)
-                            .build()
+                    remember(context, url, game?.systemId, game?.fileName) {
+                        CoverUtils.buildHeroMediaRequest(context, url, game)
                     }
                 AsyncImage(
                     model = imageRequest,
@@ -1716,11 +1715,22 @@ private fun TVScreenshotSlideshow(
                             .padding(8.dp),
                 )
             }
+            if (motion.mediaMillis > 0) {
+                Crossfade(
+                    targetState = activeUrl,
+                    animationSpec = tween(durationMillis = motion.mediaMillis),
+                    label = "tv_slideshow_crossfade",
+                    modifier = Modifier.fillMaxSize(),
+                ) { url -> renderShot(url) }
+            } else {
+                renderShot(activeUrl)
+            }
         } else if (game != null) {
             LemuroidGameImage(
                 game = game,
                 contentScale = ContentScale.Fit,
                 preserveAspect = true,
+                isHero = true,
                 modifier =
                     Modifier
                         .fillMaxSize()
@@ -2767,6 +2777,7 @@ private fun TVThreeDShowcaseLayout(
     focusedGame: Game,
     versionCount: Int,
     description: String,
+    preloadedGalleryUrls: List<String>,
     entries: List<GroupedGameEntry>,
     selectedIndex: Int,
     onSelectIndex: (Int) -> Unit,
@@ -2845,6 +2856,7 @@ private fun TVThreeDShowcaseLayout(
             TVScreenshotSlideshow(
                 game = focusedGame,
                 accentColor = cyan,
+                preloadedGalleryUrls = preloadedGalleryUrls,
                 modifier =
                     Modifier
                         .weight(0.54f)

@@ -47,6 +47,7 @@ import com.swordfish.lemuroid.app.shared.game.viewmodel.GameViewModelSideEffects
 import com.swordfish.lemuroid.app.shared.game.viewmodel.GameViewModelTouchControls
 import com.swordfish.lemuroid.app.shared.hub.HubConfigManager
 import com.swordfish.lemuroid.app.shared.hub.KailleraNetplaySession
+import com.swordfish.lemuroid.app.shared.hub.KailleraSessionHandoff
 import com.swordfish.lemuroid.app.shared.hub.LanDiscoveryHelper
 import com.swordfish.lemuroid.app.shared.hub.MultiplayerNetplaySession
 import com.swordfish.lemuroid.app.shared.hub.MultiplayerProtocol
@@ -327,22 +328,37 @@ abstract class BaseGameActivity : ImmersiveActivity() {
                     } else {
                         initialConfig
                     }
+                var reclaimedKailleraSession: KailleraNetplaySession? = null
                 val session: NetplaySessionHandle =
                     if (resolvedConfig.protocol == MultiplayerProtocol.KAILLERA) {
-                        KailleraNetplaySession(
-                            config = resolvedConfig,
-                            onStatusNotice = { msg -> runOnUiThread { floatingNoticeState.value = msg } },
-                            onRemoteKeyEvent = { action, keyCode, port ->
-                                if (isEmulationReady && !finishTriggered) {
-                                    baseGameScreenViewModel.retroGameView.retroGameView?.sendKeyEvent(action, keyCode, port)
-                                }
-                            },
-                            onRemoteMotionEvent = { source, x, y, port ->
-                                if (isEmulationReady && !finishTriggered) {
-                                    baseGameScreenViewModel.retroGameView.retroGameView?.sendMotionEvent(source, x, y, port)
-                                }
-                            },
-                        )
+                        val onStatus: (String) -> Unit = { msg -> runOnUiThread { floatingNoticeState.value = msg } }
+                        val onRemoteKey: (Int, Int, Int) -> Unit = { action, keyCode, port ->
+                            if (isEmulationReady && !finishTriggered) {
+                                baseGameScreenViewModel.retroGameView.retroGameView?.sendKeyEvent(action, keyCode, port)
+                            }
+                        }
+                        val onRemoteMotion: (Int, Float, Float, Int) -> Unit = { source, x, y, port ->
+                            if (isEmulationReady && !finishTriggered) {
+                                baseGameScreenViewModel.retroGameView.retroGameView?.sendMotionEvent(source, x, y, port)
+                            }
+                        }
+                        val handedOff = KailleraSessionHandoff.take(resolvedConfig.kailleraHandoffToken)
+                        if (handedOff != null) {
+                            handedOff.attachGameCallbacks(
+                                onStatusNotice = onStatus,
+                                onRemoteKeyEvent = onRemoteKey,
+                                onRemoteMotionEvent = onRemoteMotion,
+                            )
+                            reclaimedKailleraSession = handedOff
+                            handedOff
+                        } else {
+                            KailleraNetplaySession(
+                                config = resolvedConfig,
+                                onStatusNotice = onStatus,
+                                onRemoteKeyEvent = onRemoteKey,
+                                onRemoteMotionEvent = onRemoteMotion,
+                            )
+                        }
                     } else {
                         MultiplayerNetplaySession(
                             config = resolvedConfig,
@@ -398,7 +414,11 @@ abstract class BaseGameActivity : ImmersiveActivity() {
                     stateSyncCoordinator?.setActive(true)
                 }
                 if (!finishTriggered && !isFinishing && !isDestroyed) {
-                    session.start()
+                    if (reclaimedKailleraSession != null) {
+                        reclaimedKailleraSession.notifyEmulatorReady()
+                    } else {
+                        session.start()
+                    }
                     netplayFrameObserverJob?.cancel()
                     netplayFrameObserverJob =
                         lifecycleScope.launch {

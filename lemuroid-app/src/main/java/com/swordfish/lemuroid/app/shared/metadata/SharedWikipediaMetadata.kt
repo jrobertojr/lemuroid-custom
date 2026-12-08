@@ -30,6 +30,10 @@ object SharedWikipediaMetadata {
     private val cache = TimedMetadataCache<Result>(192, TimeUnit.HOURS.toMillis(6), TimeUnit.SECONDS.toMillis(30))
     private val permits = Semaphore(3)
     private val locks = Array(32) { Mutex() }
+
+    fun clearCache() {
+        cache.clear()
+    }
     private val client by lazy {
         SharedHttpClient.newBuilder().connectTimeout(4, TimeUnit.SECONDS)
             .readTimeout(5, TimeUnit.SECONDS).callTimeout(8, TimeUnit.SECONDS).build()
@@ -158,5 +162,9 @@ internal class TimedMetadataCache<T>(
     @Synchronized fun put(key: String, value: T?) {
         entries[key] = Entry(value, now() + if (value == null) missTtl else successTtl)
         while (entries.size > capacity) entries.remove(entries.keys.first())
+    }
+
+    @Synchronized fun clear() {
+        entries.clear()
     }
 }

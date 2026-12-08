@@ -69,8 +69,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import coil.request.ImageRequest
 import com.swordfish.lemuroid.app.mobile.shared.compose.ui.LemuroidGameImage
+import com.swordfish.lemuroid.app.shared.covers.CoverUtils
 import com.swordfish.lemuroid.app.shared.games.GroupedGameEntry
 import com.swordfish.lemuroid.lib.library.db.entity.Game
 
@@ -266,17 +266,10 @@ private fun SynthwavePreviewDeck(
                     }
                 var mediaFailed by remember(activeUrl) { mutableStateOf(false) }
                 if (activeUrl != null && !mediaFailed) {
-                    Crossfade(
-                        targetState = activeUrl,
-                        animationSpec = tween(motion.mediaMillis),
-                        label = "synthwave_snap",
-                    ) { url ->
+                    val renderShot: @Composable (String) -> Unit = { url ->
                         val imageRequest =
-                            remember(context, url) {
-                                ImageRequest.Builder(context)
-                                    .data(url)
-                                    .crossfade(false)
-                                    .build()
+                            remember(context, url, game?.systemId, game?.fileName) {
+                                CoverUtils.buildHeroMediaRequest(context, url, game)
                             }
                         AsyncImage(
                             model = imageRequest,
@@ -286,9 +279,19 @@ private fun SynthwavePreviewDeck(
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
+                    if (motion.mediaMillis > 0) {
+                        Crossfade(
+                            targetState = activeUrl,
+                            animationSpec = tween(motion.mediaMillis),
+                            label = "synthwave_snap",
+                        ) { url -> renderShot(url) }
+                    } else {
+                        renderShot(activeUrl)
+                    }
                 } else if (game != null) {
                     LemuroidGameImage(
                         game = game,
+                        isHero = true,
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize(),
                     )

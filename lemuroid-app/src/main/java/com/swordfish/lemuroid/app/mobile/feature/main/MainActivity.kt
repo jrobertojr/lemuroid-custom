@@ -661,6 +661,7 @@ class MainActivity : RetrogradeComponentActivity(), BusyActivity, DescriptionScr
         super.onStop()
         runCatching { applicationContext.imageLoader.memoryCache?.clear() }
         runCatching { com.swordfish.lemuroid.app.shared.covers.CoverFallbackInterceptor.clearCaches() }
+        runCatching { com.swordfish.lemuroid.app.shared.metadata.GamePresentationRepository.clearTransientCaches() }
     }
 
     override fun activity(): Activity = this

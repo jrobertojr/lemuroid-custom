@@ -1213,11 +1213,13 @@ class MultiplayerNetplaySession(
         val hasDirectLanPeer = playingVgPeers.any { it.isDirectLan }
         val delayFrames = LockstepFrameSyncEngine.computeOptimalDelayFrames(maxPeerPingMs, isLan = hasDirectLanPeer)
 
-        // Only transfer binary savestate when ALL playing peers share the exact same ABI
-        // and supportsSavestateSync is enabled (and not an explicit reset).
+        // Only transfer binary savestate between VideoGame peers when ALL playing peers share
+        // the exact same ABI/platform magic (e.g. phone arm64 <-> phone arm64).
+        // Cross-ABI pairs (e.g. phone arm64 <-> TV arm32) cleanly use Frame-0 reset (doReset = 1).
         val allSameAbiAndSupported =
             !forceReset &&
-                playingVgPeers.all { canTransferBinaryState(it.peerPlatformMagic) }
+                config.supportsSavestateSync &&
+                playingVgPeers.all { it.peerPlatformMagic == localPlatformMagic }
         val stateBytes =
             if (allSameAbiAndSupported) {
                 runCatching { onRequestSerializeState() }
@@ -1229,18 +1231,19 @@ class MultiplayerNetplaySession(
         val doReset = if (stateBytes != null) 0 else 1
         val epochId = epochCounter.incrementAndGet()
 
-        // Lock GL thread in WHEN_DIRTY before resetting so no extra unsynchronized frames step
+        // Reset core before switching GL thread to WHEN_DIRTY so LibretroDroid executes the reset cleanly.
         isVideoGameLockstepActive = false
         lockstepPendingSnapshot = null
-        runCatching { onLockstepModeChanged(true) }
         releaseAllAppliedPorts()
 
         if (stateBytes != null) {
+            runCatching { onLockstepModeChanged(true) }
             for (vgPeer in playingVgPeers) {
                 sendRawSavestateToPeer(vgPeer, stateBytes, frame = 0)
             }
         } else {
             runCatching { onRemoteReset() }
+            runCatching { onLockstepModeChanged(true) }
         }
 
         currentEpochId = epochId
@@ -1885,11 +1888,11 @@ class MultiplayerNetplaySession(
                         isVideoGameLockstepActive = false
                         lockstepPendingSnapshot = null
                         val shouldLockstep = clientIsPlaying
-                        runCatching { onLockstepModeChanged(shouldLockstep) }
                         releaseAllAppliedPorts()
                         if (doReset == 1) {
                             runCatching { onRemoteReset() }
                         }
+                        runCatching { onLockstepModeChanged(shouldLockstep) }
                         currentEpochId = epochId
                         hostFrame.set(startFrame)
                         clientSendFrame.set(startFrame + delayFrames)
@@ -2255,22 +2258,60 @@ class MultiplayerNetplaySession(
     }
 
     private fun resendRedundantLockstepUdp() {
-        val udp = udpFastSocket ?: return
         val epoch = currentEpochId
         val hasAnalogs = isAnalogSystem(config.consoleId)
         val history = lockstepEngine.getRecentHistory(localPortIndex, lastScheduledLocalFrame, VGU1_MAX_HISTORY)
         if (history.isEmpty()) return
-        val vgu1Bytes = buildVgu1Packet(epoch, myClientNum, hasAnalogs, history)
+        val udp = udpFastSocket
+        val vgu1Bytes = if (udp != null) buildVgu1Packet(epoch, myClientNum, hasAnalogs, history) else null
+        val waitedNs = System.nanoTime() - lockstepWaitSinceNs
+        val shouldResendTcpFallback = waitedNs >= 120_000_000L
+        val latestEntry = history.firstOrNull()
+        val words = if (config.isHost) hostInputWords else clientInputWords.coerceIn(1, 16)
+        val senderNum = myClientNum
         submitTx {
-            if (config.isHost) {
-                for (peer in peers.values) {
-                    val addr = peer.udpAddress ?: continue
-                    runCatching { udp.send(DatagramPacket(vgu1Bytes, vgu1Bytes.size, addr)) }
+            if (udp != null && vgu1Bytes != null) {
+                if (config.isHost) {
+                    for (peer in peers.values) {
+                        val addr = peer.udpAddress ?: continue
+                        runCatching { udp.send(DatagramPacket(vgu1Bytes, vgu1Bytes.size, addr)) }
+                    }
+                } else {
+                    val addr = udpClientTargetAddress
+                    if (addr != null) {
+                        runCatching { udp.send(DatagramPacket(vgu1Bytes, vgu1Bytes.size, addr)) }
+                    }
                 }
-            } else {
-                val addr = udpClientTargetAddress
-                if (addr != null) {
-                    runCatching { udp.send(DatagramPacket(vgu1Bytes, vgu1Bytes.size, addr)) }
+            }
+            // Safety net when UDP is blocked by router AP isolation: re-send latest frame over TCP
+            if (shouldResendTcpFallback && latestEntry != null) {
+                val (frame, inp) = latestEntry
+                if (config.isHost) {
+                    for (peer in peers.values) {
+                        writePeerPacket(peer) {
+                            writeInt(CMD_INPUT)
+                            writeInt(8 + words * 4)
+                            writeInt(frame)
+                            writeInt(0)
+                            writeInt(inp.joypadMask)
+                            if (words >= 2) writeInt(inp.analogLeftPacked)
+                            if (words >= 3) writeInt(inp.analogRightPacked)
+                        }
+                    }
+                } else {
+                    val out = clientOutputStream
+                    if (out != null) {
+                        writeClientPacket(out) {
+                            writeInt(CMD_INPUT)
+                            writeInt(8 + words * 4)
+                            writeInt(frame)
+                            writeInt(senderNum)
+                            writeInt(inp.joypadMask)
+                            if (words >= 2) writeInt(inp.analogLeftPacked)
+                            if (words >= 3) writeInt(inp.analogRightPacked)
+                            for (i in 3 until words) writeInt(0)
+                        }
+                    }
                 }
             }
         }

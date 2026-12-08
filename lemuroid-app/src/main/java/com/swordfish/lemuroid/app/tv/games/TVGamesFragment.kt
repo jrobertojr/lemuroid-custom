@@ -24,6 +24,8 @@ import com.swordfish.lemuroid.lib.library.MetaSystemID
 import com.swordfish.lemuroid.lib.library.db.RetrogradeDatabase
 import com.swordfish.lemuroid.lib.library.db.entity.Game
 import dagger.android.support.AndroidSupportInjection
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 class TVGamesFragment : VerticalGridSupportFragment() {
@@ -58,7 +60,7 @@ class TVGamesFragment : VerticalGridSupportFragment() {
 
         launchOnState(Lifecycle.State.RESUMED) {
             gamesViewModel.games.collect { rawGames ->
-                val grouped = MultiDiscGrouper.group(rawGames)
+                val grouped = withContext(Dispatchers.Default) { MultiDiscGrouper.group(rawGames) }
                 multiDiscMap.clear()
                 val displayGames =
                     grouped.map { entry ->
