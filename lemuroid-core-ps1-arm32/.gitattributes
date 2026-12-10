@@ -1,2 +1,4 @@
-*.so binary
-*.patch text eol=lf
+# Preserve pinned patches and upstream notices byte-for-byte.
+patches/** -text -whitespace
+src/main/assets/core-licenses/** -text -whitespace
+src/main/jniLibs/** binary
