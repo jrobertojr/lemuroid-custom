@@ -95,6 +95,7 @@ class CoreUpdaterImpl(
     ): Int? {
         val modulesToInstall =
             coreIDs
+                .filter { it != CoreID.PS1_ARM32_EXPERIMENTAL }
                 .map { computePlayModuleName(it) }
                 .filter { it !in installManager.installedModules }
 

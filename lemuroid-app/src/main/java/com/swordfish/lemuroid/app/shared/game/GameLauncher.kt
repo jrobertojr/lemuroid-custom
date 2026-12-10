@@ -65,6 +65,21 @@ class GameLauncher(
                     } else {
                         coresSelection.getCoreConfigForGame(game)
                     }
+                val experimental = coreConfig.coreID == com.swordfish.lemuroid.lib.library.CoreID.PS1_ARM32_EXPERIMENTAL
+                val unavailableReason = when {
+                    experimental && stagedMp != null -> "O núcleo PS1 ARM32 — Experimental ainda não oferece multiplayer validado. Selecione manualmente um núcleo compatível."
+                    !com.swordfish.lemuroid.lib.library.CoreCompatibility.supports(coreConfig) -> if (experimental) {
+                        "Este núcleo está indisponível neste processo. PS1 ARM32 — Experimental requer um aplicativo ARM de 32 bits. Sua escolha foi preservada."
+                    } else "Este núcleo está indisponível na arquitetura deste processo. Sua escolha foi preservada."
+                    else -> null
+                }
+                if (unavailableReason != null) {
+                    clearPendingMultiplayerSession(multiplayerSessionToken)
+                    onPreparationFailed()
+                    android.app.AlertDialog.Builder(activity).setTitle("Núcleo indisponível")
+                        .setMessage(unavailableReason).setPositiveButton(android.R.string.ok, null).show()
+                    return@launch
+                }
                 val launchMpConfig =
                     stagedMp?.second?.let { mpConfig ->
                         val supportsSync = MultiplayerCoreResolver.supportsNetplaySavestateSync(coreConfig)

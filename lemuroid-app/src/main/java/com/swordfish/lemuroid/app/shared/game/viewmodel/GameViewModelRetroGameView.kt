@@ -284,6 +284,8 @@ class GameViewModelRetroGameView(
                 if (systemCoreConfig.coreID == CoreID.NOODS) {
                     // NooDS also writes a native .sav file. Keep it separate from other cores.
                     java.io.File(gameData.savesDirectory, "noods").apply { mkdirs() }.absolutePath
+                } else if (systemCoreConfig.coreID == CoreID.PS1_ARM32_EXPERIMENTAL) {
+                    java.io.File(gameData.savesDirectory, "ps1_arm32_experimental").apply { mkdirs() }.absolutePath
                 } else if (systemCoreConfig.coreID == CoreID.DUCKSTATION) {
                     java.io.File(gameData.savesDirectory, "duckstation").apply { mkdirs() }.absolutePath
                 } else {

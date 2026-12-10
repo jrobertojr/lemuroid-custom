@@ -57,6 +57,7 @@ object PsxN64CoreConfigs {
     }
 
     fun profileOptions(profile: PerformanceProfile, core: CoreID): List<CoreVariable>? = when (core) {
+        CoreID.PS1_ARM32_EXPERIMENTAL -> Ps1Arm32CoreConfig.profileOptions(profile)
         CoreID.DUCKSTATION -> listOf(
             CoreVariable("duckstation_CPU.ExecutionMode", "Recompiler"),
             CoreVariable("duckstation_GPU.Renderer", "Software"),

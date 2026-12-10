@@ -9,6 +9,7 @@ import com.swordfish.lemuroid.app.shared.library.LibraryIndexScheduler
 import com.swordfish.lemuroid.lib.core.CoresSelection
 import com.swordfish.lemuroid.lib.library.GameSystem
 import com.swordfish.lemuroid.lib.library.SystemID
+import com.swordfish.lemuroid.lib.library.CoreCompatibility
 
 class CoresSelectionPreferences(private val coresSelection: CoresSelection) {
     fun addCoresSelectionPreferences(preferenceScreen: PreferenceScreen) {
@@ -56,7 +57,7 @@ class CoresSelectionPreferences(private val coresSelection: CoresSelection) {
             summaryProvider = ListPreference.SimpleSummaryProvider.getInstance()
             // Persist explicitly below before scheduling the updater, instead of async DataStore.apply().
             isPersistent = false
-            entries = system.systemCoreConfigs.map { it.coreID.coreDisplayName }.toTypedArray()
+            entries = system.systemCoreConfigs.map { CoreCompatibility.selectionLabel(it) }.toTypedArray()
             entryValues = system.systemCoreConfigs.map { it.coreID.coreName }.toTypedArray()
             setOnPreferenceChangeListener { _, selected ->
                 val core = system.systemCoreConfigs.firstOrNull { it.coreID.coreName == selected }?.coreID

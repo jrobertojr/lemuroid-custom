@@ -15,7 +15,7 @@ class PsxN64CoreConfigsTest {
         val n64 = GameSystem.findById("n64").systemCoreConfigs
         assertEquals(CoreID.PCSX_REARMED, psx.first().coreID)
         assertEquals(CoreID.MUPEN64_PLUS_NEXT, n64.first().coreID)
-        assertEquals(setOf(CoreID.PCSX_REARMED, CoreID.SWANSTATION, CoreID.BEETLE_PSX, CoreID.BEETLE_PSX_HW, CoreID.DUCKSTATION), psx.map { it.coreID }.toSet())
+        assertEquals(setOf(CoreID.PCSX_REARMED, CoreID.SWANSTATION, CoreID.BEETLE_PSX, CoreID.BEETLE_PSX_HW, CoreID.DUCKSTATION, CoreID.PS1_ARM32_EXPERIMENTAL), psx.map { it.coreID }.toSet())
         assertEquals(setOf(CoreID.MUPEN64_PLUS_NEXT, CoreID.PARALLEL_N64, CoreID.MUPEN64_PLUS_LEGACY), n64.map { it.coreID }.toSet())
     }
 

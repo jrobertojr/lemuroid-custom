@@ -150,6 +150,7 @@ enum class CoreID(
     BEETLE_PSX_HW("mednafen_psx_hw", "Beetle PSX HW — OpenGL (BIOS PS1)", "libmednafen_psx_hw_libretro_android.so"),
     DUCKSTATION("duckstation", "DuckStation — Libretro legado (BIOS PS1)", "libduckstation_libretro_android.so"),
     MUPEN64_PLUS_LEGACY("mupen64plus_legacy", "Mupen64Plus — Legado", "libmupen64plus_legacy_libretro_android.so"),
+    PS1_ARM32_EXPERIMENTAL("ps1_arm32_experimental", "PS1 ARM32 — Experimental", "libps1_arm32_experimental_libretro_android.so"),
     ;
 
     companion object {

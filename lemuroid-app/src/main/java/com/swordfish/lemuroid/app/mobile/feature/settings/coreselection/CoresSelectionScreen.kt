@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import com.alorma.compose.settings.storage.memory.rememberMemoryIntSettingState
 import com.swordfish.lemuroid.R
 import com.swordfish.lemuroid.lib.library.SystemID
+import com.swordfish.lemuroid.lib.library.CoreCompatibility
 import com.swordfish.lemuroid.app.utils.android.settings.LemuroidCardSettingsGroup
 import com.swordfish.lemuroid.app.utils.android.settings.LemuroidSettingsList
 import com.swordfish.lemuroid.app.utils.android.settings.LemuroidSettingsMenuLink
@@ -97,7 +98,7 @@ fun CoresSelectionScreen(
                     LemuroidSettingsList(
                         state = state,
                         title = { Text(text = stringResource(system.titleResId)) },
-                        items = system.systemCoreConfigs.map { it.coreID.coreDisplayName },
+                        items = system.systemCoreConfigs.map { CoreCompatibility.selectionLabel(it) },
                         enabled = !indexingInProgress,
                         onItemSelected = { index, _ ->
                             viewModel.changeCore(system, system.systemCoreConfigs[index], applicationContext)

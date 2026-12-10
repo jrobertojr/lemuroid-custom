@@ -519,12 +519,13 @@ object MultiplayerCoreResolver {
             return system.systemCoreConfigs.firstOrNull { it.coreID == mappedCoreId }
         }
         return system.systemCoreConfigs.firstOrNull { config ->
-            normalizeCoreKey(config.coreID.coreName) == key ||
-                normalizeCoreKey(config.coreID.coreDisplayName) == key
+            config.coreID != CoreID.PS1_ARM32_EXPERIMENTAL && (normalizeCoreKey(config.coreID.coreName) == key ||
+                normalizeCoreKey(config.coreID.coreDisplayName) == key)
         }
     }
 
-    fun supportsNetplaySavestateSync(systemCoreConfig: SystemCoreConfig): Boolean = systemCoreConfig.statesSupported
+    fun supportsNetplaySavestateSync(systemCoreConfig: SystemCoreConfig): Boolean =
+        systemCoreConfig.statesSupported && systemCoreConfig.coreID != CoreID.PS1_ARM32_EXPERIMENTAL
 
     private fun normalizeCoreKey(raw: String): String {
         var cleaned = raw.trim().lowercase(Locale.ROOT)

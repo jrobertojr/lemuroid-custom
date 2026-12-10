@@ -2,6 +2,7 @@ package com.swordfish.lemuroid.lib.core
 
 import android.content.SharedPreferences
 import com.swordfish.lemuroid.lib.library.SystemCoreConfig
+import com.swordfish.lemuroid.lib.library.CoreID
 import com.swordfish.lemuroid.lib.library.SystemID
 import com.swordfish.lemuroid.lib.preferences.PerformanceProfile
 import com.swordfish.lemuroid.lib.preferences.PerformanceProfileManager
@@ -51,7 +52,7 @@ class CoreVariablesManager(private val sharedPreferences: Lazy<SharedPreferences
                 else -> null
             }
             val result = linkedMapOf<String, String>()
-            if (values[computeLegacyResetKey(systemID, coreName)] != true) {
+            if (coreName != CoreID.PS1_ARM32_EXPERIMENTAL.name && values[computeLegacyResetKey(systemID, coreName)] != true) {
                 legacyKeys.forEach { key -> optionValue(values[computeSharedPreferenceKey(key, systemID)])?.let { result[key] = it } }
             }
             val prefix = computeSharedPreferenceKey(additionalStorageName(coreName, ""), systemID)

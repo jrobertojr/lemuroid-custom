@@ -66,6 +66,7 @@ class CoreUpdaterImpl(
         context: Context,
         coreID: CoreID,
     ) {
+        if (coreID == CoreID.PS1_ARM32_EXPERIMENTAL) return
         findBundledLibrary(context, coreID) ?: downloadCoreFromGithub(coreID)
     }
 
