@@ -8,7 +8,6 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.leanback.app.BrowseSupportFragment
 import androidx.leanback.widget.ArrayObjectAdapter
-import androidx.leanback.widget.ClassPresenterSelector
 import androidx.leanback.widget.DiffCallback
 import androidx.leanback.widget.HeaderItem
 import androidx.leanback.widget.ListRow
@@ -158,10 +157,7 @@ class TVHomeFragment : BrowseSupportFragment() {
             )
 
         if (includeFavorites) {
-            val presenter = ClassPresenterSelector()
-            presenter.addClassPresenter(Game::class.java, GamePresenter(cardSize, gameInteractor))
-            presenter.addClassPresenter(TVSetting::class.java, SettingPresenter(cardSize, settingsCardPadding))
-            val favouritesItems = ArrayObjectAdapter(presenter)
+            val favouritesItems = ArrayObjectAdapter(GamePresenter(cardSize, gameInteractor))
             val title = resources.getString(R.string.tv_home_section_favorites)
             result.add(ListRow(HeaderItem(FAVORITES_ADAPTER, title), favouritesItems))
         }

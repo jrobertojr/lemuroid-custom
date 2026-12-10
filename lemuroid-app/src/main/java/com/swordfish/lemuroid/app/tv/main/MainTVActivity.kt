@@ -138,6 +138,7 @@ class MainTVActivity : BaseTVActivity(), BusyActivity, DescriptionScrollHost {
             activeHubSection.value = TVHubSection.entries.firstOrNull { it.name == saved } ?: TVHubSection.HUB
         }
         setContentView(R.layout.activity_tv_main)
+        window.decorView.viewTreeObserver.addOnGlobalFocusChangeListener(nativeGridFocusListener)
 
         val factory = MainTVViewModel.Factory(applicationContext)
         mainViewModel = ViewModelProvider(this, factory).get(MainTVViewModel::class.java)
@@ -212,37 +213,46 @@ class MainTVActivity : BaseTVActivity(), BusyActivity, DescriptionScrollHost {
 
     private val nativeLibraryShortcutPresses = mutableMapOf<Int, Long>()
 
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (activeHubSection.value == TVHubSection.PLAY && activeFrontendTheme.value == FrontendTheme.DEFAULT && window.decorView.hasWindowFocus()) {
-            val host = supportFragmentManager.findFragmentById(R.id.nav_host_fragment) as? NavHostFragment
-            val page = host?.childFragmentManager?.primaryNavigationFragment
-            val home = page as? com.swordfish.lemuroid.app.tv.home.TVHomeFragment
-            val libraryPage = home != null || page is com.swordfish.lemuroid.app.tv.games.TVGamesFragment || page is com.swordfish.lemuroid.app.tv.favorites.TVFavoritesFragment
-            if (libraryPage) {
-                val shortcuts = setOf(KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_BUTTON_SELECT,
-                    KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_BUTTON_R1)
-                if (event.keyCode in shortcuts) {
-                    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && !event.isCanceled) nativeLibraryShortcutPresses[event.keyCode] = event.downTime
-                    if (event.action == KeyEvent.ACTION_UP && nativeLibraryShortcutPresses.remove(event.keyCode) == event.downTime && !event.isCanceled) {
-                        when (event.keyCode) {
-                            KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_MENU -> if (home != null) home.openControllerOptions() else
-                                startActivity(Intent(this, com.swordfish.lemuroid.app.tv.settings.TVSettingsActivity::class.java))
-                            KeyEvent.KEYCODE_BUTTON_SELECT -> LibraryIndexScheduler.scheduleLibrarySync(applicationContext)
-                            KeyEvent.KEYCODE_BUTTON_L1 -> home?.let { it.setSelectedPosition((it.selectedPosition - 1).coerceAtLeast(0)) }
-                            KeyEvent.KEYCODE_BUTTON_R1 -> home?.let { it.setSelectedPosition((it.selectedPosition + 1).coerceAtMost(((it.adapter?.size() ?: 0) - 1).coerceAtLeast(0))) }
-                        }
-                    }
-                    return true
-                }
-                val gridRoot = home?.rowsSupportFragment?.view ?: page?.view
-                if (gridRoot != null && com.swordfish.lemuroid.app.tv.shared.TVGridFocusGuard.handle(gridRoot, event)) return true
+    private fun nativeLibraryPage(): androidx.fragment.app.Fragment? {
+        if (activeHubSection.value != TVHubSection.PLAY || activeFrontendTheme.value != FrontendTheme.DEFAULT || !window.decorView.hasWindowFocus()) return null
+        val host = supportFragmentManager.findFragmentById(R.id.nav_host_fragment) as? NavHostFragment
+        val page = host?.childFragmentManager?.primaryNavigationFragment
+        return page?.takeIf { it is com.swordfish.lemuroid.app.tv.home.TVHomeFragment || it is com.swordfish.lemuroid.app.tv.games.TVGamesFragment || it is com.swordfish.lemuroid.app.tv.favorites.TVFavoritesFragment }
+    }
+
+    private var restoringNativeGridFocus = false
+    private val nativeGridFocusListener = android.view.ViewTreeObserver.OnGlobalFocusChangeListener { previous, current ->
+        val page = nativeLibraryPage()
+        val home = page as? com.swordfish.lemuroid.app.tv.home.TVHomeFragment
+        val gridRoot = home?.rowsSupportFragment?.view ?: page?.view
+        if (!restoringNativeGridFocus && current != null && gridRoot != null) {
+            restoringNativeGridFocus = true
+            try { com.swordfish.lemuroid.app.tv.shared.TVGridFocusGuard.restoreIfOutside(gridRoot, previous, current) }
+            finally { restoringNativeGridFocus = false }
+        }
+    }
+
+    private fun handleNativeLibraryShortcut(event: KeyEvent): Boolean {
+        val page = nativeLibraryPage() ?: return false
+        val home = page as? com.swordfish.lemuroid.app.tv.home.TVHomeFragment
+        if (event.keyCode !in setOf(KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_BUTTON_SELECT,
+                KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_BUTTON_R1)) return false
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && !event.isCanceled) nativeLibraryShortcutPresses[event.keyCode] = event.downTime
+        if (event.action == KeyEvent.ACTION_UP && nativeLibraryShortcutPresses.remove(event.keyCode) == event.downTime && !event.isCanceled) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_MENU -> if (home != null) home.openControllerOptions() else
+                    startActivity(Intent(this, com.swordfish.lemuroid.app.tv.settings.TVSettingsActivity::class.java))
+                KeyEvent.KEYCODE_BUTTON_SELECT -> LibraryIndexScheduler.scheduleLibrarySync(applicationContext)
+                KeyEvent.KEYCODE_BUTTON_L1 -> home?.let { it.setSelectedPosition((it.selectedPosition - 1).coerceAtLeast(0)) }
+                KeyEvent.KEYCODE_BUTTON_R1 -> home?.let { it.setSelectedPosition((it.selectedPosition + 1).coerceAtMost(((it.adapter?.size() ?: 0) - 1).coerceAtLeast(0))) }
             }
         }
-        return super.dispatchKeyEvent(event)
+        return true
     }
 
     // Activity key callbacks are reached only after focused Views/Compose decline the event.
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (handleNativeLibraryShortcut(event)) return true
         if (keyCode != KeyEvent.KEYCODE_BUTTON_B) return super.onKeyDown(keyCode, event)
         if (event.repeatCount == 0) {
             resetUnhandledControllerBack()
@@ -255,6 +265,7 @@ class MainTVActivity : BaseTVActivity(), BusyActivity, DescriptionScrollHost {
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        if (handleNativeLibraryShortcut(event)) return true
         if (keyCode != KeyEvent.KEYCODE_BUTTON_B) return super.onKeyUp(keyCode, event)
         // A prior release can have been consumed by a View. Match this physical press, too.
         val samePress = unhandledControllerBackDownTime == event.downTime
@@ -271,6 +282,7 @@ class MainTVActivity : BaseTVActivity(), BusyActivity, DescriptionScrollHost {
     }
 
     override fun onDestroy() {
+        window.decorView.viewTreeObserver.removeOnGlobalFocusChangeListener(nativeGridFocusListener)
         exitDialog?.dismiss()
         super.onDestroy()
     }
