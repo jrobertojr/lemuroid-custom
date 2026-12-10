@@ -24,17 +24,74 @@ object CoreOptionsPreferenceHelper {
         baseOptions: List<LemuroidCoreOption>,
         advancedOptions: List<LemuroidCoreOption>,
     ) {
-        if (baseOptions.isEmpty() && advancedOptions.isEmpty()) {
-            return
-        }
-
         val context = preferenceScreen.context
 
         val title = context.getString(R.string.core_settings_category_preferences)
-        val preferencesCategory = createCategory(preferenceScreen.context, preferenceScreen, title)
+        val preferencesCategory = createCategory(preferenceScreen.context, preferenceScreen, title).apply { order = 0 }
 
+        val allOptions = (baseOptions + advancedOptions).distinctBy { it.getKey() }
+        val notice = Preference(context).apply {
+            this.title = context.getString(R.string.core_options_scope)
+            summary = context.getString(if (allOptions.isEmpty()) R.string.core_options_empty else R.string.core_options_restart_notice)
+            isSelectable = false
+            isIconSpaceReserved = false
+        }
+        preferencesCategory.addPreference(notice)
+        val reset = Preference(context).apply {
+            this.title = context.getString(R.string.core_options_reset)
+            isEnabled = allOptions.isNotEmpty()
+            isIconSpaceReserved = false
+            setOnPreferenceClickListener {
+                android.app.AlertDialog.Builder(context)
+                    .setTitle(R.string.core_options_reset)
+                    .setMessage(R.string.core_options_reset_message)
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .setPositiveButton(R.string.core_options_reset) { _, _ ->
+                        if (resetOptions(context, systemID, allOptions)) {
+                            preferencesCategory.removeAll()
+                            addPreferences(preferenceScreen, systemID,
+                                baseOptions.map { it.resetSnapshot() }, advancedOptions.map { it.resetSnapshot() })
+                            preferenceScreen.removePreference(preferencesCategory)
+                        } else android.widget.Toast.makeText(context, R.string.core_options_save_failed, android.widget.Toast.LENGTH_LONG).show()
+                    }.create().apply {
+                        setOnKeyListener { _, keyCode, event ->
+                            if (keyCode == android.view.KeyEvent.KEYCODE_BUTTON_B) {
+                                if (event.action == android.view.KeyEvent.ACTION_UP) dismiss()
+                                true
+                            } else false
+                        }
+                        show()
+                        getButton(android.app.AlertDialog.BUTTON_NEGATIVE).requestFocus()
+                    }
+                true
+            }
+        }
+        preferencesCategory.addPreference(reset)
         addPreferences(context, preferencesCategory, baseOptions, systemID)
-        addPreferences(context, preferencesCategory, advancedOptions, systemID)
+        if (advancedOptions.isNotEmpty()) {
+            val advanced = Preference(context).apply {
+                this.title = context.getString(R.string.core_options_advanced)
+                isSelectable = false
+                isIconSpaceReserved = false
+            }
+            preferencesCategory.addPreference(advanced)
+            addPreferences(context, preferencesCategory, advancedOptions, systemID)
+        }
+    }
+
+    fun resetOptions(context: Context, systemID: String, options: List<LemuroidCoreOption>): Boolean {
+        val coreName = options.firstOrNull()?.coreName ?: return true
+        return resetCore(context, systemID, coreName)
+    }
+
+    fun resetCore(context: Context, systemID: String, coreName: String): Boolean {
+        val prefs = SharedPreferencesHelper.getSharedPreferences(context)
+        val editor = prefs.edit()
+        val prefix = CoreVariablesManager.computeSharedPreferenceKey(CoreVariablesManager.additionalStorageName(coreName, ""), systemID)
+        prefs.all.keys.filter { it.startsWith(prefix) }.forEach { editor.remove(it) }
+        // Retain old preferences for other cores sharing a legacy key.
+        editor.putBoolean(CoreVariablesManager.computeLegacyResetKey(systemID, coreName), true)
+        return editor.commit()
     }
 
     fun addControllers(
@@ -94,12 +151,25 @@ object CoreOptionsPreferenceHelper {
         systemID: String,
     ): ListPreference {
         val preference = ListPreference(context)
-        preference.key = CoreVariablesManager.computeSharedPreferenceKey(it.getKey(), systemID)
+        preference.key = CoreVariablesManager.computeSharedPreferenceKey(it.getStorageName(), systemID)
         preference.title = it.getDisplayName(context)
         preference.entries = it.getEntries(context).toTypedArray()
         preference.entryValues = it.getEntriesValues().toTypedArray()
-        preference.setDefaultValue(it.getCurrentValue())
-        preference.setValueIndex(it.getCurrentIndex())
+        preference.isPersistent = false
+        val saved = SharedPreferencesHelper.getSharedPreferences(context).all[preference.key]
+        preference.value = when (saved) {
+            is String -> saved
+            is Boolean -> if (saved) "enabled" else "disabled"
+            else -> it.getFallbackValue(SharedPreferencesHelper.getSharedPreferences(context), systemID)
+        }
+        // PreferenceDataStore initializes even non-persistent preferences on attach.
+        // Supply a fallback so attachment cannot clear the selected value.
+        preference.setDefaultValue(preference.value)
+        preference.setOnPreferenceChangeListener { _, value ->
+            val ok = SharedPreferencesHelper.getSharedPreferences(context).edit().putString(preference.key, value as String).commit()
+            if (!ok) android.widget.Toast.makeText(context, R.string.core_options_save_failed, android.widget.Toast.LENGTH_LONG).show()
+            ok
+        }
         preference.summaryProvider = ListPreference.SimpleSummaryProvider.getInstance()
         preference.isIconSpaceReserved = false
         return preference
@@ -111,10 +181,21 @@ object CoreOptionsPreferenceHelper {
         systemID: String,
     ): SwitchPreference {
         val preference = SwitchPreference(context)
-        preference.key = CoreVariablesManager.computeSharedPreferenceKey(it.getKey(), systemID)
+        preference.key = CoreVariablesManager.computeSharedPreferenceKey(it.getStorageName(), systemID)
         preference.title = it.getDisplayName(context)
-        preference.setDefaultValue(it.getCurrentValue() == "enabled")
-        preference.isChecked = it.getCurrentValue() == "enabled"
+        preference.isPersistent = false
+        val saved = SharedPreferencesHelper.getSharedPreferences(context).all[preference.key]
+        preference.isChecked = when (saved) {
+            is Boolean -> saved
+            is String -> saved == "enabled"
+            else -> it.getFallbackValue(SharedPreferencesHelper.getSharedPreferences(context), systemID) == "enabled"
+        }
+        preference.setDefaultValue(preference.isChecked)
+        preference.setOnPreferenceChangeListener { _, value ->
+            val ok = SharedPreferencesHelper.getSharedPreferences(context).edit().putBoolean(preference.key, value as Boolean).commit()
+            if (!ok) android.widget.Toast.makeText(context, R.string.core_options_save_failed, android.widget.Toast.LENGTH_LONG).show()
+            ok
+        }
         preference.isIconSpaceReserved = false
         return preference
     }

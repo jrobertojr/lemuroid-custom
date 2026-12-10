@@ -8,7 +8,6 @@ import com.swordfish.lemuroid.lib.preferences.PerformanceProfileManager
 import dagger.Lazy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.security.InvalidParameterException
 
 class CoreVariablesManager(private val sharedPreferences: Lazy<SharedPreferences>) {
     suspend fun getOptionsForCore(
@@ -32,49 +31,42 @@ class CoreVariablesManager(private val sharedPreferences: Lazy<SharedPreferences
         systemCoreConfig: SystemCoreConfig,
     ): List<CoreVariable> =
         withContext(Dispatchers.IO) {
-            val exposedKeys = systemCoreConfig.exposedSettings
-            val exposedAdvancedKeys = systemCoreConfig.exposedAdvancedSettings
-
-            val requestedKeys =
-                HashSet<String>(exposedKeys.size + exposedAdvancedKeys.size).apply {
-                    for (setting in exposedKeys) {
-                        add(computeSharedPreferenceKey(setting.key, systemID.dbname))
-                    }
-                    for (setting in exposedAdvancedKeys) {
-                        add(computeSharedPreferenceKey(setting.key, systemID.dbname))
-                    }
-                }
-
-            if (requestedKeys.isEmpty()) return@withContext emptyList()
-
-            val prefs = sharedPreferences.get()
-            var hasAny = false
-            for (key in requestedKeys) {
-                if (prefs.contains(key)) {
-                    hasAny = true
-                    break
-                }
-            }
-            if (!hasAny) return@withContext emptyList()
-
-            val allPrefs = prefs.all
-            val variables = ArrayList<CoreVariable>()
-            for (key in requestedKeys) {
-                if (!allPrefs.containsKey(key)) continue
-                val value = allPrefs[key]!!
-                val result =
-                    when (value) {
-                        is Boolean -> if (value) "enabled" else "disabled"
-                        is String -> value
-                        else -> throw InvalidParameterException("Invalid setting in SharedPreferences")
-                    }
-                variables.add(CoreVariable(computeOriginalKey(key, systemID.dbname), result))
-            }
-            variables
+            readManualOptions(
+                sharedPreferences.get().all,
+                systemID.dbname,
+                systemCoreConfig.coreID.name,
+                (systemCoreConfig.exposedSettings + systemCoreConfig.exposedAdvancedSettings).map { it.key },
+            )
         }
 
     companion object {
         private const val RETRO_OPTION_PREFIX = "cv"
+
+        fun readManualOptions(
+            values: Map<String, *>, systemID: String, coreName: String, legacyKeys: List<String>,
+        ): List<CoreVariable> {
+            fun optionValue(value: Any?): String? = when (value) {
+                is Boolean -> if (value) "enabled" else "disabled"
+                is String -> value
+                else -> null
+            }
+            val result = linkedMapOf<String, String>()
+            if (values[computeLegacyResetKey(systemID, coreName)] != true) {
+                legacyKeys.forEach { key -> optionValue(values[computeSharedPreferenceKey(key, systemID)])?.let { result[key] = it } }
+            }
+            val prefix = computeSharedPreferenceKey(additionalStorageName(coreName, ""), systemID)
+            values.forEach { (key, value) ->
+                if (key.startsWith(prefix) && key.length > prefix.length) {
+                    optionValue(value)?.let { result[key.removePrefix(prefix)] = it }
+                }
+            }
+            return result.map { (key, value) -> CoreVariable(key, value) }
+        }
+
+        fun computeLegacyResetKey(systemID: String, coreName: String): String = "core_options_reset_${systemID}_$coreName"
+
+        // Extra options are isolated even when two cores advertise an identical variable name.
+        fun additionalStorageName(coreName: String, variable: String): String = "extra_${coreName}__$variable"
 
         /** Later lists win: explicit player preferences always override profile budgets. */
         fun mergeCoreOptions(

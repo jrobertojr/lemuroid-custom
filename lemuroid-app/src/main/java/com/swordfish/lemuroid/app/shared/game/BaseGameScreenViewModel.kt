@@ -105,7 +105,6 @@ class BaseGameScreenViewModel(
             system,
             systemCoreConfig,
             settingsManager,
-            coreVariablesManager,
             sideEffects,
             rumbleManager,
             viewModelScope,

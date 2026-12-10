@@ -36,7 +36,7 @@ index 6efc85d..2d76e34 100644
 + target_link_libraries(duckstation_libretro PRIVATE c++_static c++abi)
 +endif()
 diff --git a/src/duckstation-libretro/libretro_host_interface.cpp b/src/duckstation-libretro/libretro_host_interface.cpp
-index bb5f647..1837108 100644
+index bb5f647..e3ed713 100644
 --- a/src/duckstation-libretro/libretro_host_interface.cpp
 +++ b/src/duckstation-libretro/libretro_host_interface.cpp
 @@ -7,6 +7,8 @@
@@ -144,6 +144,16 @@ index bb5f647..1837108 100644
    // turn percentage into fraction for overclock
    const u32 overclock_percent = static_cast<u32>(std::max(si.GetIntValue("CPU", "Overclock", 100), 1));
    Settings::CPUOverclockPercentToFraction(overclock_percent, &g_settings.cpu_overclock_numerator,
+@@ -1225,7 +1266,8 @@ bool LibretroHostInterface::RequestHardwareRendererContext()
+     case GPURenderer::HardwareOpenGL:
+     {
+       const bool prefer_gles =
+-        (preferred_renderer == RETRO_HW_CONTEXT_OPENGLES2 || preferred_renderer == RETRO_HW_CONTEXT_OPENGLES_VERSION);
++        (preferred_renderer == RETRO_HW_CONTEXT_OPENGLES2 || preferred_renderer == RETRO_HW_CONTEXT_OPENGLES3 ||
++         preferred_renderer == RETRO_HW_CONTEXT_OPENGLES_VERSION);
+       m_hw_render_callback_valid =
+         LibretroOpenGLHostDisplay::RequestHardwareRendererContext(&m_hw_render_callback, prefer_gles);
+     }
 diff --git a/src/duckstation-libretro/libretro_host_interface.h b/src/duckstation-libretro/libretro_host_interface.h
 index 6dc71e1..abe7b37 100644
 --- a/src/duckstation-libretro/libretro_host_interface.h
@@ -156,8 +166,21 @@ index 6dc71e1..abe7b37 100644
    bool Initialize() override;
    void Shutdown() override;
  
+diff --git a/src/duckstation-libretro/libretro_opengl_host_display.cpp b/src/duckstation-libretro/libretro_opengl_host_display.cpp
+index ffe4da2..619750f 100644
+--- a/src/duckstation-libretro/libretro_opengl_host_display.cpp
++++ b/src/duckstation-libretro/libretro_opengl_host_display.cpp
+@@ -52,7 +52,7 @@ static bool TryDesktopVersions(retro_hw_render_callback* cb)
+ 
+ static bool TryESVersions(retro_hw_render_callback* cb)
+ {
+-  static constexpr std::array<std::tuple<u32, u32>, 4> es_versions_to_try = {{{3, 2}, {3, 1}, {3, 0}}};
++  static constexpr std::array<std::tuple<u32, u32>, 3> es_versions_to_try = {{{3, 0}, {3, 1}, {3, 2}}};
+ 
+   for (const auto& [major, minor] : es_versions_to_try)
+   {
 diff --git a/src/duckstation-libretro/main.cpp b/src/duckstation-libretro/main.cpp
-index a644273..89e6eb1 100644
+index a644273..8be371d 100644
 --- a/src/duckstation-libretro/main.cpp
 +++ b/src/duckstation-libretro/main.cpp
 @@ -35,7 +35,7 @@ RETRO_API void retro_get_system_info(struct retro_system_info* info)
@@ -165,7 +188,7 @@ index a644273..89e6eb1 100644
  #endif
  
 -  info->library_version = g_scm_tag_str;
-+  info->library_version = "573c837-lemuroid2";
++  info->library_version = "573c837-lemuroid3";
    info->valid_extensions = "exe|cue|bin|chd|psf|m3u";
    info->need_fullpath = true;
    info->block_extract = false;

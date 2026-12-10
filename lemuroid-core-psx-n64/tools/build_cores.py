@@ -12,6 +12,7 @@ from pathlib import Path
 import shutil
 import struct
 import subprocess
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = {
@@ -116,8 +117,13 @@ def package(args):
                 original = work / 'mupen-legacy/libs' / abi / 'libmupen64plus_legacy_libretro_android.so'
             target = ROOT / 'src/main/jniLibs' / abi / ('lib' + core + '_libretro_android.so')
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(original, target)
-            run([ndk / 'llvm-strip.exe', '--strip-unneeded', target])
+            # LLVM's Windows file replacement can fail beyond MAX_PATH. Strip in
+            # a short temporary directory, then publish only the completed ELF.
+            with tempfile.TemporaryDirectory(prefix='core-package-') as temporary:
+                staged = Path(temporary) / 'core.so'
+                shutil.copy2(original, staged)
+                run([ndk / 'llvm-strip.exe', '--strip-unneeded', staged])
+                shutil.copy2(staged, target)
             rows.append(dict(core=core, abi=abi, file=target.relative_to(ROOT).as_posix(), sha256=digest(target), bytes=target.stat().st_size))
     patches = {p.relative_to(ROOT).as_posix(): digest(p) for p in (ROOT / 'patches').rglob('*') if p.is_file()}
     manifest = dict(retrieved_utc='2026-12-10', sources=SOURCES, ndk='27.2.12479018', api=23,

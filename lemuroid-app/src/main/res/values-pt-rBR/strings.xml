@@ -237,4 +237,13 @@
         <item>Prioriza velocidade com suavização simples e menos efeitos. Alguns núcleos reduzem a qualidade do processamento de áudio.</item>
         <item>Reduz ainda mais o processamento opcional de imagem e áudio. Compatibilidade e velocidade integral continuam dependendo do jogo e do núcleo.</item>
     </string-array>
+    <string name="core_options_scope">Configurações deste núcleo e sistema</string>
+    <string name="core_options_restart_notice">As escolhas são salvas automaticamente e prevalecem sobre o perfil. Reabra o jogo para aplicar todas as mudanças. Opções adicionais usam os nomes originais do núcleo; alguns valores dependem do aparelho e do renderizador.</string>
+    <string name="core_options_reset">Restaurar padrões</string>
+    <string name="core_options_reset_message">Remover os ajustes manuais deste núcleo e sistema? O app voltará a usar os padrões e o perfil selecionado. Reabra o jogo para aplicar. Controles, saves e outros núcleos serão preservados.</string>
+    <string name="core_options_advanced">Gráficos, desempenho e opções adicionais</string>
+    <string name="core_options_save_failed">Não foi possível salvar as configurações. Tente novamente.</string>
+    <string name="core_options_empty">Este núcleo não informou opções adicionais para configurar.</string>
+    <string name="core_options_catalog_empty">Abra o menu de configurações durante um jogo para descobrir as opções deste núcleo. Você já pode restaurar os padrões por aqui, mesmo se o jogo não abrir.</string>
+    <string name="core_options_dialog_title">%1$s\n%2$s\n%3$s</string>
 </resources>

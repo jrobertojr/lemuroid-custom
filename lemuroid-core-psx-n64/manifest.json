@@ -19,7 +19,7 @@
   "notes": "Source builds with reviewed Android compatibility patches. No publisher signature or gameplay certification implied.",
   "patches": {
     "patches/beetle.patch": "0e3e21bfb31f29d23fef8117c7c94af264f81a6f89f633d25c20308506493e5a",
-    "patches/duckstation.patch": "f20c08a46b0e8e2226ad72d91fc1858d26d9faaa1eb870bfc8297bc96613d4f3",
+    "patches/duckstation.patch": "3530ba5001aaa487995bf5c546c4a97dc80e535a221c40b177e4adada853d710",
     "patches/mupen-legacy.patch": "185f1c0db90614c2458f963f5448b5ccb13e561d643d2c4da16907bd7562f675",
     "patches/mupen-jni/Android.mk": "51fd658958e10c7f36f8ecb2e191468944bfd8254724c4d1773126d608a71e08",
     "patches/mupen-jni/Application.mk": "dd4dab6a7972c34c286b74136de0cab14a653d12932a5dd1b6f6867d1be33065"
@@ -85,29 +85,29 @@
       "core": "duckstation",
       "abi": "armeabi-v7a",
       "file": "src/main/jniLibs/armeabi-v7a/libduckstation_libretro_android.so",
-      "sha256": "2ade7e430e1002db658b250c9ab04a495b1ec88fbee2824c97b2dded0586a252",
-      "bytes": 6272984
+      "sha256": "7b5b44dd5e61610c629100459743a49f51acd0e79cea71ca8738098610b7a786",
+      "bytes": 6272904
     },
     {
       "core": "duckstation",
       "abi": "arm64-v8a",
       "file": "src/main/jniLibs/arm64-v8a/libduckstation_libretro_android.so",
-      "sha256": "180becb037903cdf8162a6632d74880d464663a8613eea59ed116bbb805f3c0d",
-      "bytes": 6800384
+      "sha256": "5adc1177afee7e5156d7f2df56fab24c8ecdac5dc07fc65bb90770c508f8c067",
+      "bytes": 6800304
     },
     {
       "core": "duckstation",
       "abi": "x86",
       "file": "src/main/jniLibs/x86/libduckstation_libretro_android.so",
-      "sha256": "9436f3060066fe90e32f877d4e0c94925484ebb6c41c5ab8ad0d8d4be04d75ae",
-      "bytes": 6251732
+      "sha256": "fad57c1f5b83e1d99699501637d765cc7e54b16994682bc6679433f2e4c21847",
+      "bytes": 6251668
     },
     {
       "core": "duckstation",
       "abi": "x86_64",
       "file": "src/main/jniLibs/x86_64/libduckstation_libretro_android.so",
-      "sha256": "44d3f716a731f2782ac12938af010ce4016bd0ac6683883862195f71be1fae41",
-      "bytes": 6638256
+      "sha256": "7d8848a499e61294dd676c0675fc85c10b84ffc99c24812f193317073ec07301",
+      "bytes": 6638208
     },
     {
       "core": "mupen64plus_legacy",

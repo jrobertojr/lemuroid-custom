@@ -85,6 +85,12 @@ class GamePreferencesActivity : ImmersiveActivity() {
                 preferences.setSystemProfileOverride(system.id, it).also { saved -> if (saved) render(2) }
             }
         }
+        button("Gráficos e desempenho do núcleo: ${(core ?: inheritedCore).coreDisplayName}") {
+            val config = system.systemCoreConfigs.first { it.coreID == (core ?: inheritedCore) }
+            com.swordfish.lemuroid.app.shared.coreoptions.CoreOptionsCatalog.show(
+                this, system, config, PerformanceProfileManager.getActiveProfile(this, game),
+            )
+        }
         text("Prioridade: jogo → sistema → geral. A moldura continua seguindo sua configuração. Estados rápidos são separados por núcleo; teste o mesmo trecho e compare imagem e áudio. Arcade exige um ROMset compatível.")
         text(getString(com.swordfish.lemuroid.R.string.performance_profile_next_launch), 16f)
         button(getString(com.swordfish.lemuroid.R.string.settings_title_profile_rendering)) {

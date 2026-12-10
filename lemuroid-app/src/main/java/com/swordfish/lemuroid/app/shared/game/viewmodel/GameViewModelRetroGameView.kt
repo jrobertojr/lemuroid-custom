@@ -58,7 +58,6 @@ class GameViewModelRetroGameView(
     private val system: GameSystem,
     private val systemCoreConfig: SystemCoreConfig,
     private val settingsManager: SettingsManager,
-    private val coreVariablesManager: CoreVariablesManager,
     private val sideEffects: GameViewModelSideEffects,
     private val rumbleManager: RumbleManager,
     private val scope: CoroutineScope,
@@ -79,7 +78,6 @@ class GameViewModelRetroGameView(
     private val gameState: MutableStateFlow<GameState> = MutableStateFlow(GameState.Uninitialized)
     private var launchProfile: PerformanceProfile? = null
     private var sessionCoreVariables: List<CoreVariable> = emptyList()
-    private var lastAppliedCoreVariables: List<CoreVariable>? = null
 
     @Volatile
     var isFinishing: Boolean = false
@@ -297,7 +295,7 @@ class GameViewModelRetroGameView(
                     emptyList(),
                     sessionCoreVariables,
                 )
-            lastAppliedCoreVariables = mergedCoreVariables
+            currentNdsScreenLayout = mergedCoreVariables.firstOrNull { it.key == MELONDS_SCREEN_LAYOUT_KEY }?.value
             variables = mergedCoreVariables.map { Variable(it.key, it.value) }.toTypedArray()
             saveRAMState = gameData.saveRAMData
             shader =
@@ -362,34 +360,20 @@ class GameViewModelRetroGameView(
         }
 
         owner.launchOnState(Lifecycle.State.RESUMED) {
-            initializeCoreVariablesFlow()
-        }
-
-        owner.launchOnState(Lifecycle.State.RESUMED) {
             initializeRumbleFlow()
         }
     }
 
     private var currentNdsScreenLayout: String? = null
 
-    private suspend fun initializeCoreVariablesFlow() {
-        try {
-            if (isFinishing) return
-            waitRetroGameViewInitialized()
-            if (isFinishing) return
-            val baseOptions = coreVariablesManager.getOptionsForCore(system.id, systemCoreConfig, launchProfile)
-            if (isFinishing) return
-            val options = CoreVariablesManager.mergeCoreOptions(baseOptions, emptyList(), sessionCoreVariables)
-            currentNdsScreenLayout =
-                options.firstOrNull { it.key == MELONDS_SCREEN_LAYOUT_KEY }?.value
-                    ?: currentNdsScreenLayout
-            if (options == lastAppliedCoreVariables) return
-            lastAppliedCoreVariables = options
-            updateCoreVariables(options)
-        } catch (e: Exception) {
-            Timber.e(e)
-        }
-    }
+    fun getDefaultCoreOptions(): List<CoreVariable> = CoreVariablesManager.mergeCoreOptions(
+        systemCoreConfig.defaultSettings,
+        launchProfile?.let { PerformanceProfileManager.getCoreOverridesForProfile(it, system.id, systemCoreConfig.coreID) }.orEmpty(),
+        sessionCoreVariables,
+    )
+
+    // Core options are captured by GameLoader before initialization. Do not switch
+    // GPU backends/JIT/framebuffer layouts in a live session when the menu closes.
 
     fun isMelonDsCore(): Boolean = systemCoreConfig.coreID == CoreID.MELONDS
 

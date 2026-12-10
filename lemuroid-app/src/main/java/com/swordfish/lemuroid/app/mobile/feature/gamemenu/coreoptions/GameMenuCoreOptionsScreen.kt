@@ -9,6 +9,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.key
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import com.swordfish.lemuroid.app.utils.android.settings.LemuroidSettingsMenuLink
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -19,10 +26,7 @@ import com.swordfish.lemuroid.app.shared.coreoptions.LemuroidCoreOption
 import com.swordfish.lemuroid.app.shared.settings.ControllerConfigsManager
 import com.swordfish.lemuroid.app.utils.android.settings.LemuroidSettingsGroup
 import com.swordfish.lemuroid.app.utils.android.settings.LemuroidSettingsList
-import com.swordfish.lemuroid.app.utils.android.settings.LemuroidSettingsSwitch
-import com.swordfish.lemuroid.app.utils.android.settings.booleanPreferenceState
 import com.swordfish.lemuroid.app.utils.android.settings.indexPreferenceState
-import com.swordfish.lemuroid.lib.core.CoreVariablesManager
 import com.swordfish.lemuroid.lib.preferences.SharedPreferencesHelper
 
 @Composable
@@ -39,8 +43,33 @@ fun GameMenuCoreOptionsScreen(
             gameMenuRequest.coreOptions + gameMenuRequest.advancedCoreOptions
         }
 
+    var resetGeneration by remember { mutableIntStateOf(0) }
+    var confirmReset by remember { mutableStateOf(false) }
+    var advanced by remember { mutableStateOf(false) }
+    if (confirmReset) AlertDialog(
+        onDismissRequest = { confirmReset = false },
+        title = { Text(stringResource(R.string.core_options_reset)) },
+        text = { Text(stringResource(R.string.core_options_reset_message)) },
+        confirmButton = { TextButton(onClick = {
+            if (CoreOptionsPreferenceHelper.resetOptions(context, gameMenuRequest.game.systemId, allOptions)) {
+                resetGeneration++
+                confirmReset = false
+            } else android.widget.Toast.makeText(context, R.string.core_options_save_failed, android.widget.Toast.LENGTH_LONG).show()
+        }) { Text(stringResource(R.string.core_options_reset)) } },
+        dismissButton = { TextButton(onClick = { confirmReset = false }) { Text(stringResource(android.R.string.cancel)) } },
+    )
     Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-        CoreOptions(gameMenuRequest.game.systemId, allOptions, context)
+        Text(stringResource(R.string.core_options_scope))
+        Text(stringResource(if (allOptions.isEmpty()) R.string.core_options_empty else R.string.core_options_restart_notice))
+        LemuroidSettingsMenuLink(enabled = allOptions.isNotEmpty(), title = { Text(stringResource(R.string.core_options_reset)) }, onClick = { confirmReset = true })
+        key(resetGeneration) {
+            val visibleOptions = if (advanced) allOptions else gameMenuRequest.coreOptions
+            CoreOptions(gameMenuRequest.game.systemId,
+                if (resetGeneration > 0) visibleOptions.map { it.resetSnapshot() } else visibleOptions, context)
+        }
+        if (gameMenuRequest.advancedCoreOptions.isNotEmpty()) LemuroidSettingsMenuLink(
+            title = { Text(stringResource(R.string.core_options_advanced)) }, onClick = { advanced = !advanced },
+        )
         ControllersOptions(gameMenuRequest, maxOf(1, connectedGamePads), context)
     }
 }
@@ -56,27 +85,12 @@ private fun CoreOptions(
     }
 
     for (coreOption in coreOptions) {
-        if (coreOption.getEntriesValues().toSet() == CoreOptionsPreferenceHelper.BOOLEAN_SET) {
-            LemuroidSettingsSwitch(
-                state =
-                    booleanPreferenceState(
-                        CoreVariablesManager.computeSharedPreferenceKey(coreOption.getKey(), systemID),
-                        coreOption.getCurrentValue() == "enabled",
-                    ),
-                title = { Text(text = coreOption.getDisplayName(context)) },
-            )
-        } else {
-            LemuroidSettingsList(
-                title = { Text(text = coreOption.getDisplayName(context)) },
-                items = coreOption.getEntries(context),
-                state =
-                    indexPreferenceState(
-                        CoreVariablesManager.computeSharedPreferenceKey(coreOption.getKey(), systemID),
-                        coreOption.getEntriesValues().first(),
-                        coreOption.getEntriesValues(),
-                    ),
-            )
-        }
+        val state = remember(coreOption) { com.swordfish.lemuroid.app.shared.coreoptions.CoreOptionSettingState(context, systemID, coreOption) }
+        LemuroidSettingsList(
+            title = { Text(text = coreOption.getDisplayName(context)) },
+            items = coreOption.getEntries(context),
+            state = state,
+        )
     }
 }
 

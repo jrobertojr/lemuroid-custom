@@ -525,15 +525,25 @@ abstract class BaseGameActivity : ImmersiveActivity() {
             return
         }
 
-        val coreOptions = getCoreOptions()
+        val coreOptions = getCoreOptions().mapNotNull { it.forSupportedFrontend() }
 
-        val options =
-            systemCoreConfig.exposedSettings
-                .mapNotNull { transformExposedSetting(it, coreOptions) }
-
-        val advancedOptions =
-            systemCoreConfig.exposedAdvancedSettings
-                .mapNotNull { transformExposedSetting(it, coreOptions) }
+        com.swordfish.lemuroid.app.shared.coreoptions.CoreOptionsCatalog.remember(this, game.systemId, systemCoreConfig.coreID.name, coreOptions)
+        val defaults = baseGameScreenViewModel.retroGameView.getDefaultCoreOptions().associate { it.key to it.value }
+        val curated = (systemCoreConfig.exposedSettings + systemCoreConfig.exposedAdvancedSettings).associateBy { it.key }
+        fun wrap(option: CoreOption, setting: ExposedSetting) =
+            LemuroidCoreOption(setting, option, systemCoreConfig.coreID.name,
+                CoreVariablesManager.additionalStorageName(systemCoreConfig.coreID.name, option.variable.key),
+                defaults[option.variable.key]?.takeIf { it in option.optionValues } ?: option.optionValues.first())
+        val options = systemCoreConfig.exposedSettings.mapNotNull { setting ->
+            coreOptions.firstOrNull { it.variable.key == setting.key }?.let { wrap(it, setting) }
+        }
+        val advancedOptions = coreOptions.filter { it.optionValues.isNotEmpty() }
+            .filterNot { option -> options.any { it.getKey() == option.variable.key } }
+            .map { option ->
+                val setting = curated[option.variable.key]
+                if (setting != null) wrap(option, setting)
+                else wrap(option, ExposedSetting(option.variable.key, 0))
+            }
 
         val intent =
             Intent(this, getDialogClass()).apply {

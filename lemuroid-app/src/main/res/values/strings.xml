@@ -328,4 +328,13 @@
         <item>Prioritizes speed with simple smoothing and fewer effects. Some cores reduce audio processing quality.</item>
         <item>Reduces optional graphics and audio processing further. Compatibility and full speed still depend on the game and core.</item>
     </string-array>
+    <string name="core_options_scope">Settings for this core and system</string>
+    <string name="core_options_restart_notice">Choices are saved automatically and override the profile. Reopen the game to apply all changes. Additional options use the original core names; some values depend on the device and renderer.</string>
+    <string name="core_options_reset">Restore defaults</string>
+    <string name="core_options_reset_message">Remove manual adjustments for this core and system? The app will use its defaults and the selected profile. Reopen the game to apply. Controllers, saves and other cores are preserved.</string>
+    <string name="core_options_advanced">Graphics, performance and additional options</string>
+    <string name="core_options_save_failed">Could not save settings. Please try again.</string>
+    <string name="core_options_empty">This core did not report additional configurable options.</string>
+    <string name="core_options_catalog_empty">Open settings during a game to discover the options for this core. You can already restore defaults here, even if the game cannot start.</string>
+    <string name="core_options_dialog_title">%1$s\n%2$s\n%3$s</string>
 </resources>
