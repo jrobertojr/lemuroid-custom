@@ -1,0 +1,52 @@
+{
+  "source": {
+    "url": "https://github.com/libretro/swanstation.git",
+    "commit": "631f0fb31b809e0f889d7c551fe695788e39c1d3"
+  },
+  "ndk": "27.2.12479018",
+  "cmake": "3.22.1",
+  "api": 23,
+  "abi": "armeabi-v7a",
+  "version": "631f0fb-lemuroid-arm32.1",
+  "patch_sha256": "6ca0a4d0bbe22b68dad3ff2ba33cc58492d6e7752c974b583b5d6aecea161f41",
+  "library": {
+    "file": "src/main/jniLibs/armeabi-v7a/libps1_arm32_experimental_libretro_android.so",
+    "bytes": 4987368,
+    "sha256": "82c37f5d6bc02dbe81367e989d236a69ac5bfda378cae6fd7b47e8689a4280ff"
+  },
+  "licenses": [
+    {
+      "file": "src/main/assets/core-licenses/ps1-arm32/LICENSE",
+      "sha256": "0b383d5a63da644f628d99c33976ea6487ed89aaa59f0b3257992deac1171e6b"
+    },
+    {
+      "file": "src/main/assets/core-licenses/ps1-arm32/dep/libchdr/LICENSE.txt",
+      "sha256": "5838e1d0c13f30d20045e27c6c434e1851497c7ee56e7a13b5ca1e08abc9ce40"
+    },
+    {
+      "file": "src/main/assets/core-licenses/ps1-arm32/dep/libchdr/deps/lzma-25.01/LICENSE",
+      "sha256": "c1b2ee395989ad41c5c96c897450ccbbd7068b8dfff60b7483cecc55aaca1a4b"
+    },
+    {
+      "file": "src/main/assets/core-licenses/ps1-arm32/dep/openbios/LICENSE.txt",
+      "sha256": "72e0fb9a2bb11045572f6909948148225b7ce1f6e8eabc6a553f130b0f2ddd61"
+    },
+    {
+      "file": "src/main/assets/core-licenses/ps1-arm32/dep/vixl/AUTHORS",
+      "sha256": "8b0c7d26291ae5834e9fbef666168c70ffcfa1ba2d55db42ec7b93ad1ccf744b"
+    },
+    {
+      "file": "src/main/assets/core-licenses/ps1-arm32/dep/vixl/LICENCE",
+      "sha256": "ea56e4264ecfb57f8fbf4df6164a7ddf5d86bb520bd385fcd4bf655505867fb9"
+    },
+    {
+      "file": "src/main/assets/core-licenses/ps1-arm32/dep/xbyak/COPYRIGHT",
+      "sha256": "3a24afac402ac30aac9acd90d0229eae0c7da6f292383ec04c57654d7d92ac54"
+    },
+    {
+      "file": "src/main/assets/core-licenses/ps1-arm32/dep/xxhash/LICENSE",
+      "sha256": "56d2162684a6311a5daeb3157199d953eb06af2448247024d16ec6dec6e45099"
+    }
+  ],
+  "notes": "Integration/correctness candidate. No TCL performance or GPU gameplay certification."
+}

@@ -1,0 +1,193 @@
+diff --git a/src/core/gpu_hw_opengl.cpp b/src/core/gpu_hw_opengl.cpp
+index 8e976da..1d75a88 100644
+--- a/src/core/gpu_hw_opengl.cpp
++++ b/src/core/gpu_hw_opengl.cpp
+@@ -213,7 +213,7 @@ static void APIENTRY GLDebugCallback(GLenum source, GLenum type, GLuint id, GLen
+ 
+ static bool TryDesktopVersions(retro_hw_render_callback* cb)
+ {
+-  static constexpr std::array<std::tuple<uint32_t, uint32_t>, 11> desktop_versions_to_try = {
++  static constexpr std::array<std::tuple<uint32_t, uint32_t>, 4> desktop_versions_to_try = {
+     {/*{4, 6}, {4, 5}, {4, 4}, {4, 3}, {4, 2}, {4, 1}, {4, 0}, */ {3, 3}, {3, 2}, {3, 1}, {3, 0}}};
+ 
+   for (const auto& [major, minor] : desktop_versions_to_try)
+@@ -240,7 +240,7 @@ static bool TryDesktopVersions(retro_hw_render_callback* cb)
+ 
+ static bool TryESVersions(retro_hw_render_callback* cb)
+ {
+-  static constexpr std::array<std::tuple<uint32_t, uint32_t>, 4> es_versions_to_try = {{{3, 2}, {3, 1}, {3, 0}}};
++  static constexpr std::array<std::tuple<uint32_t, uint32_t>, 3> es_versions_to_try = {{{3, 0}, {3, 1}, {3, 2}}};
+ 
+   for (const auto& [major, minor] : es_versions_to_try)
+   {
+diff --git a/src/libretro/CMakeLists.txt b/src/libretro/CMakeLists.txt
+index a6ca192..59767d4 100644
+--- a/src/libretro/CMakeLists.txt
++++ b/src/libretro/CMakeLists.txt
+@@ -11,6 +11,9 @@ add_library(swanstation_libretro SHARED
+ )
+ 
+ target_link_libraries(swanstation_libretro PRIVATE core common glad vulkan-loader libretro-common)
++if(ANDROID)
++  target_link_libraries(swanstation_libretro PRIVATE c++_static c++abi)
++endif()
+ 
+ # no lib prefix
+ set_target_properties(swanstation_libretro PROPERTIES PREFIX "")
+@@ -27,5 +30,5 @@ endif()
+ 
+ # for android, suffix _android
+ if(ANDROID)
+-  set_target_properties(swanstation_libretro PROPERTIES OUTPUT_NAME "swanstation_libretro_android")
++  set_target_properties(swanstation_libretro PROPERTIES OUTPUT_NAME "ps1_arm32_experimental_libretro_android")
+ endif()
+diff --git a/src/libretro/libretro_host_display.cpp b/src/libretro/libretro_host_display.cpp
+index 42d1873..2a4e8fb 100644
+--- a/src/libretro/libretro_host_display.cpp
++++ b/src/libretro/libretro_host_display.cpp
+@@ -1,4 +1,5 @@
+ #include "libretro_host_display.h"
++#include "software_framebuffer_border.h"
+ #include "common/align.h"
+ #include "core/host_interface.h"
+ #include <array>
+@@ -134,37 +135,18 @@ bool LibretroHostDisplay::BeginSetDisplayPixels(HostDisplayPixelFormat format, u
+   const uint32_t pixel_size = GetDisplayPixelFormatSize(format);
+ 
+   if (g_retro_environment_callback(RETRO_ENVIRONMENT_GET_CURRENT_SOFTWARE_FRAMEBUFFER, &m_software_fb) &&
+-      m_software_fb.format == retro_pf)
++      m_software_fb.data && m_software_fb.format == retro_pf &&
++      m_software_fb.width >= full_width && m_software_fb.height >= full_height &&
++      m_software_fb.pitch >= static_cast<size_t>(full_width) * pixel_size &&
++      m_software_fb.pitch <= UINT32_MAX)
+   {
+     const uint32_t active_left = static_cast<uint32_t>(m_display_active_left);
+     const uint32_t active_right = static_cast<uint32_t>(m_display_width - m_display_active_left - m_display_active_width);
+     const uint32_t active_top = static_cast<uint32_t>(m_display_active_top);
+     const uint32_t active_bottom = static_cast<uint32_t>(m_display_height - m_display_active_top - m_display_active_height);
+     const uint32_t pitch = static_cast<uint32_t>(m_software_fb.pitch);
+-    uint8_t* pixel_start = reinterpret_cast<uint8_t*>(m_software_fb.data);
+-
+-    if (active_top > 0)
+-    {
+-      std::memset(pixel_start, 0, pixel_size * active_top * pitch);
+-      pixel_start += pixel_size * active_top * pitch;
+-    }
+-
+-    if (active_left > 0 || active_right > 0)
+-    {
+-      const uint32_t left_pixel_size = pixel_size * active_left;
+-      const uint32_t right_pixel_size = pixel_size * active_right;
+-      uint8_t* pixel_end = pixel_start + ((active_left + width) * pixel_size);
+-      for (uint32_t i = 0; i < height; i++)
+-      {
+-        std::memset(pixel_start, 0, left_pixel_size);
+-        std::memset(pixel_end, 0, right_pixel_size);
+-        pixel_start += pitch;
+-        pixel_end += pitch;
+-      }
+-    }
+-
+-    if (active_bottom > 0)
+-      std::memset(pixel_start, 0, pixel_size * active_bottom * pitch);
++    ClearSoftwareFramebufferBorders(m_software_fb.data, pitch, pixel_size, active_left, active_right,
++                                    active_top, active_bottom, width, height);
+ 
+     m_frame_buffer_pitch = m_software_fb.pitch;
+     SetDisplayTexture(m_software_fb.data, format, m_software_fb.width, m_software_fb.height, 0, 0, m_software_fb.width,
+diff --git a/src/libretro/libretro_host_interface.cpp b/src/libretro/libretro_host_interface.cpp
+index 6f97a84..dcbfdeb 100644
+--- a/src/libretro/libretro_host_interface.cpp
++++ b/src/libretro/libretro_host_interface.cpp
+@@ -112,13 +112,13 @@ RETRO_API void retro_get_system_info(struct retro_system_info* info)
+ #elif defined(_DEBUG)
+   info->library_name = "SwanStation Debug";
+ #else
+-  info->library_name = "SwanStation";
++  info->library_name = "PS1 ARM32 Experimental";
+ #endif
+ 
+ #ifndef GIT_VERSION
+ #define GIT_VERSION "undefined"
+ #endif
+-  info->library_version = "1.0.0 " GIT_VERSION;
++  info->library_version = "631f0fb-lemuroid-arm32.1";
+   info->valid_extensions = "exe|psexe|cue|bin|img|iso|chd|pbp|ecm|mds|psf|m3u";
+   info->need_fullpath = true;
+   info->block_extract = false;
+@@ -492,7 +492,7 @@ static const char* GetSaveDirectory()
+ 
+ std::string HostInterface::GetSharedMemoryCardPath(uint32_t slot) const
+ {
+-  return StringUtil::StdStringFromFormat("%s" FS_OSPATH_SEPARATOR_STR "duckstation_shared_card_%d.mcd",
++  return StringUtil::StdStringFromFormat("%s" FS_OSPATH_SEPARATOR_STR "ps1_arm32_experimental_card_%d.mcd",
+                                          GetSaveDirectory(), slot + 1);
+ }
+ 
+@@ -519,7 +519,7 @@ std::string HostInterface::GetShaderCacheBasePath() const
+ 
+   // Use a directory named "swanstation" in the system/downloads directory.
+   std::string shader_cache_path = StringUtil::StdStringFromFormat(
+-    "%s" FS_OSPATH_SEPARATOR_STR "swanstation" FS_OSPATH_SEPARATOR_STR, cache_directory_ptr);
++    "%s" FS_OSPATH_SEPARATOR_STR "ps1_arm32_experimental" FS_OSPATH_SEPARATOR_STR, cache_directory_ptr);
+   if (   !path_is_directory(shader_cache_path.c_str())
+       && !path_mkdir(shader_cache_path.c_str()))
+   {
+@@ -1150,6 +1150,8 @@ void* HostInterface::retro_get_memory_data(unsigned id)
+       if (System::IsShutdown()  || type != MemoryCardType::Libretro)
+         break;
+       MemoryCard* const card               = g_pad.GetMemoryCard(0);
++      if (!card)
++        break;
+       MemoryCardImage::DataArray& data     = card->GetData();
+       return data.data();
+     }
+@@ -1229,6 +1231,9 @@ void HostInterface::ReleaseHostDisplay()
+ 
+   m_display->DestroyRenderDevice();
+   m_display.reset();
++  // A frontend may deliver context_destroy after retro_unload_game.
++  // The GPU and its display are gone, so it must not recreate a software GPU.
++  m_using_hardware_renderer = false;
+ }
+ 
+ void HostInterface::OnControllerTypeChanged(uint32_t slot) {}
+@@ -2232,7 +2237,8 @@ bool HostInterface::RequestHardwareRendererContext()
+     case GPURenderer::HardwareOpenGL:
+     {
+       const bool prefer_gles =
+-        (preferred_renderer == RETRO_HW_CONTEXT_OPENGLES2 || preferred_renderer == RETRO_HW_CONTEXT_OPENGLES_VERSION);
++        (preferred_renderer == RETRO_HW_CONTEXT_OPENGLES2 || preferred_renderer == RETRO_HW_CONTEXT_OPENGLES3 ||
++         preferred_renderer == RETRO_HW_CONTEXT_OPENGLES_VERSION);
+       m_hw_render_callback_valid =
+         LibretroOpenGLHostDisplay::RequestHardwareRendererContext(&m_hw_render_callback, prefer_gles);
+     }
+diff --git a/src/libretro/software_framebuffer_border.h b/src/libretro/software_framebuffer_border.h
+new file mode 100644
+index 0000000..6aa9f38
+--- /dev/null
++++ b/src/libretro/software_framebuffer_border.h
+@@ -0,0 +1,23 @@
++// Copyright 2026 Lemuroid contributors. GPL-3.0-or-later.
++#pragma once
++#include <cstddef>
++#include <cstdint>
++#include <cstring>
++
++// pitch is a byte count. Clear only the border; preserve the active rectangle
++// and padding owned by the frontend. Preconditions are validated by the caller.
++inline void ClearSoftwareFramebufferBorders(void* buffer, size_t pitch, uint32_t pixel_size,
++  uint32_t left, uint32_t right, uint32_t top, uint32_t bottom, uint32_t width, uint32_t height)
++{
++  auto* row = static_cast<uint8_t*>(buffer);
++  const size_t row_bytes = static_cast<size_t>(left + width + right) * pixel_size;
++  for (uint32_t y = 0; y < top; ++y, row += pitch)
++    std::memset(row, 0, row_bytes);
++  for (uint32_t y = 0; y < height; ++y, row += pitch)
++  {
++    std::memset(row, 0, static_cast<size_t>(left) * pixel_size);
++    std::memset(row + static_cast<size_t>(left + width) * pixel_size, 0, static_cast<size_t>(right) * pixel_size);
++  }
++  for (uint32_t y = 0; y < bottom; ++y, row += pitch)
++    std::memset(row, 0, row_bytes);
++}
