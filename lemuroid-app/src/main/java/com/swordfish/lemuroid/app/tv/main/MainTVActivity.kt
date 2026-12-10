@@ -115,6 +115,8 @@ class MainTVActivity : BaseTVActivity(), BusyActivity, DescriptionScrollHost {
     private var themedComposeInitialized = false
     private val activeFrontendTheme = mutableStateOf(FrontendTheme.DEFAULT)
     private val activeHubSection = mutableStateOf(TVHubSection.HUB)
+    private val romFolderGate by lazy { com.swordfish.lemuroid.app.shared.hub.RomFolderGate(this) }
+    private val folderResumeRevision = mutableStateOf(0)
     private val isForegroundVisible = mutableStateOf(true)
 
     override fun activity(): Activity = this
@@ -172,6 +174,13 @@ class MainTVActivity : BaseTVActivity(), BusyActivity, DescriptionScrollHost {
         super.onResume()
         GameLauncher.pendingLaunchProfile = null
         isForegroundVisible.value = true
+        folderResumeRevision.value++
+        if (activeHubSection.value != TVHubSection.HUB) {
+            romFolderGate.enter(onReady = {}, onBlocked = {
+                activeHubSection.value = TVHubSection.HUB
+                applyFrontendThemeMode()
+            })
+        }
         applyFrontendThemeMode()
     }
 
@@ -376,7 +385,7 @@ class MainTVActivity : BaseTVActivity(), BusyActivity, DescriptionScrollHost {
                     val tvSyncInProgress by remember {
                         mainViewModel?.inProgress ?: kotlinx.coroutines.flow.flowOf(false)
                     }.collectAsState(initial = false)
-                    val hubFolderDisplayPath = remember(tvSyncInProgress, activeHubSection.value) {
+                    val hubFolderDisplayPath = remember(tvSyncInProgress, activeHubSection.value, folderResumeRevision.value) {
                         HubConfigManager.getReadableGlobalRomFolder(this@MainTVActivity)
                     }
 

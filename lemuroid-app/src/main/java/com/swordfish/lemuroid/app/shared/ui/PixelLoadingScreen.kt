@@ -45,7 +45,7 @@ fun PixelLoadingScreen(
             verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 20.dp),
         ) {
             Image(
-                bitmap = ImageBitmap.imageResource(R.drawable.brand_16bit),
+                bitmap = ImageBitmap.imageResource(R.drawable.brand_portal),
                 contentDescription = null,
                 filterQuality = FilterQuality.None,
                 modifier = Modifier.size(if (compact) 56.dp else 96.dp),

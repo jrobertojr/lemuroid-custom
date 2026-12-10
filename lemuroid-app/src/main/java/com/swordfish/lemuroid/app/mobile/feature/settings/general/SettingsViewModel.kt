@@ -12,6 +12,7 @@ import com.swordfish.lemuroid.lib.savesync.SaveSyncManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 
@@ -50,8 +51,10 @@ class SettingsViewModel(
     val directoryScanInProgress = PendingOperationsMonitor(context).isDirectoryScanInProgress()
 
     private val romsDirectoryFlow =
-        sharedPreferences.getString(context.getString(com.swordfish.lemuroid.lib.R.string.pref_key_extenral_folder))
+        FlowSharedPreferences(com.swordfish.lemuroid.lib.preferences.SharedPreferencesHelper.getSharedPreferences(context))
+            .getString(context.getString(com.swordfish.lemuroid.lib.R.string.pref_key_extenral_folder))
             .asFlow()
+            .onStart { com.swordfish.lemuroid.lib.preferences.RomFolderPreferences.get(context) }
             .flowOn(Dispatchers.IO)
 
     private val biosDirectoryFlow =

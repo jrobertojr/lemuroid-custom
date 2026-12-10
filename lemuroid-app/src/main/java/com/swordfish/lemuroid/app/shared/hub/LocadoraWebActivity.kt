@@ -39,6 +39,10 @@ import com.swordfish.lemuroid.app.LemuroidApplication
 import com.swordfish.lemuroid.app.shared.covers.CoverFallbackInterceptor
 import com.swordfish.lemuroid.app.shared.metadata.CoverDiskCache
 import com.swordfish.lemuroid.app.utils.android.isLocadoraProcess
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
@@ -78,6 +82,8 @@ class LocadoraWebActivity : AppCompatActivity() {
     private val pendingPayloadBytes = AtomicLong(0L)
     private var lastRendererRecoveryMs = 0L
     private var pendingPickCallbackId: String? = null
+    private var pendingPickKey: String? = null
+    private val romFolderGate by lazy { RomFolderGate(this) }
     private val backKeyPressTracker = BackKeyPressTracker()
     private var backDispatchInFlight = false
     private var lastRightStickY = 0f
@@ -89,30 +95,52 @@ class LocadoraWebActivity : AppCompatActivity() {
 
     private val pickFolderLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-            val cbId = pendingPickCallbackId ?: return@registerForActivityResult
+            val cbId = pendingPickCallbackId
             pendingPickCallbackId = null
-            if (result.resultCode != Activity.RESULT_OK || result.data?.data == null) {
-                resolveJsPromise(cbId, JSONObject().put("cancelled", true))
+            val folderKey = pendingPickKey
+            pendingPickKey = null
+            val treeUri = result.data?.data
+            if (result.resultCode != Activity.RESULT_OK || treeUri == null) {
+                cbId?.let { resolveJsPromise(it, JSONObject().put("cancelled", true)) }
                 return@registerForActivityResult
             }
-            val treeUri = result.data!!.data!!
-            runCatching {
-                contentResolver.takePersistableUriPermission(
-                    treeUri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
-                )
+            lifecycleScope.launch {
+                val saved = runCatching {
+                    withContext(Dispatchers.IO) {
+                        com.swordfish.lemuroid.lib.preferences.RomFolderPreferences.retainPermission(
+                            this@LocadoraWebActivity, treeUri, result.data!!.flags,
+                        )
+                        check(DocumentFile.fromTreeUri(this@LocadoraWebActivity, treeUri)
+                            ?.let { it.isDirectory && it.canRead() } == true)
+                        if (folderKey == "games") {
+                            com.swordfish.lemuroid.lib.preferences.RomFolderPreferences.save(this@LocadoraWebActivity, treeUri)
+                            com.swordfish.lemuroid.app.shared.library.LibraryIndexScheduler.scheduleLibrarySync(applicationContext)
+                        }
+                    }
+                }
+                if (isFinishing || isDestroyed) return@launch
+                if (saved.isFailure) {
+                    cbId?.let { rejectJsPromise(it, "Não foi possível manter o acesso à pasta. Selecione novamente e permita o acesso.") }
+                    return@launch
+                }
+                cbId?.let {
+                    resolveJsPromise(it, JSONObject().put("cancelled", false)
+                        .put("uri", treeUri.toString()).put("displayPath", readableUriPath(treeUri)))
+                }
             }
-            val payload =
-                JSONObject()
-                    .put("cancelled", false)
-                    .put("uri", treeUri.toString())
-                    .put("displayPath", readableUriPath(treeUri))
-            resolveJsPromise(cbId, payload)
         }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString("pending-folder-key", pendingPickKey)
+        outState.putString("pending-folder-callback", pendingPickCallbackId)
+        super.onSaveInstanceState(outState)
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingPickKey = savedInstanceState?.getString("pending-folder-key")
+        pendingPickCallbackId = savedInstanceState?.getString("pending-folder-callback")
         applyImmersiveFullScreen()
         onBackPressedDispatcher.addCallback(
             this,
@@ -141,7 +169,10 @@ class LocadoraWebActivity : AppCompatActivity() {
         val content = FrameLayout(this)
         rootContainer = content
         setContentView(content)
-        attachFreshWebView(visuals, globalFolderUri, showLoading = true)
+        romFolderGate.enter(
+            onReady = { attachFreshWebView(visuals, globalFolderUri, showLoading = true) },
+            closeOnDismiss = true,
+        )
     }
 
     private fun trimMemoryForWebView() {
@@ -437,7 +468,7 @@ class LocadoraWebActivity : AppCompatActivity() {
         val effectiveMode = resolveEffectiveUiMode(resources.configuration)
         runCatching {
             ioExecutor.execute {
-                val escapedUri = JSONObject.quote(globalFolderUri)
+                val escapedUri = JSONObject.quote(HubConfigManager.getGlobalRomFolderUri(this@LocadoraWebActivity).orEmpty())
                 val escapedRootPath = JSONObject.quote(HubConfigManager.getReadableGlobalRomFolder(this@LocadoraWebActivity))
                 val discoveredFolders = HubConfigManager.getDiscoveredConsoleFolders(this@LocadoraWebActivity)
                 val discoveredFoldersJson = JSONObject(discoveredFolders).toString()
@@ -593,6 +624,7 @@ class LocadoraWebActivity : AppCompatActivity() {
                           var cfg = rawCfg ? JSON.parse(rawCfg) : {};
                           cfg.folderUris = cfg.folderUris || {};
                           if ($escapedUri) cfg.folderUris.games = $escapedUri;
+                          else delete cfg.folderUris.games;
                           cfg.consoleFolders = Object.assign({}, cfg.consoleFolders || {}, window.__lemuroidDiscoveredFolders || {});
                           localStorage.setItem('locadoura_settings_v1', JSON.stringify(cfg));
                           if (typeof window.__lemuroidReloadSettings === 'function') {
@@ -638,6 +670,7 @@ class LocadoraWebActivity : AppCompatActivity() {
                             resolveJsPromise(prevCb, JSONObject().put("cancelled", true))
                         }
                         pendingPickCallbackId = cbId
+                        pendingPickKey = args.optString("key", "")
                         val intent =
                             Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
                                 addFlags(
@@ -1389,6 +1422,7 @@ class LocadoraWebActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (webView != null) romFolderGate.enter(onReady = {}, closeOnDismiss = true)
         webView?.onResume()
         webView?.evaluateJavascript("window.dispatchEvent(new Event('focus'));", null)
     }

@@ -40,8 +40,8 @@ object SharedPreferencesHelper {
         return SharedPreferencesDataStore(getSharedPreferences(context))
     }
 
-    /** Default shared preferences does not work with multi-process. It's currently used only for
-     *  stored directory which are only read in the main process.*/
+    /** Legacy settings only. Global ROM folders must use [RomFolderPreferences],
+     * because the catalog and library run in different processes. */
     @Deprecated("Uses standard preference manager. This is not supported in multi-processes.")
     fun getLegacySharedPreferences(context: Context): SharedPreferences {
         return PreferenceManager.getDefaultSharedPreferences(context)

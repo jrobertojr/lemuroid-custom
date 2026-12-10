@@ -50,11 +50,8 @@ class StorageAccessFrameworkProvider(private val context: Context) : StorageProv
         return DocumentFileParser.parseDocumentFile(context, baseStorageFile)
     }
 
-    private fun getExternalFolder(): String? {
-        val prefString = context.getString(R.string.pref_key_extenral_folder)
-        val preferenceManager = SharedPreferencesHelper.getLegacySharedPreferences(context)
-        return preferenceManager.getString(prefString, null)
-    }
+    private fun getExternalFolder(): String? =
+        com.swordfish.lemuroid.lib.preferences.RomFolderPreferences.get(context)
 
     private fun traverseDirectoryEntries(rootUri: Uri): Flow<List<BaseStorageFile>> =
         flow {

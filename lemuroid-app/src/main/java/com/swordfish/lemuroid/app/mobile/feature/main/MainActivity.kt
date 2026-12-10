@@ -98,6 +98,14 @@ import javax.inject.Inject
 @OptIn(DelicateCoroutinesApi::class)
 class MainActivity : RetrogradeComponentActivity(), BusyActivity, DescriptionScrollHost {
     override val descriptionScroll = DescriptionScrollInput()
+    private val folderResumeRevision = mutableStateOf(0)
+    private val romFolderGate by lazy { com.swordfish.lemuroid.app.shared.hub.RomFolderGate(this) }
+
+    override fun onResume() {
+        super.onResume()
+        folderResumeRevision.value++
+    }
+
     private val unhandledControllerBack = com.swordfish.lemuroid.app.shared.hub.BackKeyPressTracker()
     private var unhandledControllerBackDownTime: Long? = null
 
@@ -294,8 +302,14 @@ class MainActivity : RetrogradeComponentActivity(), BusyActivity, DescriptionScr
                 }
             }
 
+            LaunchedEffect(activeHubSection, folderResumeRevision.value, returnToHubSettingsOnBack) {
+                if (activeHubSection != "HUB" && !returnToHubSettingsOnBack) {
+                    romFolderGate.enter(onReady = {}, onBlocked = { activeHubSection = "HUB" })
+                }
+            }
+
             var folderDisplayPath by remember { mutableStateOf("") }
-            LaunchedEffect(mainUIState.operationInProgress, activeHubSection) {
+            LaunchedEffect(mainUIState.operationInProgress, activeHubSection, folderResumeRevision.value) {
                 if (activeHubSection == "HUB") {
                     folderDisplayPath =
                         withContext(Dispatchers.IO) {

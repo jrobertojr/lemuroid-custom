@@ -417,30 +417,8 @@ object HubConfigManager {
             .commit()
     }
 
-    fun getGlobalRomFolderUri(context: Context): String? {
-        val key = context.getString(com.swordfish.lemuroid.lib.R.string.pref_key_extenral_folder)
-        val fromHarmony =
-            SharedPreferencesHelper.getSharedPreferences(context)
-                .getString(key, null)
-                ?.takeIf { it.isNotBlank() }
-        if (fromHarmony != null) return fromHarmony
-
-        val fromDefault =
-            androidx.preference.PreferenceManager.getDefaultSharedPreferences(context)
-                .getString(key, null)
-                ?.takeIf { it.isNotBlank() }
-        if (fromDefault != null) return fromDefault
-
-        // Recover older installations only when the indexed library identifies one
-        // unambiguous tree that is still accessible. Never persist an inferred choice.
-        refreshIndexedGamesIfNeeded()
-        return recoverReadableRomTree(indexedCache.snapshot().asSequence().map { it.fileUri }) { raw ->
-            runCatching {
-                val directory = DocumentFile.fromTreeUri(context, Uri.parse(raw))
-                directory != null && directory.isDirectory && directory.canRead()
-            }.getOrDefault(false)
-        }
-    }
+    fun getGlobalRomFolderUri(context: Context): String? =
+        com.swordfish.lemuroid.lib.preferences.RomFolderPreferences.get(context)
 
     fun getReadableGlobalRomFolder(context: Context): String {
         val raw = getGlobalRomFolderUri(context)

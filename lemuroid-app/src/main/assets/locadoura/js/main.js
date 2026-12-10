@@ -969,7 +969,11 @@ function closeGameModal() {
 
 let activeUtilityTab = null; // "menu" | "library" | "downloads" | null
 let utilityModalSeq = 0;
-let tvLibraryCache = [];
+let tvLibraryCache = []; // Visible rows; detail/delete indices refer to this list.
+let tvLibraryItems = [];
+let libraryConsoleId = null;
+let libraryQuery = "";
+let libraryError = null;
 let libraryPage = 0;
 const LIBRARY_PAGE_SIZE = 24;
 let pendingDeleteAction = null;
@@ -1113,26 +1117,58 @@ async function openUtilityModal(tab, { keepPage = false } = {}) {
     return;
   }
 
+  const requestedConsoleId = currentConsoleId;
+  if (libraryConsoleId !== requestedConsoleId) tvLibraryCache = [];
+  if (!keepPage || libraryConsoleId !== requestedConsoleId) {
+    libraryQuery = "";
+    libraryPage = 0;
+  }
+  libraryConsoleId = requestedConsoleId;
+  const selectedConsole = consoles.find(c => c.id === requestedConsoleId);
+  if (titleEl) titleEl.textContent = `Minha Biblioteca • ${selectedConsole?.shortName || selectedConsole?.name || requestedConsoleId}`;
   const reqSeq = ++utilityModalSeq;
-  if (titleEl) titleEl.textContent = "Minha Biblioteca (Todos os Consoles)";
   if (!keepPage || !tvLibraryCache.length) bodyEl.innerHTML = `<p class="sb-desc">Sincronizando biblioteca local...</p>`;
   const res = await getUnifiedLibrary(consoles, loadConsoleGames, loadConsoleArt);
-  if (reqSeq !== utilityModalSeq || activeUtilityTab !== "library" || modal.classList.contains("hidden")) {
-    return;
-  }
-  tvLibraryCache = res.items || [];
-  libraryPage = Math.min(libraryPage, Math.max(0, Math.ceil(tvLibraryCache.length / LIBRARY_PAGE_SIZE) - 1));
+  if (reqSeq !== utilityModalSeq || activeUtilityTab !== "library" || modal.classList.contains("hidden") || requestedConsoleId !== currentConsoleId) return;
+  tvLibraryItems = (res.items || []).filter(entry => entry.consoleId === requestedConsoleId);
+  libraryError = res.error || null;
+  bodyEl.innerHTML = `
+    <div class="library-search-controls">
+      <label for="utility-library-search">Pesquisar neste sistema</label>
+      <div class="library-search-row">
+        <input id="utility-library-search" type="search" class="search-input" placeholder="Nome do jogo ou arquivo…"
+          value="${escapeHtml(libraryQuery)}" autocomplete="off" data-focusable="true" data-focus-key="library-search" data-focus-group="modal-utility" />
+        <button type="button" class="sb-btn-secondary" data-util-action="clear-library-search" data-focusable="true" data-focus-key="library-search-clear" data-focus-group="modal-utility">Limpar</button>
+      </div>
+      <span class="sb-desc">Use o campo de pesquisa ou o atalho de busca do controle.</span>
+    </div>
+    <div id="utility-library-results"></div>`;
+  renderUtilityLibrary(false);
+  focusContent();
+}
 
+function normalizeLibraryQuery(value) {
+  return String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+}
+
+function renderUtilityLibrary(restoreFocus = true) {
+  const resultsEl = document.getElementById("utility-library-results");
+  if (!resultsEl || activeUtilityTab !== "library") return;
+  const query = normalizeLibraryQuery(libraryQuery);
+  tvLibraryCache = tvLibraryItems.filter(entry => !query || normalizeLibraryQuery(
+    `${entry.game.title || ""} ${entry.game.file || ""} ${entry.match.localName || ""}`,
+  ).includes(query));
+  libraryPage = Math.max(0, Math.min(libraryPage, Math.max(0, Math.ceil(tvLibraryCache.length / LIBRARY_PAGE_SIZE) - 1)));
   if (tvLibraryCache.length === 0) {
-    bodyEl.innerHTML = `
-      <p class="sb-desc">${res.error ? escapeHtml(res.error) : "Nenhum jogo indexado. Configure a pasta de jogos na Tela Inicial e sincronize a biblioteca."}</p>
+    resultsEl.innerHTML = `
+      <p class="sb-desc">${libraryError ? escapeHtml(libraryError) : (query ? "Nenhum jogo corresponde à pesquisa neste sistema." : "Nenhum jogo deste sistema na biblioteca. Configure a pasta na Tela Inicial e sincronize.")}</p>
       <button type="button" class="sb-btn-secondary" data-util-action="sync-lib" data-focusable="true" data-focus-group="modal-utility" style="margin-top:10px;">🔄 Sincronizar Agora</button>
     `;
-    focusContent();
+    if (restoreFocus) refreshFocus({ silent: true });
     return;
   }
 
-  bodyEl.innerHTML = `
+  resultsEl.innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;">
       <span class="sb-desc">${tvLibraryCache.length} jogo(s) detectado(s)</span>
       <button type="button" class="sb-btn-secondary" data-util-action="sync-lib" data-focusable="true" data-focus-group="modal-utility">🔄 Sincronizar</button>
@@ -1163,7 +1199,7 @@ async function openUtilityModal(tab, { keepPage = false } = {}) {
       <button type="button" class="sb-btn-secondary" data-util-action="library-next" data-focusable="true" data-focus-group="modal-utility" ${(libraryPage + 1) * LIBRARY_PAGE_SIZE >= tvLibraryCache.length ? "disabled" : ""}>Próxima</button>
     </div>
   `;
-  focusContent();
+  if (restoreFocus) refreshFocus({ silent: true });
 }
 
 function bindModalEvents() {
@@ -1380,6 +1416,12 @@ function bindModalEvents() {
     });
   }
   if (utilBody) {
+    utilBody.addEventListener("input", (e) => {
+      if (activeUtilityTab !== "library" || e.target.id !== "utility-library-search") return;
+      libraryQuery = e.target.value;
+      libraryPage = 0;
+      renderUtilityLibrary();
+    });
     utilBody.addEventListener("click", async (e) => {
       const deleteButton = e.target.closest("[data-util-delete-idx]");
       if (deleteButton) {
@@ -1400,7 +1442,14 @@ function bindModalEvents() {
       const actBtn = e.target.closest("[data-util-action]");
       if (!actBtn) return;
       const act = actBtn.dataset.utilAction;
-      if (act === "open-library" || act === "open-downloads") {
+      if (act === "clear-library-search") {
+        libraryQuery = "";
+        libraryPage = 0;
+        const input = document.getElementById("utility-library-search");
+        if (input) input.value = "";
+        renderUtilityLibrary();
+        if (input) focusElement(input, { silent: true });
+      } else if (act === "open-library" || act === "open-downloads") {
         playConfirm();
         await openUtilityModal(act === "open-library" ? "library" : "downloads");
       } else if (act === "open-settings") {
@@ -1422,7 +1471,7 @@ function bindModalEvents() {
         playConfirm();
         showToast("Iniciando rescan da biblioteca do VideoGame...");
         await syncLocalLibrary({ triggerRescan: true });
-        openUtilityModal("library");
+        openUtilityModal("library", { keepPage: true });
       }
     });
   }
@@ -1650,6 +1699,13 @@ function handleInputAction(action) {
       break;
     }
     case "search": {
+      if (isUtilityModalOpen()) {
+        if (activeUtilityTab === "library") {
+          const input = document.getElementById("utility-library-search");
+          if (input) { focusElement(input, { silent: true }); input.click(); }
+        }
+        break;
+      }
       if (!sidebarOpen && !isGameModalOpen() && !isConfirmModalOpen()) {
         playSwitch();
         if (isSearchModalOpen()) closeSearchModal();

@@ -1,0 +1,11 @@
+# Biblioteca contextual da Locadora — 10/12/2026
+
+A Biblioteca aberta pelo X/Menu e pela ação Biblioteca agora mostra apenas documentos cujo consoleId corresponde ao sistema selecionado na Locadora. O título identifica o sistema. Não altera o índice global, os filtros de repositório nem a Biblioteca móvel separada.
+
+Campo de pesquisa por título/nome do arquivo, sem distinção de caixa ou acentos, com botão Limpar. O atalho de busca do controle dentro da Biblioteca foca esse campo em vez de abrir a busca do catálogo por cima. O foco inicial permanece em detalhes quando há jogos. O campo continua montado ao digitar, inclusive sem resultados; as linhas são atualizadas separadamente. Paginação de24 preservada. Pesquisa reinicia na primeira página; paginação, exclusão e sincronização conservam a consulta. Reabrir a Biblioteca/trocar de sistema reinicia a pesquisa. Respostas antigas não substituem o conteúdo de outra tela/sistema.
+
+Detalhes e exclusão usam índices da lista filtrada, preservando console/documento, identidade de foco e confirmação de exclusão com Cancelar inicial. Nenhuma ROM foi excluída nos testes. A biblioteca é local e memoizada; digitar não consulta catálogos, capas ou servidor.
+
+Validação: 25 verificações Node aprovadas (11 rotas/menu/pesquisa,4 modais/grade e10 índice local), incluindo cinco cenários novos. Navegador Edge headless com DOM/CSS/motor de foco reais, fixtures locais:14 critérios em1280×720 e14 em390×844, com foco inicial, pesquisa, acentos, documento correto, ausência de resultados, campo estável, Limpar, navegação direcional dentro do diálogo e troca de sistema. Isso não é teste físico na TCL nem teclado virtual Android.
+
+APKs ARM64 e ARMv7 compilados; Moto G54 atualizado por-r sem limpar dados e hash conferido. Evidências em build/library-search-20261210. Sem gameplay/download/exclusão real. Nenhuma alteração Kotlin de produção nesta etapa; testes JVM e lint da etapa anterior não foram repetidos para alterações somente de assets. As correções anteriores da pasta global e carregamentos, e o core PS1 experimental de outro chat, foram preservados. Sem nova release pública; candidata local permanece1.17.24/código276 e próxima publicação deve incrementar versão/código.

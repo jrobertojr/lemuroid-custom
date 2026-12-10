@@ -152,6 +152,7 @@ fun InitialHubScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val romFolderGate = remember(context) { RomFolderGate(context) }
     val lifecycleOwner = LocalLifecycleOwner.current
     val visuals = remember(activeTheme) { HubConfigManager.visualsFor(activeTheme) }
     val activeServer = remember(context) { HubConfigManager.getSelectedMultiplayerServer(context) }
@@ -425,11 +426,13 @@ fun InitialHubScreen(
 
     fun openModule(module: HubModule) {
         FrontendSoundEngine.playConfirm(context, activeTheme)
-        when (module) {
-            HubModule.PLAY -> onOpenPlay()
-            HubModule.LOCADORA -> onOpenLocadora()
-            HubModule.MULTIPLAYER -> onOpenMultiplayer()
-        }
+        romFolderGate.enter(onReady = {
+            when (module) {
+                HubModule.PLAY -> onOpenPlay()
+                HubModule.LOCADORA -> onOpenLocadora()
+                HubModule.MULTIPLAYER -> onOpenMultiplayer()
+            }
+        })
     }
 
     fun executeSettingsMenuAction(index: Int) {

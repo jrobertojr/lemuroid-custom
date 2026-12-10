@@ -44,8 +44,10 @@ class SettingsInteractor(
     }
 
     fun resetAllSettings() {
-        SharedPreferencesHelper.getLegacySharedPreferences(context).edit().clear().apply()
-        SharedPreferencesHelper.getSharedPreferences(context).edit().clear().apply()
+        SharedPreferencesHelper.getLegacySharedPreferences(context).edit().clear().commit()
+        SharedPreferencesHelper.getSharedPreferences(context).edit().clear()
+            .putBoolean(com.swordfish.lemuroid.lib.preferences.RomFolderPreferences.CANONICAL_MARKER, true)
+            .commit()
         LibraryIndexScheduler.scheduleLibrarySync(context.applicationContext)
         CacheCleanerWork.enqueueCleanCacheAll(context.applicationContext)
         deleteDownloadedCores()
