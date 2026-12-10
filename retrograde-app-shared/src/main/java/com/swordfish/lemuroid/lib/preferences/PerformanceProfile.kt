@@ -9,6 +9,7 @@ import android.os.Build
 import com.swordfish.lemuroid.lib.core.CoreVariable
 import com.swordfish.lemuroid.lib.library.CoreID
 import com.swordfish.lemuroid.lib.library.SystemID
+import com.swordfish.lemuroid.lib.library.PsxN64CoreConfigs
 import com.swordfish.lemuroid.lib.library.db.entity.Game
 
 enum class PerformanceProfile(val prefValue: String) {
@@ -99,6 +100,7 @@ object PerformanceProfileManager {
         coreID: CoreID,
     ): List<CoreVariable> {
         CorePerformancePolicies.options(profile, coreID)?.let { return it }
+        PsxN64CoreConfigs.profileOptions(profile, coreID)?.let { return it }
         // Portable settings apply to all five profiles; manual options still win.
         // Manual core preferences are still merged after profile values by CoreVariablesManager.
         when (coreID) {

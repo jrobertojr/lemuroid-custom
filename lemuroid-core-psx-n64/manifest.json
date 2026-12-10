@@ -1,0 +1,141 @@
+{
+  "retrieved_utc": "2026-12-10",
+  "sources": {
+    "duckstation": [
+      "https://github.com/stenzek/duckstation.git",
+      "573c8370d75d38e922fa7b9f99d9c87c1f913c5d"
+    ],
+    "beetle": [
+      "https://github.com/libretro/beetle-psx-libretro.git",
+      "f7878da1395dafc42c1d096d71956c67e152bbeb"
+    ],
+    "mupen-legacy": [
+      "https://github.com/libretro/mupen64plus-libretro.git",
+      "ab8134ac90a567581df6de4fc427dd67bfad1b17"
+    ]
+  },
+  "ndk": "27.2.12479018",
+  "api": 23,
+  "notes": "Source builds with reviewed Android compatibility patches. No publisher signature or gameplay certification implied.",
+  "patches": {
+    "patches/beetle.patch": "0e3e21bfb31f29d23fef8117c7c94af264f81a6f89f633d25c20308506493e5a",
+    "patches/duckstation.patch": "f20c08a46b0e8e2226ad72d91fc1858d26d9faaa1eb870bfc8297bc96613d4f3",
+    "patches/mupen-legacy.patch": "185f1c0db90614c2458f963f5448b5ccb13e561d643d2c4da16907bd7562f675",
+    "patches/mupen-jni/Android.mk": "51fd658958e10c7f36f8ecb2e191468944bfd8254724c4d1773126d608a71e08",
+    "patches/mupen-jni/Application.mk": "dd4dab6a7972c34c286b74136de0cab14a653d12932a5dd1b6f6867d1be33065"
+  },
+  "libraries": [
+    {
+      "core": "mednafen_psx",
+      "abi": "armeabi-v7a",
+      "file": "src/main/jniLibs/armeabi-v7a/libmednafen_psx_libretro_android.so",
+      "sha256": "6f3f893d8359ffebfb7ef409d7deb1cdb8404c2db7f1cf4c730c2f69fbb7c150",
+      "bytes": 7967928
+    },
+    {
+      "core": "mednafen_psx",
+      "abi": "arm64-v8a",
+      "file": "src/main/jniLibs/arm64-v8a/libmednafen_psx_libretro_android.so",
+      "sha256": "c6e8f07cdaf437ac4cd9dd2b006ec1e46d6b05703fc1f0e90ab44ead69d72bd3",
+      "bytes": 13396392
+    },
+    {
+      "core": "mednafen_psx",
+      "abi": "x86",
+      "file": "src/main/jniLibs/x86/libmednafen_psx_libretro_android.so",
+      "sha256": "50bce42c7192c99aaed6aae5eedbdb071652d5fbc91ef7a3ed430768ee7b3b11",
+      "bytes": 14837440
+    },
+    {
+      "core": "mednafen_psx",
+      "abi": "x86_64",
+      "file": "src/main/jniLibs/x86_64/libmednafen_psx_libretro_android.so",
+      "sha256": "7cf0caf3fa431958c8a3657941a18f81d3686412a747e549cc3c206e5631cdb9",
+      "bytes": 16049896
+    },
+    {
+      "core": "mednafen_psx_hw",
+      "abi": "armeabi-v7a",
+      "file": "src/main/jniLibs/armeabi-v7a/libmednafen_psx_hw_libretro_android.so",
+      "sha256": "fedf51b4f684bb7a3f1af129e089018f0877f6d61dc75c1acc6e2c83afdcc94c",
+      "bytes": 10147180
+    },
+    {
+      "core": "mednafen_psx_hw",
+      "abi": "arm64-v8a",
+      "file": "src/main/jniLibs/arm64-v8a/libmednafen_psx_hw_libretro_android.so",
+      "sha256": "df3fa78e2ab4ff79614dc1c91b2ead271c3b2eae02a48be3b01cd621f173b550",
+      "bytes": 16488784
+    },
+    {
+      "core": "mednafen_psx_hw",
+      "abi": "x86",
+      "file": "src/main/jniLibs/x86/libmednafen_psx_hw_libretro_android.so",
+      "sha256": "1d3e301378f551e5fe7a845c0c394def8a96eac37d4109ad52a82d0c773c7844",
+      "bytes": 17467292
+    },
+    {
+      "core": "mednafen_psx_hw",
+      "abi": "x86_64",
+      "file": "src/main/jniLibs/x86_64/libmednafen_psx_hw_libretro_android.so",
+      "sha256": "a2751117104fee2572647a662d3ced33a4241afad68bf6bca87c8429bef0f281",
+      "bytes": 19273944
+    },
+    {
+      "core": "duckstation",
+      "abi": "armeabi-v7a",
+      "file": "src/main/jniLibs/armeabi-v7a/libduckstation_libretro_android.so",
+      "sha256": "2ade7e430e1002db658b250c9ab04a495b1ec88fbee2824c97b2dded0586a252",
+      "bytes": 6272984
+    },
+    {
+      "core": "duckstation",
+      "abi": "arm64-v8a",
+      "file": "src/main/jniLibs/arm64-v8a/libduckstation_libretro_android.so",
+      "sha256": "180becb037903cdf8162a6632d74880d464663a8613eea59ed116bbb805f3c0d",
+      "bytes": 6800384
+    },
+    {
+      "core": "duckstation",
+      "abi": "x86",
+      "file": "src/main/jniLibs/x86/libduckstation_libretro_android.so",
+      "sha256": "9436f3060066fe90e32f877d4e0c94925484ebb6c41c5ab8ad0d8d4be04d75ae",
+      "bytes": 6251732
+    },
+    {
+      "core": "duckstation",
+      "abi": "x86_64",
+      "file": "src/main/jniLibs/x86_64/libduckstation_libretro_android.so",
+      "sha256": "44d3f716a731f2782ac12938af010ce4016bd0ac6683883862195f71be1fae41",
+      "bytes": 6638256
+    },
+    {
+      "core": "mupen64plus_legacy",
+      "abi": "armeabi-v7a",
+      "file": "src/main/jniLibs/armeabi-v7a/libmupen64plus_legacy_libretro_android.so",
+      "sha256": "21868004a111c8e3b4f7dbaa0331a15365fafb63e4bfb14384bac538bb3c0362",
+      "bytes": 2283368
+    },
+    {
+      "core": "mupen64plus_legacy",
+      "abi": "arm64-v8a",
+      "file": "src/main/jniLibs/arm64-v8a/libmupen64plus_legacy_libretro_android.so",
+      "sha256": "b9c849b23d808fc0450c77a1930653e10df7dcb17270a16ecda5a0bb62661a09",
+      "bytes": 2345896
+    },
+    {
+      "core": "mupen64plus_legacy",
+      "abi": "x86",
+      "file": "src/main/jniLibs/x86/libmupen64plus_legacy_libretro_android.so",
+      "sha256": "eb7492145aa2b89d9b310051fda9eeb7d1d1bcfbe07561c9f79d066120a054a9",
+      "bytes": 2331528
+    },
+    {
+      "core": "mupen64plus_legacy",
+      "abi": "x86_64",
+      "file": "src/main/jniLibs/x86_64/libmupen64plus_legacy_libretro_android.so",
+      "sha256": "9fa1b067671d0a9753497b104f62e0978b6cdd77222e976ec05953907b6c989a",
+      "bytes": 2442064
+    }
+  ]
+}

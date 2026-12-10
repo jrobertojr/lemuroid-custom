@@ -1,0 +1,180 @@
+diff --git a/dep/minizip/CMakeLists.txt b/dep/minizip/CMakeLists.txt
+index 6a05c01..61027da 100644
+--- a/dep/minizip/CMakeLists.txt
++++ b/dep/minizip/CMakeLists.txt
+@@ -20,3 +20,7 @@ target_include_directories(minizip PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include"
+ target_include_directories(minizip INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+ target_link_libraries(minizip zlib)
+ 
++
++if(ANDROID)
++ target_compile_definitions(minizip PRIVATE USE_FILE32API)
++endif()
+diff --git a/dep/xbyak/xbyak/xbyak.h b/dep/xbyak/xbyak/xbyak.h
+index 431dc49..33695c0 100644
+--- a/dep/xbyak/xbyak/xbyak.h
++++ b/dep/xbyak/xbyak/xbyak.h
+@@ -367,7 +367,7 @@ public:
+ 		ZMM = 1 << 6,
+ 		OPMASK = 1 << 7
+ 	};
+-	enum Code {
++	enum Code : unsigned int {
+ #ifdef XBYAK64
+ 		RAX = 0, RCX, RDX, RBX, RSP, RBP, RSI, RDI, R8, R9, R10, R11, R12, R13, R14, R15,
+ 		R8D = 8, R9D, R10D, R11D, R12D, R13D, R14D, R15D,
+diff --git a/src/duckstation-libretro/CMakeLists.txt b/src/duckstation-libretro/CMakeLists.txt
+index 6efc85d..2d76e34 100644
+--- a/src/duckstation-libretro/CMakeLists.txt
++++ b/src/duckstation-libretro/CMakeLists.txt
+@@ -42,3 +42,7 @@ endif()
+ if(ANDROID)
+   set_target_properties(duckstation_libretro PROPERTIES OUTPUT_NAME "duckstation_libretro_android")
+ endif()
++
++if(ANDROID)
++ target_link_libraries(duckstation_libretro PRIVATE c++_static c++abi)
++endif()
+diff --git a/src/duckstation-libretro/libretro_host_interface.cpp b/src/duckstation-libretro/libretro_host_interface.cpp
+index bb5f647..1837108 100644
+--- a/src/duckstation-libretro/libretro_host_interface.cpp
++++ b/src/duckstation-libretro/libretro_host_interface.cpp
+@@ -7,6 +7,8 @@
+ #include "common/string_util.h"
+ #include "core/analog_controller.h"
+ #include "core/bus.h"
++#include "core/memory_card.h"
++#include "core/pad.h"
+ #include "core/cheats.h"
+ #include "core/digital_controller.h"
+ #include "core/gpu.h"
+@@ -38,6 +40,17 @@ retro_audio_sample_batch_t g_retro_audio_sample_batch_callback;
+ retro_input_poll_t g_retro_input_poll_callback;
+ retro_input_state_t g_retro_input_state_callback;
+ 
++// Frontend controller choices must survive LoadSettings and option refreshes.
++static std::array<std::optional<ControllerType>, NUM_CONTROLLER_AND_CARD_PORTS> s_controller_devices{};
++void LibretroHostInterface::SetControllerPortDevice(unsigned port, unsigned device)
++{
++  if (port >= s_controller_devices.size()) return;
++  ControllerType type = device == RETRO_DEVICE_NONE ? ControllerType::None :
++    (device == RETRO_DEVICE_SUBCLASS(RETRO_DEVICE_ANALOG, 0) ? ControllerType::AnalogController : ControllerType::DigitalController);
++  s_controller_devices[port] = type;
++  g_settings.controller_types[port] = type;
++  if (System::IsValid()) System::UpdateControllers();
++}
+ static retro_log_callback s_libretro_log_callback = {};
+ static bool s_libretro_log_callback_valid = false;
+ static bool s_libretro_log_callback_registered = false;
+@@ -416,6 +429,11 @@ void* LibretroHostInterface::retro_get_memory_data(unsigned id)
+ {
+   switch (id)
+   {
++    case RETRO_MEMORY_SAVE_RAM:
++    {
++      MemoryCard* card = System::IsShutdown() ? nullptr : g_pad.GetMemoryCard(0);
++      return card ? const_cast<u8*>(card->GetData().data()) : nullptr;
++    }
+     case RETRO_MEMORY_SYSTEM_RAM:
+       return System::IsShutdown() ? nullptr : Bus::g_ram;
+ 
+@@ -428,6 +446,8 @@ size_t LibretroHostInterface::retro_get_memory_size(unsigned id)
+ {
+   switch (id)
+   {
++    case RETRO_MEMORY_SAVE_RAM:
++      return !System::IsShutdown() && g_pad.GetMemoryCard(0) ? MemoryCardImage::DATA_SIZE : 0;
+     case RETRO_MEMORY_SYSTEM_RAM:
+       return Bus::RAM_SIZE;
+ 
+@@ -665,7 +685,7 @@ static std::array<retro_core_option_definition, 52> s_option_definitions = {{
+    "Increases the field of view from 4:3 to the chosen display aspect ratio in 3D games. For 2D games, or games which "
+    "use pre-rendered backgrounds, this enhancement will not work as expected.",
+    {{"true", "Enabled"}, {"false", "Disabled"}},
+-   "false"},
++   "true"},
+   {"duckstation_GPU.PGXPEnable",
+    "PGXP Geometry Correction",
+    "Reduces \"wobbly\" polygons by attempting to preserve the fractional component through memory transfers. Only "
+@@ -717,7 +737,7 @@ static std::array<retro_core_option_definition, 52> s_option_definitions = {{
+     {"2:1 (VRAM 1:1)", "2:1 (VRAM 1:1)"},
+     {"1:1", "1:1"},
+     {"PAR 1:1", "PAR 1:1"}},
+-   "Auto"},
++   "16:9"},
+   {"duckstation_Display.CropMode",
+    "Crop Mode",
+    "Changes how much of the image is cropped. Some games display garbage in the overscan area which is typically "
+@@ -902,8 +922,26 @@ bool LibretroHostInterface::SetCoreOptions()
+     return g_retro_environment_callback(RETRO_ENVIRONMENT_SET_CORE_OPTIONS, &s_option_definitions);
+   }
+ 
+-  // use legacy options struct, which sucks. do we need to?
+-  return false;
++  // LibretroDroid 0.14 supports the original option API. Keep the backing strings
++  // alive, and put each declared default first as required by that API.
++  static std::array<std::string, 52> legacy_descriptions;
++  static std::array<retro_variable, 52> legacy_variables{};
++  for (size_t i = 0; i < s_option_definitions.size(); ++i)
++  {
++    const auto& option = s_option_definitions[i];
++    if (!option.key) break;
++    const char* default_value = option.default_value ? option.default_value : option.values[0].value;
++    auto& description = legacy_descriptions[i];
++    description = std::string(option.desc) + "; " + default_value;
++    for (const auto& value : option.values)
++    {
++      if (!value.value) break;
++      if (std::strcmp(value.value, default_value) != 0)
++        description += std::string("|") + value.value;
++    }
++    legacy_variables[i] = {option.key, description.c_str()};
++  }
++  return g_retro_environment_callback(RETRO_ENVIRONMENT_SET_VARIABLES, legacy_variables.data());
+ }
+ 
+ bool LibretroHostInterface::HasCoreVariablesChanged()
+@@ -933,6 +971,9 @@ void LibretroHostInterface::LoadSettings()
+   LibretroSettingsInterface si;
+   HostInterface::LoadSettings(si);
+ 
++  for (u32 i = 0; i < NUM_CONTROLLER_AND_CARD_PORTS; i++)
++    if (s_controller_devices[i]) g_settings.controller_types[i] = *s_controller_devices[i];
++
+   // turn percentage into fraction for overclock
+   const u32 overclock_percent = static_cast<u32>(std::max(si.GetIntValue("CPU", "Overclock", 100), 1));
+   Settings::CPUOverclockPercentToFraction(overclock_percent, &g_settings.cpu_overclock_numerator,
+diff --git a/src/duckstation-libretro/libretro_host_interface.h b/src/duckstation-libretro/libretro_host_interface.h
+index 6dc71e1..abe7b37 100644
+--- a/src/duckstation-libretro/libretro_host_interface.h
++++ b/src/duckstation-libretro/libretro_host_interface.h
+@@ -19,6 +19,7 @@ public:
+ 
+   ALWAYS_INLINE u32 GetResolutionScale() const { return g_settings.gpu_resolution_scale; }
+ 
++  void SetControllerPortDevice(unsigned port, unsigned device);
+   bool Initialize() override;
+   void Shutdown() override;
+ 
+diff --git a/src/duckstation-libretro/main.cpp b/src/duckstation-libretro/main.cpp
+index a644273..89e6eb1 100644
+--- a/src/duckstation-libretro/main.cpp
++++ b/src/duckstation-libretro/main.cpp
+@@ -35,7 +35,7 @@ RETRO_API void retro_get_system_info(struct retro_system_info* info)
+   info->library_name = "DuckStation";
+ #endif
+ 
+-  info->library_version = g_scm_tag_str;
++  info->library_version = "573c837-lemuroid2";
+   info->valid_extensions = "exe|cue|bin|chd|psf|m3u";
+   info->need_fullpath = true;
+   info->block_extract = false;
+@@ -48,7 +48,7 @@ RETRO_API void retro_get_system_av_info(struct retro_system_av_info* info)
+ 
+ RETRO_API void retro_set_controller_port_device(unsigned port, unsigned device)
+ {
+-  Log_ErrorPrintf("retro_set_controller_port_device(%u, %u)", port, device);
++  g_libretro_host_interface.SetControllerPortDevice(port, device);
+ }
+ 
+ RETRO_API void retro_reset(void)

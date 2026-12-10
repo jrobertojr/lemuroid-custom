@@ -10,8 +10,8 @@ plugins {
 
 android {
     defaultConfig {
-        versionCode = 273
-        versionName = "1.17.21" // Always remember to update Cores Tag!
+        versionCode = 274
+        versionName = "1.17.22" // Always remember to update Cores Tag!
         applicationId = "com.swordfish.lemuroid"
 
         // Optional device APK: avoid unused native ABIs on storage-limited TVs.
@@ -148,6 +148,7 @@ dependencies {
     implementation(project(":lemuroid-core-desmume2015"))
     implementation(project(":lemuroid-core-dsperate"))
     implementation(project(":lemuroid-core-alternatives"))
+    implementation(project(":lemuroid-core-psx-n64"))
 
     "baselineProfile"(project(":baselineprofile"))
     implementation(deps.libs.androidx.profileInstaller)

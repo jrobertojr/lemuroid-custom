@@ -76,3 +76,4 @@ if (usePlayDynamicFeatures()) {
 }
 
 include(":lemuroid-core-alternatives")
+include(":lemuroid-core-psx-n64")

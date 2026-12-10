@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="setting_psx_widescreen_hack">Widescreen hack (may distort 2D games)</string>
+    <string name="setting_psx_aspect_ratio">Display aspect ratio</string>
+    <string name="value_psx_widescreen_enabled">Enabled</string>
+    <string name="value_psx_widescreen_disabled">Disabled</string>
     <string name="setting_noods_arm7_hle">Fast ARM7 emulation (may affect compatibility)</string>
     <string name="setting_noods_high_res">High resolution 3D</string>
     <string name="setting_noods_threads">3D rendering workers</string>

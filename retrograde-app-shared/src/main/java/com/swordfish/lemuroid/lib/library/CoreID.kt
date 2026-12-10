@@ -146,6 +146,10 @@ enum class CoreID(
     MESEN("mesen", "Mesen — Precisão / Compatibilidade", "libmesen_compat_libretro_android.so"),
     MESEN_S("mesen-s", "Mesen-S — Precisão / Compatibilidade", "libmesen-s_compat_libretro_android.so"),
     RACE("race", "RACE — Desempenho", "librace_libretro_android.so"),
+    BEETLE_PSX("mednafen_psx", "Beetle PSX — Precisão (BIOS PS1)", "libmednafen_psx_libretro_android.so"),
+    BEETLE_PSX_HW("mednafen_psx_hw", "Beetle PSX HW — OpenGL (BIOS PS1)", "libmednafen_psx_hw_libretro_android.so"),
+    DUCKSTATION("duckstation", "DuckStation — Libretro legado (BIOS PS1)", "libduckstation_libretro_android.so"),
+    MUPEN64_PLUS_LEGACY("mupen64plus_legacy", "Mupen64Plus — Legado", "libmupen64plus_legacy_libretro_android.so"),
     ;
 
     companion object {

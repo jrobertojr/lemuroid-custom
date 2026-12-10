@@ -1,0 +1,4 @@
+# Preserve pinned patches/build recipes and upstream notices byte-for-byte.
+patches/** -text -whitespace
+src/main/assets/core-licenses/** -text -whitespace
+src/main/jniLibs/** binary

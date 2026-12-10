@@ -1541,7 +1541,7 @@ data class GameSystem(
                     },
                 )
             }
-            return system.copy(systemCoreConfigs = system.systemCoreConfigs + additional)
+            return system.copy(systemCoreConfigs = system.systemCoreConfigs + additional + PsxN64CoreConfigs.forSystem(system))
         }
 
         private val byIdCache by lazy { mapOf(*SYSTEMS.map { it.id.dbname to it }.toTypedArray()) }

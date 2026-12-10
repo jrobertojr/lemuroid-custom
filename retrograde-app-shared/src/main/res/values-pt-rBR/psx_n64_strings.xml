@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="setting_psx_widescreen_hack">Forçar widescreen (pode distorcer jogos 2D)</string>
+    <string name="setting_psx_aspect_ratio">Proporção da imagem</string>
+    <string name="value_psx_widescreen_enabled">Ativado</string>
+    <string name="value_psx_widescreen_disabled">Desativado</string>
+</resources>

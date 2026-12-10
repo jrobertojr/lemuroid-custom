@@ -260,6 +260,20 @@ class BiosManager(private val directoriesManager: DirectoriesManager) {
         private val SUPPORTED_BIOS =
             listOf(
                 Bios(
+                    "scph5500.bin",
+                    "8DD7D5296A650FAC7319BCE665A6A53C",
+                    "PS Original 3.0 NTSC-J",
+                    SystemID.PSX,
+                    externalName = "scph5500.bin",
+                ),
+                Bios(
+                    "scph5502.bin",
+                    "32736F17079D0B2B7024407C39BD3050",
+                    "PS Original 3.0 PAL",
+                    SystemID.PSX,
+                    externalName = "scph5502.bin",
+                ),
+                Bios(
                     "scph101.bin",
                     "6E3735FF4C7DC899EE98981385F6F3D0",
                     "PS One 4.5 NTSC-U/C",

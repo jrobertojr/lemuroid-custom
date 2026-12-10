@@ -754,7 +754,7 @@ object MultiplayerRomSyncManager {
             "gearsystem" in lower -> "sms"
             "mgba" in lower || "vba" in lower || "gpsp" in lower -> "gba"
             "gambatte" in lower || "sameboy" in lower -> "gbc"
-            "pcsx" in lower || "swanstation" in lower || "beetle psx" in lower -> "psx"
+            "pcsx" in lower || "swanstation" in lower || "duckstation" in lower || "beetle psx" in lower -> "psx"
             "mupen" in lower || "parallel" in lower -> "n64"
             "ppsspp" in lower -> "psp"
             "desmume" in lower || "melonds" in lower || "noods" in lower || "dsperate" in lower -> "nds"
