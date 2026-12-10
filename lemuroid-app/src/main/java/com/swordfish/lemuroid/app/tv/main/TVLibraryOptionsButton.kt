@@ -15,6 +15,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -23,7 +24,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 
-/** A real touch/D-pad target; the footer shortcut alone is not an actionable menu. */
+/** Touch target; TV controllers open options with Start/Menu without leaving the collection. */
 @Composable
 internal fun TVLibraryOptionsButton(
     accentColor: Color,
@@ -37,6 +38,7 @@ internal fun TVLibraryOptionsButton(
     Surface(
         modifier = modifier
             .heightIn(min = 48.dp)
+            .focusProperties { canFocus = false }
             .focusRequester(focusRequester)
             .onFocusChanged {
                 focused = it.isFocused

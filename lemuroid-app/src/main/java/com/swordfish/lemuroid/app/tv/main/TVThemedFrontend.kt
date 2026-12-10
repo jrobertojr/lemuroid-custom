@@ -808,10 +808,7 @@ private fun TVThemedFrontendContent(
                                     FrontendTheme.LOCADORA -> selectedGameIndex < 6
                                     else -> true
                                 }
-                                if (firstRow || filteredEntries.isEmpty()) {
-                                    filterFocusRequest++
-                                    return@onPreviewKeyEvent true
-                                }
+                                if (firstRow || filteredEntries.isEmpty()) return@onPreviewKeyEvent true
                                 when (theme) {
                                     FrontendTheme.NETFLIX -> {
                                         val rowCount = netflixRows.size
@@ -1408,7 +1405,7 @@ private fun TVFilterPill(
             Modifier
                 .optionalFocusRequester(focusRequester)
                 .onFocusChanged { focused = it.isFocused }
-                .focusProperties { down = libraryFocusRequester; up = FocusRequester.Cancel }
+                .focusProperties { canFocus = false }
                 .tvConfirmKeyAction(onClick)
                 .clickable(onClick = onClick),
         shape = RoundedCornerShape(50),
@@ -1504,7 +1501,7 @@ private fun TVConsoleFooterBar(
                 label = "Reescanear",
                 textColor = Color.White.copy(alpha = 0.82f),
             )
-            Box(Modifier.clickable(onClick = onOpenSettings)) {
+            Box(Modifier.focusProperties { canFocus = false }.clickable(onClick = onOpenSettings)) {
                 com.swordfish.lemuroid.app.mobile.shared.compose.ui.GamepadHintPill(
                     glyph = com.swordfish.lemuroid.app.mobile.shared.compose.ui.GamepadGlyph.START,
                     label = "Opções",

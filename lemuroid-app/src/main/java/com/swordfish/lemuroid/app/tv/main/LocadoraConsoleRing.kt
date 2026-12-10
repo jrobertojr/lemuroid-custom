@@ -112,7 +112,7 @@ fun LocadoraConsoleRingScreen(
                 .onPreviewKeyEvent { keyEvent ->
                     if (settingsFocused) return@onPreviewKeyEvent false
                     if (keyEvent.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_UP) {
-                        if (keyEvent.type == KeyEventType.KeyDown) settingsFocusRequester.requestFocus()
+                        // Up stays in the console selector; Start/Menu opens options.
                         return@onPreviewKeyEvent true
                     }
                     val nativeEvent = keyEvent.nativeKeyEvent

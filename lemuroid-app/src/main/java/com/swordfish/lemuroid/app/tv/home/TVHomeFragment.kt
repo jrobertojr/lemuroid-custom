@@ -68,25 +68,7 @@ class TVHomeFragment : BrowseSupportFragment() {
                             )
                         findNavController().navigate(action)
                     }
-                    is TVSetting -> {
-                        when (item.type) {
-                            TVSettingType.STOP_RESCAN ->
-                                LibraryIndexScheduler.cancelLibrarySync(
-                                    requireContext().applicationContext,
-                                )
-                            TVSettingType.RESCAN ->
-                                LibraryIndexScheduler.scheduleLibrarySync(
-                                    requireContext().applicationContext,
-                                )
-                            TVSettingType.CHOOSE_DIRECTORY -> launchFolderPicker()
-                            TVSettingType.SETTINGS -> launchTVSettings()
-                            TVSettingType.SHOW_ALL_FAVORITES -> launchFavorites()
-                            TVSettingType.SAVE_SYNC ->
-                                SaveSyncWork.enqueueManualWork(
-                                    requireContext().applicationContext,
-                                )
-                        }
-                    }
+                    is TVSetting -> performSetting(item)
                 }
             }
 
@@ -98,6 +80,8 @@ class TVHomeFragment : BrowseSupportFragment() {
         savedInstanceState: Bundle?,
     ) {
         super.onViewCreated(view, savedInstanceState)
+        headersState = HEADERS_DISABLED
+        title = "Jogar · START Opções"
         view.setBackgroundResource(R.drawable.theme_art_essential)
 
         recreateAdapter(
@@ -118,7 +102,10 @@ class TVHomeFragment : BrowseSupportFragment() {
         }
     }
 
+    private var browsingState = TVHomeViewModel.HomeViewState()
+
     private fun update(viewState: TVHomeViewModel.HomeViewState) {
+        browsingState = viewState
         val adapterHasFavorites = findAdapterById<ObjectAdapter>(FAVORITES_ADAPTER) != null
         val adapterHasGames = findAdapterById<ObjectAdapter>(RECENTS_ADAPTER) != null
         val adapterHasSystems = findAdapterById<ObjectAdapter>(SYSTEM_ADAPTER) != null
@@ -136,14 +123,7 @@ class TVHomeFragment : BrowseSupportFragment() {
         }
 
         findAdapterById<ArrayObjectAdapter>(FAVORITES_ADAPTER)?.apply {
-            if (viewState.favoritesGames.size <= TVHomeViewModel.CAROUSEL_MAX_ITEMS) {
-                setItems(viewState.favoritesGames, LEANBACK_MULTI_DIFF_CALLBACK)
-            } else {
-                val allItems =
-                    viewState.favoritesGames.subList(0, TVHomeViewModel.CAROUSEL_MAX_ITEMS) +
-                        listOf(TVSetting(TVSettingType.SHOW_ALL_FAVORITES))
-                setItems(allItems, LEANBACK_MULTI_DIFF_CALLBACK)
-            }
+            setItems(viewState.favoritesGames.take(TVHomeViewModel.CAROUSEL_MAX_ITEMS), LEANBACK_GAME_DIFF_CALLBACK)
         }
 
         findAdapterById<ArrayObjectAdapter>(RECENTS_ADAPTER)
@@ -152,10 +132,7 @@ class TVHomeFragment : BrowseSupportFragment() {
         findAdapterById<ArrayObjectAdapter>(SYSTEM_ADAPTER)
             ?.setItems(viewState.metaSystems, LEANBACK_SYSTEM_DIFF_CALLBACK)
 
-        findAdapterById<ArrayObjectAdapter>(SETTINGS_ADAPTER)?.setItems(
-            buildSettingsRowItems(viewState.indexInProgress, viewState.scanInProgress),
-            LEANBACK_SETTING_DIFF_CALLBACK,
-        )
+
     }
 
     private fun <T> findAdapterById(id: Long): T? {
@@ -179,10 +156,6 @@ class TVHomeFragment : BrowseSupportFragment() {
             resources.getDimensionPixelSize(
                 com.swordfish.lemuroid.lib.R.dimen.systems_card_padding,
             )
-        val settingsCardPadding =
-            resources.getDimensionPixelSize(
-                com.swordfish.lemuroid.lib.R.dimen.settings_card_padding,
-            )
 
         if (includeFavorites) {
             val presenter = ClassPresenterSelector()
@@ -205,13 +178,6 @@ class TVHomeFragment : BrowseSupportFragment() {
             result.add(ListRow(HeaderItem(SYSTEM_ADAPTER, title), systemItems))
         }
 
-        val settingsItems = ArrayObjectAdapter(SettingPresenter(cardSize, settingsCardPadding))
-        settingsItems.setItems(
-            buildSettingsRowItems(indexInProgress = false, scanInProgress = false),
-            LEANBACK_SETTING_DIFF_CALLBACK,
-        )
-        val settingsTitle = resources.getString(R.string.tv_home_section_settings)
-        result.add(ListRow(HeaderItem(SETTINGS_ADAPTER, settingsTitle), settingsItems))
 
         adapter = result
     }
@@ -232,6 +198,41 @@ class TVHomeFragment : BrowseSupportFragment() {
 
             add(TVSetting(TVSettingType.CHOOSE_DIRECTORY, !indexInProgress))
             add(TVSetting(TVSettingType.SETTINGS, !indexInProgress))
+        }
+    }
+
+    /** The content rows contain games/consoles only. Other actions enter through Start/Menu. */
+    fun openControllerOptions() {
+        val actions = buildSettingsRowItems(browsingState.indexInProgress, browsingState.scanInProgress)
+            .filter { it.enabled } + TVSetting(TVSettingType.SHOW_ALL_FAVORITES)
+        val labels = actions.map { getString(it.type.text) } + getString(R.string.title_search)
+        val dialog = android.app.AlertDialog.Builder(requireContext())
+            .setTitle("Opções · Jogar")
+            .setItems(labels.toTypedArray()) { _, index ->
+                if (index == actions.size) findNavController().navigate(R.id.navigation_search)
+                else actions.getOrNull(index)?.let(::performSetting)
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .create()
+        dialog.setOnKeyListener { _, keyCode, event ->
+            if (keyCode == android.view.KeyEvent.KEYCODE_BUTTON_B) {
+                if (event.action == android.view.KeyEvent.ACTION_UP && !event.isCanceled) dialog.dismiss()
+                true
+            } else false
+        }
+        dialog.show()
+        dialog.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).requestFocus()
+    }
+
+    private fun performSetting(item: TVSetting) {
+        if (!item.enabled) return
+        when (item.type) {
+            TVSettingType.STOP_RESCAN -> LibraryIndexScheduler.cancelLibrarySync(requireContext().applicationContext)
+            TVSettingType.RESCAN -> LibraryIndexScheduler.scheduleLibrarySync(requireContext().applicationContext)
+            TVSettingType.CHOOSE_DIRECTORY -> launchFolderPicker()
+            TVSettingType.SETTINGS -> launchTVSettings()
+            TVSettingType.SHOW_ALL_FAVORITES -> launchFavorites()
+            TVSettingType.SAVE_SYNC -> SaveSyncWork.enqueueManualWork(requireContext().applicationContext)
         }
     }
 
