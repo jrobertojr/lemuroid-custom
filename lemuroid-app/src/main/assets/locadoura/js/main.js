@@ -482,7 +482,7 @@ function buildInitialGamePhotos(art) {
 
 function syncGameGalleryStage() {
   const stage = document.getElementById("game-gallery-stage");
-  const mainImg = document.getElementById("game-gallery-main-img");
+  let mainImg = document.getElementById("game-gallery-main-img");
   const placeholder = document.getElementById("game-gallery-placeholder");
   const caption = document.getElementById("game-gallery-caption");
   const thumbsWrap = document.getElementById("game-gallery-thumbs");
@@ -504,15 +504,55 @@ function syncGameGalleryStage() {
 
   activeModalPhotoIndex = ((activeModalPhotoIndex % total) + total) % total;
   const current = activeModalPhotos[activeModalPhotoIndex];
+  if (current.stageFailedUrl === current.url && current.fallbackUrl && current.fallbackUrl !== current.url) {
+    current.url = current.fallbackUrl;
+    current.fallbackUrl = null;
+  }
+  if (mainImg && (mainImg.__galleryPhoto !== current || mainImg.getAttribute("src") !== current.url)) {
+    // Each request owns an element: even a late browser event can be attributed
+    // to its exact modal, photo and URL, unlike a listener on a reused <img>.
+    const image = mainImg.cloneNode(false);
+    const requestModal = activeGameModal;
+    const requestUrl = current.url;
+    image.__galleryPhoto = current;
+    const ownsRequest = () => activeGameModal === requestModal
+      && document.getElementById("game-gallery-main-img") === image
+      && activeModalPhotos[activeModalPhotoIndex] === current && current.url === requestUrl;
+    image.addEventListener("load", () => {
+      if (!ownsRequest()) return;
+      current.loadedUrl = requestUrl;
+      current.stageFailedUrl = null;
+    });
+    image.addEventListener("error", () => {
+      if (!ownsRequest()) return;
+      if (current.fallbackUrl && current.fallbackUrl !== requestUrl) {
+        current.url = current.fallbackUrl;
+        current.fallbackUrl = null;
+      } else {
+        // A thumbnail can load while the independent no-store stage request fails.
+        // Retry this URL once, then keep the photo and show an explicit placeholder.
+        current.stageRetriedUrls ||= new Set();
+        if (!current.stageRetriedUrls.has(requestUrl)) {
+          current.stageRetriedUrls.add(requestUrl);
+          image.__galleryPhoto = null;
+        } else current.stageFailedUrl = requestUrl;
+      }
+      syncGameGalleryStage();
+    });
+    mainImg.replaceWith(image);
+    mainImg = image;
+    image.src = requestUrl;
+  }
+  const failed = current.stageFailedUrl === current.url;
   if (mainImg) {
-    mainImg.classList.remove("hidden");
-    mainImg.dataset.fallbackSrc = current.fallbackUrl || "";
-    mainImg.src = current.url;
+    mainImg.classList.toggle("hidden", failed);
     mainImg.alt = current.label;
   }
-  if (placeholder) placeholder.classList.add("hidden");
-  if (caption) caption.textContent = `${current.label} • ${activeModalPhotoIndex + 1} / ${total}`;
-  if (stage) stage.dataset.hasPhoto = "true";
+  if (placeholder) placeholder.classList.toggle("hidden", !failed);
+  if (caption) caption.textContent = failed
+    ? `${current.label} • Imagem indisponível no momento`
+    : `${current.label} • ${activeModalPhotoIndex + 1} / ${total}`;
+  if (stage) stage.dataset.hasPhoto = failed ? "false" : "true";
 
   if (thumbsWrap) {
     const btns = thumbsWrap.querySelectorAll("[data-photo-idx]");
@@ -535,6 +575,9 @@ function renderGameGalleryThumbs() {
     thumbsWrap.innerHTML = "";
     return;
   }
+  const focusedButton = document.activeElement?.closest?.("[data-photo-idx]");
+  const focusedPhoto = focusedButton && thumbsWrap.contains(focusedButton)
+    ? activeModalPhotos[Number(focusedButton.dataset.photoIdx)] : null;
   thumbsWrap.innerHTML = activeModalPhotos
     .map(
       (photo, idx) => `
@@ -561,29 +604,40 @@ function renderGameGalleryThumbs() {
     .join("");
 
   thumbsWrap.querySelectorAll("img").forEach((img) => {
+    const btn = img.closest("[data-photo-idx]");
+    const photo = btn ? activeModalPhotos[Number(btn.dataset.photoIdx)] : null;
+    if (!photo) return;
+    img.addEventListener("load", () => {
+      if (activeModalPhotos.includes(photo)) photo.loadedUrl = img.getAttribute("src");
+    });
     img.addEventListener("error", () => {
-      const fallback = img.dataset.fallbackSrc;
+      // A detached thumbnail may complete after metadata rebuilds the gallery or another
+      // modal opens. Its old numeric index must never delete the new game's photo.
+      if (!thumbsWrap.contains(img) || !activeModalPhotos.includes(photo)) return;
+      if (photo.loadedUrl === img.getAttribute("src")) return;
+      const fallback = photo.fallbackUrl;
       if (fallback) {
+        photo.url = fallback;
+        photo.fallbackUrl = null;
         img.removeAttribute("data-fallback-src");
-        const btn = img.closest("[data-photo-idx]");
-        const idx = btn ? Number(btn.dataset.photoIdx) : -1;
-        if (idx >= 0 && activeModalPhotos[idx]) {
-          activeModalPhotos[idx].url = fallback;
-          activeModalPhotos[idx].fallbackUrl = null;
-        }
         img.src = fallback;
+        syncGameGalleryStage();
         return;
       }
-      const btn = img.closest("[data-photo-idx]");
-      const idx = btn ? Number(btn.dataset.photoIdx) : -1;
-      if (idx >= 0) removeBrokenGamePhoto(idx);
+      removeBrokenGamePhoto(activeModalPhotos.indexOf(photo));
     });
   });
+  if (focusedPhoto && currentEffectiveMode === "tv") {
+    const idx = activeModalPhotos.indexOf(focusedPhoto);
+    const replacement = idx >= 0 ? thumbsWrap.querySelector(`[data-photo-idx="${idx}"]`) : null;
+    if (replacement) focusElement(replacement, { silent: true });
+  }
 }
 
 function removeBrokenGamePhoto(idx) {
   if (idx < 0 || idx >= activeModalPhotos.length) return;
   const wasFocused = document.activeElement?.closest?.("[data-photo-idx]");
+  if (idx < activeModalPhotoIndex) activeModalPhotoIndex--;
   activeModalPhotos.splice(idx, 1);
   if (activeModalPhotoIndex >= activeModalPhotos.length) {
     activeModalPhotoIndex = Math.max(0, activeModalPhotos.length - 1);
@@ -634,8 +688,10 @@ function appendEnrichedPhotos(meta) {
     const key = photoKey(item.url);
     const existing = existingPhotos.get(key);
     if (existing) {
-      if (existing.url !== item.url) {
-        existing.url = item.url;
+      if (existing.url !== item.url && !existing.fallbackUrl) {
+        // Keep the already-visible image. Enrichment supplies an alternative, not a
+        // reason to replace a working image with another request that may fail.
+        existing.fallbackUrl = item.url;
         added = true;
       }
     } else {
@@ -874,23 +930,6 @@ export function openGameModal(consoleId, game) {
       <span><strong>B</strong> Voltar</span>
     </div>
   `;
-
-  const mainImgEl = document.getElementById("game-gallery-main-img");
-  if (mainImgEl) {
-    mainImgEl.addEventListener("error", () => {
-      const fallback = mainImgEl.dataset.fallbackSrc;
-      if (fallback) {
-        mainImgEl.removeAttribute("data-fallback-src");
-        if (activeModalPhotos[activeModalPhotoIndex]) {
-          activeModalPhotos[activeModalPhotoIndex].url = fallback;
-          activeModalPhotos[activeModalPhotoIndex].fallbackUrl = null;
-        }
-        mainImgEl.src = fallback;
-        return;
-      }
-      removeBrokenGamePhoto(activeModalPhotoIndex);
-    });
-  }
 
   renderGameGalleryThumbs();
   syncGameGalleryStage();

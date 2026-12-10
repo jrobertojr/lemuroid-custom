@@ -37,6 +37,12 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.Response
+import java.io.IOException
+import kotlin.coroutines.resume
+import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Request
 import java.util.Locale
 
@@ -49,7 +55,7 @@ object GamePresentationRepository {
     private val imagePermits = Semaphore(2)
     private val metadataPermits = Semaphore(2)
     private val fallbackCoverPermits = Semaphore(if (Build.SUPPORTED_64_BIT_ABIS?.isEmpty() == true) 1 else 2)
-    private val webImageNotFound = TimedMetadataCache<Boolean>(512, TimeUnit.MINUTES.toMillis(5), 60_000)
+    private val webImageNotFound = TimedMetadataCache<Boolean>(512, 30_000, 30_000)
     @Volatile private var cachedPolicyState: Pair<String, String>? = null
     private const val FALLBACK_COVER_TIMEOUT_MS = 5_000L
 
@@ -62,6 +68,7 @@ object GamePresentationRepository {
     }
     private val webImageClient: OkHttpClient by lazy {
         SharedHttpClient.newBuilder()
+            .addInterceptor(CoverFallbackInterceptor)
             .connectTimeout(4, TimeUnit.SECONDS)
             .readTimeout(6, TimeUnit.SECONDS)
             .callTimeout(10, TimeUnit.SECONDS)
@@ -232,11 +239,17 @@ object GamePresentationRepository {
             listOf("coverUrl", "wikiImageUrl", "heroUrl").firstNotNullOfOrNull { field ->
                 GameMetadataEnricher.safeImageUrl(extra.optString(field))
             }
+        } catch (failure: CancellationException) {
+            // The synchronous interceptor translates cancellation to IOException at
+            // its boundary; do not leak a coroutine cancellation onto OkHttp's worker.
+            if (cancelled()) null else throw failure
         } finally { watcher.cancel() }
     }
 
     /** Only admitted Game custom URIs are read. URL query parameters never authorize local files. */
     suspend fun webImage(context: Context, uri: Uri): WebResourceResponse = withContext(Dispatchers.IO) {
+        // Locadora may be the first screen opened, before Coil initializes the shared interceptor.
+        CoverFallbackInterceptor.initialize(context)
         val kind = uri.lastPathSegment.orEmpty()
         if (kind !in setOf("cover", "snap", "title")) return@withContext emptyImage()
         val seed = seed(context, uri.getQueryParameter("system").orEmpty(), uri.getQueryParameter("title").orEmpty(),
@@ -307,22 +320,22 @@ object GamePresentationRepository {
             }
         }.distinct()
 
-        // 2. Fetch raw compressed bytes directly (ZERO Bitmap decoding in app process!) and store in `cash/`.
-        val fetched = withTimeoutOrNull(12_000) {
-            imagePermits.withPermit {
+        // Queue time is not a failed download. Only active work consumes the timeout.
+        val fetched = imagePermits.withPermit {
+            withTimeoutOrNull(12_000) {
                 for (url in candidates) {
                     currentCoroutineContext().ensureActive()
                     val result =
                         if (url.startsWith("content://", ignoreCase = true) || url.startsWith("file://", ignoreCase = true)) {
                             readLocalCustomCover(context, url)
                         } else {
-                            fetchRemoteImageBytes(url)
+                            fetchRemoteImageBytes(url, seed, kind, isFullDetail)
                         }
                     if (result != null) {
                         val (rawBytes, rawMime) = result
                         val compact = compactForWebView(rawBytes, rawMime, maxDimPx)
                         CoverDiskCache.put(context, diskKey, compact.first, compact.second)
-                        return@withPermit compact
+                        return@withTimeoutOrNull compact
                     }
                 }
                 null
@@ -352,22 +365,37 @@ object GamePresentationRepository {
             bytes to mime
         }.getOrNull()
 
-    private fun fetchRemoteImageBytes(url: String): Pair<ByteArray, String>? =
-        runCatching {
-            val req = Request.Builder().url(url).get().build()
-            webImageClient.newCall(req).execute().use { res ->
-                if (!res.isSuccessful) return@runCatching null
-                val headerMime = res.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT)
-                if (headerMime != null && !headerMime.startsWith("image/") && headerMime != "application/octet-stream") {
-                    return@runCatching null
+    private suspend fun fetchRemoteImageBytes(url: String, seed: Seed, kind: String, isFullDetail: Boolean): Pair<ByteArray, String>? =
+        suspendCancellableCoroutine { continuation ->
+            val req = Request.Builder().url(url)
+                .header(CoverFallbackInterceptor.HEADER_GAME_FILENAME, encode(seed.filename))
+                .header(CoverFallbackInterceptor.HEADER_GAME_SYSTEM, seed.system)
+                .header(CoverFallbackInterceptor.HEADER_MEDIA_KIND, kind)
+                .header(CoverFallbackInterceptor.HEADER_MEDIA_SCOPE,
+                    if (isFullDetail) CoverFallbackInterceptor.SCOPE_HERO else CoverFallbackInterceptor.SCOPE_GRID)
+                .get().build()
+            val call = webImageClient.newCall(req)
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (continuation.isActive) continuation.resume(null)
                 }
-                val contentLen = res.body?.contentLength() ?: -1L
-                if (contentLen > MAX_WEB_IMAGE_BYTES) return@runCatching null
-                val bytes = res.body?.byteStream()?.use { readBoundedImageBytes(it, MAX_WEB_IMAGE_BYTES) } ?: return@runCatching null
-                val mime = sniffImageMime(bytes) ?: headerMime?.takeIf { it.startsWith("image/") } ?: return@runCatching null
-                bytes to mime
-            }
-        }.getOrNull()
+                override fun onResponse(call: Call, response: Response) {
+                    val result = runCatching { readRemoteImage(response) }.getOrNull()
+                    if (continuation.isActive) continuation.resume(result)
+                }
+            })
+        }
+
+    private fun readRemoteImage(response: Response): Pair<ByteArray, String>? = response.use { res ->
+        if (!res.isSuccessful) return null
+        val headerMime = res.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT)
+        if (headerMime != null && !headerMime.startsWith("image/") && headerMime != "application/octet-stream") return null
+        if ((res.body?.contentLength() ?: -1L) > MAX_WEB_IMAGE_BYTES) return null
+        val bytes = res.body?.byteStream()?.use { readBoundedImageBytes(it, MAX_WEB_IMAGE_BYTES) } ?: return null
+        val mime = sniffImageMime(bytes) ?: headerMime?.takeIf { it.startsWith("image/") } ?: return null
+        bytes to mime
+    }
 
     private fun readBoundedImageBytes(input: InputStream, maxBytes: Int): ByteArray? {
         val out = ByteArrayOutputStream(16 * 1024)

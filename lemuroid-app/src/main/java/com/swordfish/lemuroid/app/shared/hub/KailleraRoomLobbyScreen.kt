@@ -5,7 +5,9 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -46,6 +48,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -54,11 +57,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -78,6 +86,10 @@ import com.swordfish.lemuroid.app.mobile.shared.compose.ui.GamepadButtonIcon
 import com.swordfish.lemuroid.app.mobile.shared.compose.ui.GamepadGlyph
 import com.swordfish.lemuroid.app.shared.ui.FrontendSoundEngine
 import com.swordfish.lemuroid.lib.library.db.entity.Game
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -128,8 +140,15 @@ fun KailleraRoomLobbyScreen(
     onBack: () -> Unit,
     onStartMatch: (Game, MultiplayerSessionConfig) -> Unit,
 ) {
+    CompositionLocalProvider(LocalMultiplayerConsole provides isTvMode) {
     val context = LocalContext.current
-    var statusText by remember {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var reconnectNonce by remember { mutableIntStateOf(0) }
+    var foreground by remember { mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) }
+    var interrupted by remember { mutableStateOf(false) }
+    var showLobbyActions by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    var statusText by remember(reconnectNonce) {
         mutableStateOf(
             if (sessionConfig.isHost) {
                 "Criando sala no servidor Kaillera..."
@@ -138,11 +157,11 @@ fun KailleraRoomLobbyScreen(
             },
         )
     }
-    var handedOff by remember { mutableStateOf(false) }
-    var startingMatch by remember { mutableStateOf(false) }
+    var handedOff by remember(reconnectNonce) { mutableStateOf(false) }
+    var startingMatch by remember(reconnectNonce) { mutableStateOf(false) }
 
     val session =
-        remember(sessionConfig) {
+        remember(sessionConfig, reconnectNonce) {
             KailleraNetplaySession(
                 config = sessionConfig,
                 onStatusNotice = { notice -> statusText = notice },
@@ -152,8 +171,22 @@ fun KailleraRoomLobbyScreen(
             )
         }
 
-    LaunchedEffect(session) {
-        session.start()
+    LaunchedEffect(session, foreground, interrupted) {
+        if (foreground && !interrupted) session.start()
+    }
+    DisposableEffect(lifecycleOwner, session) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> {
+                    foreground = false
+                    if (!handedOff) { interrupted = true; session.close() }
+                }
+                Lifecycle.Event.ON_START -> foreground = true
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     DisposableEffect(session) {
@@ -166,13 +199,15 @@ fun KailleraRoomLobbyScreen(
 
     val roomPlayers by session.roomPlayers.collectAsState()
     val chatMessages by session.chatMessages.collectAsState()
-    val roomReady by session.roomReady.collectAsState()
+    val rawRoomReady by session.roomReady.collectAsState()
+    val unconfirmed by session.connectionUnconfirmed.collectAsState()
+    val roomReady = rawRoomReady && foreground && !interrupted
     val gameStarted by session.gameStarted.collectAsState()
     val failureReason by session.failureReason.collectAsState()
 
     // Automatic handoff to BaseGameActivity as soon as server broadcasts 0x11 START_GAME
-    LaunchedEffect(gameStarted) {
-        if (gameStarted && !handedOff) {
+    LaunchedEffect(gameStarted, foreground, interrupted) {
+        if (gameStarted && !handedOff && foreground && !interrupted) {
             handedOff = true
             val handoffToken = KailleraSessionHandoff.store(session)
             onStartMatch(game, sessionConfig.copy(kailleraHandoffToken = handoffToken))
@@ -184,17 +219,35 @@ fun KailleraRoomLobbyScreen(
     var showComposeDialog by remember { mutableStateOf(false) }
     val rootFocusRequester = remember { FocusRequester() }
     val chatListState = rememberLazyListState()
+    val phraseListState = rememberLazyListState()
+    val phraseFocus = remember { FocusRequester() }
+    val historyFocus = remember { FocusRequester() }
+    var rootFocused by remember { mutableStateOf(false) }
+    var historyFocused by remember { mutableStateOf(false) }
+    var editingMessage by remember { mutableStateOf(false) }
+    var followLatest by remember { mutableStateOf(true) }
+    val actionPress = remember { BackKeyPressTracker() }
     val timeFormatter = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
 
-    LaunchedEffect(chatMessages.size) {
-        if (chatMessages.isNotEmpty()) {
-            chatListState.animateScrollToItem(chatMessages.lastIndex)
-        }
+    LaunchedEffect(chatMessages.lastOrNull()?.id) {
+        if (chatMessages.isNotEmpty() && followLatest) chatListState.animateScrollToItem(chatMessages.lastIndex)
     }
+    val draggingHistory by chatListState.interactionSource.collectIsDraggedAsState()
+    LaunchedEffect(draggingHistory) { if (draggingHistory) followLatest = false }
+    LaunchedEffect(chatListState) {
+        snapshotFlow { !chatListState.isScrollInProgress && !chatListState.canScrollForward }.collect { if (it) followLatest = true }
+    }
+    LaunchedEffect(selectedPhraseIndex) {
+        phraseListState.scrollToItem(selectedPhraseIndex.coerceIn(0, ROOM_LOBBY_QUICK_PHRASES.lastIndex))
+        withFrameNanos { }
+        if (!editingMessage && !historyFocused && !showComposeDialog && !showLobbyActions && !interrupted) runCatching { phraseFocus.requestFocus() }
+    }
+    LaunchedEffect(showLobbyActions, interrupted, foreground) { actionPress.reset() }
 
     LaunchedEffect(showComposeDialog) {
+        actionPress.reset()
         if (!showComposeDialog) {
-            runCatching { rootFocusRequester.requestFocus() }
+            runCatching { phraseFocus.requestFocus() }.recoverCatching { rootFocusRequester.requestFocus() }
         }
     }
 
@@ -227,6 +280,35 @@ fun KailleraRoomLobbyScreen(
         }
     }
 
+    fun reconnectLobby() {
+        session.close()
+        interrupted = false
+        showLobbyActions = false
+        reconnectNonce++
+    }
+    if (foreground && (interrupted || failureReason != null)) {
+        MultiplayerLobbyActions(
+            message = failureReason ?: "A sala foi encerrada ao sair da tela. Reconecte para continuar.",
+            visuals = visuals,
+            actions = listOf("Reconectar à sala" to { reconnectLobby() }, "Voltar ao Multiplayer" to { leaveRoom() }),
+            onDismiss = { leaveRoom() },
+        )
+    } else if (showLobbyActions) {
+        MultiplayerLobbyActions(
+            message = if (unconfirmed) "Sem confirmação recente. Isso pode ser ociosidade ou perda da rede." else "Ações da sala",
+            visuals = visuals,
+            actions = buildList {
+                add("Ler histórico" to { showLobbyActions = false; scope.launch { withFrameNanos { }; historyFocus.requestFocus() } })
+                add("Voltar às frases" to { showLobbyActions = false; scope.launch { withFrameNanos { }; runCatching { phraseFocus.requestFocus() }.recoverCatching { rootFocusRequester.requestFocus() } } })
+                if (roomReady) add("Digitar mensagem" to { showLobbyActions = false; showComposeDialog = true })
+                if (roomReady && sessionConfig.isHost) add("Iniciar partida" to { showLobbyActions = false; triggerHostStart() })
+                add("Reconectar à sala" to { reconnectLobby() })
+                add("Sair da sala" to { leaveRoom() })
+            },
+            onDismiss = { showLobbyActions = false },
+        )
+    }
+
     val hostLabel =
         remember(sessionConfig) {
             val h = sessionConfig.hostIp.ifBlank { "Melhor servidor Kaillera" }
@@ -245,67 +327,56 @@ fun KailleraRoomLobbyScreen(
                 .displayCutoutPadding()
                 .navigationBarsPadding()
                 .focusRequester(rootFocusRequester)
+                .onFocusChanged { rootFocused = it.isFocused }
                 .focusable()
                 .onPreviewKeyEvent { ev ->
-                    if (showComposeDialog) return@onPreviewKeyEvent false
-                    val code = ev.nativeKeyEvent.keyCode
-                    if (ev.type == KeyEventType.KeyDown) {
+                    if (showComposeDialog || showLobbyActions || interrupted || editingMessage) return@onPreviewKeyEvent false
+                    val native = ev.nativeKeyEvent
+                    val code = native.keyCode
+                    if (!historyFocused && code in setOf(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
+                            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT)) {
+                        if (ev.type == KeyEventType.KeyDown) {
+                            selectedPhraseIndex = (selectedPhraseIndex + when (code) {
+                                KeyEvent.KEYCODE_DPAD_UP -> -1
+                                KeyEvent.KEYCODE_DPAD_DOWN -> 1
+                                else -> 0
+                            }).coerceIn(0, ROOM_LOBBY_QUICK_PHRASES.lastIndex)
+                        }
+                        return@onPreviewKeyEvent true
+                    }
+                    if (code == KeyEvent.KEYCODE_DPAD_CENTER && ev.type == KeyEventType.KeyDown && native.repeatCount == 1) {
+                        actionPress.reset(); showLobbyActions = true
+                        return@onPreviewKeyEvent true
+                    }
+                    val confirm = code in setOf(KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER)
+                    if (confirm && !rootFocused) return@onPreviewKeyEvent false
+                    if (code !in setOf(KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
+                            KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_BUTTON_X, KeyEvent.KEYCODE_BUTTON_START,
+                            KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE, KeyEvent.KEYCODE_MENU)) return@onPreviewKeyEvent false
+                    if (ev.type == KeyEventType.KeyDown) actionPress.down(code, native.repeatCount, native.downTime)
+                    if (ev.type == KeyEventType.KeyUp && actionPress.up(code, native.isCanceled, native.downTime)) {
                         when (code) {
-                            KeyEvent.KEYCODE_DPAD_UP -> {
-                                if (selectedPhraseIndex > 0) {
-                                    selectedPhraseIndex -= 1
-                                    FrontendSoundEngine.playNavigate(context, activeTheme)
-                                }
-                                return@onPreviewKeyEvent true
-                            }
-                            KeyEvent.KEYCODE_DPAD_DOWN -> {
-                                if (selectedPhraseIndex < ROOM_LOBBY_QUICK_PHRASES.lastIndex) {
-                                    selectedPhraseIndex += 1
-                                    FrontendSoundEngine.playNavigate(context, activeTheme)
-                                }
-                                return@onPreviewKeyEvent true
-                            }
-                            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                                // Console rule: Left Analog / D-Pad stays strictly in the list
-                                return@onPreviewKeyEvent true
-                            }
-                            KeyEvent.KEYCODE_BUTTON_A,
-                            KeyEvent.KEYCODE_DPAD_CENTER,
-                            KeyEvent.KEYCODE_ENTER,
-                            KeyEvent.KEYCODE_NUMPAD_ENTER,
-                            -> {
-                                sendQuickPhrase(selectedPhraseIndex)
-                                return@onPreviewKeyEvent true
-                            }
-                            KeyEvent.KEYCODE_BUTTON_X -> {
-                                if (roomReady && failureReason == null) {
-                                    showComposeDialog = true
-                                }
-                                return@onPreviewKeyEvent true
-                            }
-                            KeyEvent.KEYCODE_BUTTON_START -> {
-                                triggerHostStart()
-                                return@onPreviewKeyEvent true
-                            }
-                            KeyEvent.KEYCODE_BUTTON_B,
-                            KeyEvent.KEYCODE_BACK,
-                            KeyEvent.KEYCODE_ESCAPE,
-                            -> {
-                                leaveRoom()
-                                return@onPreviewKeyEvent true
-                            }
+                            KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> sendQuickPhrase(selectedPhraseIndex)
+                            KeyEvent.KEYCODE_BUTTON_X -> if (roomReady && failureReason == null) showComposeDialog = true
+                            KeyEvent.KEYCODE_BUTTON_START -> triggerHostStart()
+                            KeyEvent.KEYCODE_MENU -> showLobbyActions = true
+                            else -> if (historyFocused) runCatching { phraseFocus.requestFocus() } else leaveRoom()
                         }
                     }
-                    false
+                    true
                 },
     ) {
-        val useConsoleLayout = isTvMode || maxWidth >= 760.dp
+        val useConsoleLayout = isTvMode || (maxWidth >= 960.dp && maxHeight >= 500.dp)
+        val displayedStatus = if (unconfirmed) "Sem confirmação recente do servidor · Menu para reconectar" else statusText
 
         if (useConsoleLayout) {
             Column(
-                modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 16.dp),
+                modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                Text(if (unconfirmed) "Sem confirmação recente · Ações para reconectar" else "Ações · Menu ou segure OK",
+                    color = if (unconfirmed) Color(0xFFFBBF24) else visuals.accent, fontSize = 12.sp,
+                    modifier = Modifier.lobbyAction(enabled = true) { showLobbyActions = true }.padding(4.dp))
                 // Header
                 Surface(
                     shape = RoundedCornerShape(16.dp),
@@ -313,7 +384,7 @@ fun KailleraRoomLobbyScreen(
                     border = BorderStroke(1.dp, LOBBY_BORDER),
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
@@ -375,7 +446,7 @@ fun KailleraRoomLobbyScreen(
                                 ),
                             modifier =
                                 if (sessionConfig.isHost && roomReady && failureReason == null) {
-                                    Modifier.clickable { triggerHostStart() }
+                                    Modifier.lobbyAction(enabled = true) { triggerHostStart() }
                                 } else {
                                     Modifier
                                 },
@@ -552,10 +623,24 @@ fun KailleraRoomLobbyScreen(
                             }
                             LazyColumn(
                                 state = chatListState,
-                                modifier = Modifier.weight(1f).fillMaxWidth(),
+                                modifier = Modifier.weight(1f).fillMaxWidth().focusRequester(historyFocus).onFocusChanged { historyFocused = it.isFocused }.focusable()
+                        .onPreviewKeyEvent { event ->
+                            val code = event.nativeKeyEvent.keyCode
+                            if (code !in setOf(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT)) false
+                            else {
+                                if (event.type == KeyEventType.KeyDown) {
+                                    if (code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT) runCatching { phraseFocus.requestFocus() }
+                                    else { followLatest = false; scope.launch {
+                                        val step = if (code == KeyEvent.KEYCODE_DPAD_UP) -1 else 1
+                                        chatListState.scrollToItem((chatListState.firstVisibleItemIndex + step).coerceIn(0, (chatMessages.size - 1).coerceAtLeast(0)))
+                                    } }
+                                }
+                                true
+                            }
+                        },
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                items(chatMessages) { msg ->
+                                items(chatMessages, key = { it.id }) { msg ->
                                     RoomLobbyChatRow(msg = msg, timeFormatter = timeFormatter, accent = visuals.accent)
                                 }
                             }
@@ -580,6 +665,7 @@ fun KailleraRoomLobbyScreen(
                                 fontWeight = FontWeight.Black,
                             )
                             LazyColumn(
+                                state = phraseListState,
                                 modifier = Modifier.weight(1f),
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
@@ -601,10 +687,9 @@ fun KailleraRoomLobbyScreen(
                                         modifier =
                                             Modifier
                                                 .fillMaxWidth()
-                                                .clickable {
-                                                    selectedPhraseIndex = idx
-                                                    sendQuickPhrase(idx)
-                                                },
+                                                .then(if (selected) Modifier.focusRequester(phraseFocus) else Modifier)
+                                                .onFocusChanged { if (it.isFocused) selectedPhraseIndex = idx }
+                                                .lobbyAction(enabled = roomReady && failureReason == null) { selectedPhraseIndex = idx; sendQuickPhrase(idx) },
                                     ) {
                                         Text(
                                             text = phrase,
@@ -629,7 +714,7 @@ fun KailleraRoomLobbyScreen(
                     border = BorderStroke(1.dp, LOBBY_BORDER),
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(18.dp),
                     ) {
@@ -638,7 +723,7 @@ fun KailleraRoomLobbyScreen(
                         }
                         RoomLobbyShortcutHint(GamepadGlyph.A, "Enviar Frase")
                         RoomLobbyShortcutHint(GamepadGlyph.X, "Digitar Mensagem")
-                        RoomLobbyShortcutHint(GamepadGlyph.B, "Sair da Sala")
+                        RoomLobbyShortcutHint(GamepadGlyph.B, "Sair · Segure OK: ações")
                     }
                 }
             }
@@ -658,7 +743,7 @@ fun KailleraRoomLobbyScreen(
                         shape = CircleShape,
                         color = LOBBY_SURFACE_ELEVATED,
                         border = BorderStroke(1.dp, LOBBY_BORDER),
-                        modifier = Modifier.size(40.dp).clickable { leaveRoom() },
+                        modifier = Modifier.size(40.dp).lobbyAction(enabled = true) { leaveRoom() },
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
@@ -679,7 +764,7 @@ fun KailleraRoomLobbyScreen(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = statusText,
+                            text = displayedStatus,
                             color = if (failureReason != null) Color(0xFFFF6B6B) else LOBBY_TEXT_SECONDARY,
                             fontSize = 12.sp,
                             maxLines = 1,
@@ -688,6 +773,7 @@ fun KailleraRoomLobbyScreen(
                     }
                 }
 
+                ModalActionButton("Ações da sala", false, accent = visuals.accent, onClick = { showLobbyActions = true })
                 // Players Strip
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -730,23 +816,39 @@ fun KailleraRoomLobbyScreen(
                 ) {
                     LazyColumn(
                         state = chatListState,
-                        modifier = Modifier.fillMaxSize().padding(10.dp),
+                        modifier = Modifier.fillMaxSize().padding(10.dp).focusRequester(historyFocus).onFocusChanged { historyFocused = it.isFocused }.focusable()
+                        .onPreviewKeyEvent { event ->
+                            val code = event.nativeKeyEvent.keyCode
+                            if (code !in setOf(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT)) false
+                            else {
+                                if (event.type == KeyEventType.KeyDown) {
+                                    if (code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT) runCatching { phraseFocus.requestFocus() }
+                                    else { followLatest = false; scope.launch {
+                                        val step = if (code == KeyEvent.KEYCODE_DPAD_UP) -1 else 1
+                                        chatListState.scrollToItem((chatListState.firstVisibleItemIndex + step).coerceIn(0, (chatMessages.size - 1).coerceAtLeast(0)))
+                                    } }
+                                }
+                                true
+                            }
+                        },
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        items(chatMessages) { msg ->
+                        items(chatMessages, key = { it.id }) { msg ->
                             RoomLobbyChatRow(msg = msg, timeFormatter = timeFormatter, accent = visuals.accent)
                         }
                     }
                 }
 
                 // Quick Phrases Row
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                LazyRow(state = phraseListState, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     itemsIndexed(ROOM_LOBBY_QUICK_PHRASES) { idx, phrase ->
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = LOBBY_SURFACE_ELEVATED,
                             border = BorderStroke(1.dp, LOBBY_BORDER),
-                            modifier = Modifier.clickable { sendQuickPhrase(idx) },
+                            modifier = Modifier.then(if (idx == selectedPhraseIndex) Modifier.focusRequester(phraseFocus) else Modifier)
+                                .onFocusChanged { if (it.isFocused) selectedPhraseIndex = idx }
+                                .lobbyAction(enabled = roomReady && failureReason == null) { selectedPhraseIndex = idx; sendQuickPhrase(idx) },
                         ) {
                             Text(
                                 text = phrase,
@@ -769,7 +871,7 @@ fun KailleraRoomLobbyScreen(
                         onValueChange = { draftMessage = it.take(120) },
                         placeholder = { Text("Mensagem na sala...", color = LOBBY_TEXT_SECONDARY, fontSize = 13.sp) },
                         singleLine = true,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).onFocusChanged { editingMessage = it.isFocused },
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                         keyboardActions =
                             KeyboardActions(
@@ -795,7 +897,7 @@ fun KailleraRoomLobbyScreen(
                         modifier =
                             Modifier
                                 .size(48.dp)
-                                .clickable {
+                                .lobbyAction(enabled = true) {
                                     val clean = draftMessage.trim()
                                     if (clean.isNotEmpty() && roomReady) {
                                         session.sendChatMessage(clean)
@@ -829,7 +931,7 @@ fun KailleraRoomLobbyScreen(
                             .fillMaxWidth()
                             .let { mod ->
                                 if (sessionConfig.isHost && roomReady && failureReason == null) {
-                                    mod.clickable { triggerHostStart() }
+                                    mod.lobbyAction(enabled = true) { triggerHostStart() }
                                 } else {
                                     mod
                                 }
@@ -889,6 +991,7 @@ fun KailleraRoomLobbyScreen(
             },
             onDismiss = { showComposeDialog = false },
         )
+    }
     }
 }
 
@@ -984,21 +1087,8 @@ private fun KailleraRoomChatComposeDialog(
                             .fillMaxWidth()
                             .verticalScroll(rememberScrollState())
                             .padding(20.dp)
-                            .onPreviewKeyEvent { ev ->
-                                if (ev.type == KeyEventType.KeyDown) {
-                                    when (ev.nativeKeyEvent.keyCode) {
-                                        KeyEvent.KEYCODE_BUTTON_START -> {
-                                            submit()
-                                            return@onPreviewKeyEvent true
-                                        }
-                                        KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_ESCAPE -> {
-                                            onDismiss()
-                                            return@onPreviewKeyEvent true
-                                        }
-                                    }
-                                }
-                                false
-                            },
+                            .multiplayerConfirmKeys(KeyEvent.KEYCODE_BUTTON_START, onConfirm = { submit() })
+                            .multiplayerConfirmKeys(KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE, onConfirm = onDismiss),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     Text(
@@ -1028,25 +1118,12 @@ private fun KailleraRoomChatComposeDialog(
                         horizontalArrangement = Arrangement.End,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = LOBBY_SURFACE,
-                            border = BorderStroke(1.dp, LOBBY_BORDER),
-                            modifier = Modifier.clickable { onDismiss() },
-                        ) {
-                            Text(
-                                text = "Cancelar (B)",
-                                color = LOBBY_TEXT_SECONDARY,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                            )
-                        }
+                        ModalActionButton("CANCELAR", false, accent = accent, onClick = onDismiss)
                         Spacer(modifier = Modifier.width(10.dp))
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = accent,
-                            modifier = Modifier.clickable { submit() },
+                            modifier = Modifier.lobbyAction(enabled = true) { submit() },
                         ) {
                             Text(
                                 text = "Enviar (START)",
@@ -1059,6 +1136,40 @@ private fun KailleraRoomChatComposeDialog(
                     }
                 }
             }
+        }
+    }
+}
+
+
+@Composable
+private fun Modifier.lobbyAction(enabled: Boolean, onClick: () -> Unit): Modifier {
+    var focused by remember { mutableStateOf(false) }
+    return onFocusChanged { focused = it.isFocused }
+        .border(if (focused) 2.dp else 0.dp, Color.White, RoundedCornerShape(10.dp))
+        .multiplayerConfirmKeys(KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
+            KeyEvent.KEYCODE_NUMPAD_ENTER, enabled = enabled, onConfirm = onClick)
+        .clickable(enabled = enabled, onClick = onClick)
+}
+
+@Composable
+private fun MultiplayerLobbyActions(
+    message: String,
+    visuals: HubThemeVisuals,
+    actions: List<Pair<String, () -> Unit>>,
+    onDismiss: () -> Unit,
+) {
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) { first.requestFocus() }
+    Dialog(onDismissRequest = onDismiss) {
+        Column(Modifier.fillMaxWidth().background(LOBBY_BG_MID).verticalScroll(rememberScrollState()).padding(20.dp)
+            .multiplayerConfirmKeys(KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BACK, onConfirm = onDismiss),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(message, color = Color.White, fontSize = 16.sp)
+            actions.forEachIndexed { index, (label, action) ->
+                ModalActionButton(label, index == 0, accent = visuals.accent,
+                    focusRequester = if (index == 0) first else null, onClick = action)
+            }
+            ModalActionButton("Fechar", false, accent = visuals.accent, onClick = onDismiss)
         }
     }
 }

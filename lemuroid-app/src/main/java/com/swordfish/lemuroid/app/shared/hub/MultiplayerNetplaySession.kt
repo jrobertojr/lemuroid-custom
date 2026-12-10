@@ -464,7 +464,7 @@ class MultiplayerNetplaySession(
         // 1. Local TCP server + UDP VGU1 fast socket + LAN ROM share + LAN UDP broadcast responder + NSD/mDNS
         scope.launch {
             runCatching {
-                val server = runCatching { ServerSocket(config.port) }.getOrElse { ServerSocket(0) }
+                val server = ServerSocket(config.port)
                 serverSocket = server
                 boundServerPort = server.localPort
                 val localIp = LanDiscoveryHelper.resolveLocalIpv4()
@@ -498,6 +498,16 @@ class MultiplayerNetplaySession(
                         break
                     }
                     scope.launch { runHostPeerSession(client, isDirectLan = true) }
+                }
+            }.onFailure { error ->
+                if (!closed.get()) {
+                    Timber.w(error, "Netplay: local listener failed on port %s", config.port)
+                    if (config.relayHost.isBlank()) {
+                        emitStatusNotice("Não foi possível hospedar na porta ${config.port}. Ela pode estar ocupada. Volte ao Multiplayer e escolha outra porta.")
+                        close()
+                    } else {
+                        emitStatusNotice("Rede Local indisponível na porta ${config.port}; a conexão pelo relay será tratada separadamente.")
+                    }
                 }
             }
         }
@@ -636,7 +646,7 @@ class MultiplayerNetplaySession(
             val sessionUnique = ByteArray(12)
             input.readFully(sessionUnique)
             if (respMagic != MITM_SESSION_MAGIC) {
-                emitStatusNotice("Servidor público recusou sessão. Sala ativa na Rede Local.")
+                emitStatusNotice("Servidor público recusou sessão. Verifique o aviso de disponibilidade da Rede Local.")
                 return
             }
             ctrl.soTimeout = 0
@@ -695,7 +705,7 @@ class MultiplayerNetplaySession(
         } catch (e: Exception) {
             Timber.w(e, "Public MITM relay host ended")
             if (!closed.get()) {
-                emitStatusNotice("Relay público indisponível. Sala continua ativa na Rede Local.")
+                emitStatusNotice("Relay público indisponível. Verifique o aviso de disponibilidade da Rede Local.")
             }
         } finally {
             announceJob?.cancel()

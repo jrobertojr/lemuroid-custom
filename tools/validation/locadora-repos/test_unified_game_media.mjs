@@ -221,6 +221,114 @@ test('native gallery updates equivalent image endpoints without duplicating phot
     appendEnrichedPhotos({coverUrl: 'https://locadoura.local/__game_media/cover?system=nes&title=Game&file=Game.zip&hint=https%3A%2F%2Fexample.org%2Fcover.png&docUri='});
     this.result = {photos: activeModalPhotos, index: activeModalPhotoIndex};`, ctx);
   assert.equal(ctx.result.photos.length, 1);
-  assert.match(ctx.result.photos[0].url, /hint=/);
+  assert.equal(new URL(ctx.result.photos[0].url).searchParams.has('hint'), false);
+  assert.match(ctx.result.photos[0].fallbackUrl, /hint=/);
   assert.equal(ctx.result.index, 0);
+});
+
+
+test('late errors from rebuilt gallery thumbnails cannot delete another photo', () => {
+  const elements = new Map();
+  const ctx = vm.createContext({console, document: {readyState: 'loading', addEventListener() {},
+    getElementById: id => elements.get(id) || null}});
+  vm.runInContext(read('main.js') + `;
+    syncGameGalleryStage = () => {};
+    activeModalPhotos = [{url:'cover',label:'Capa'}, {url:'snap',label:'Jogo'}, {url:'title',label:'Título'}];
+    activeModalPhotoIndex=1;
+    this.api={renderGameGalleryThumbs,removeBrokenGamePhoto, photos:()=>activeModalPhotos,index:()=>activeModalPhotoIndex};`, ctx);
+  const images = [];
+  const wrap = {innerHTML:'', contains: img => img.attached,
+    querySelectorAll: () => images};
+  function image(idx) {
+    const handlers={};
+    const img={attached:true,dataset:{}, src:['cover','snap','title'][idx],
+      closest:()=>({dataset:{photoIdx:String(idx)}}),
+      addEventListener:(name,callback)=>{handlers[name]=callback;},
+      getAttribute:()=>img.src, removeAttribute(){}, handlers};
+    return img;
+  }
+  images.push(image(0),image(1),image(2));
+  elements.set('game-gallery-thumbs',wrap);
+  ctx.api.renderGameGalleryThumbs();
+  const old=images[0]; old.attached=false;
+  ctx.api.removeBrokenGamePhoto(0);
+  assert.equal(ctx.api.index(),0,'selected screenshot remains selected after earlier cover fails');
+  old.handlers.error();
+  assert.deepEqual(plain(ctx.api.photos().map(photo=>photo.url)),['snap','title']);
+});
+
+test('metadata alternatives do not replace an already working cover or reset selection', () => {
+  const ctx = vm.createContext({console, URL, document:{readyState:'loading',addEventListener(){}}});
+  vm.runInContext(read('main.js') + `;
+    renderGameGalleryThumbs=()=>{}; syncGameGalleryStage=()=>{};
+    activeModalPhotos=[{url:'https://locadoura.local/__game_media/cover?system=psp&file=Game.cso&full=1',label:'Capa',loadedUrl:'working'}];
+    activeModalPhotoIndex=0;
+    appendEnrichedPhotos({coverUrl:'https://locadoura.local/__game_media/cover?system=psp&file=Game.cso&hint=alternative'});
+    this.result={photos:activeModalPhotos,index:activeModalPhotoIndex};`,ctx);
+  assert.equal(ctx.result.photos.length,1);
+  assert.match(ctx.result.photos[0].url,/full=1/);
+  assert.match(ctx.result.photos[0].fallbackUrl,/alternative/);
+  assert.equal(ctx.result.index,0);
+});
+
+
+function stageHarness(photos) {
+  const nodes = new Map();
+  const classes = () => ({toggle(){},add(){},remove(){},contains:()=>false});
+  function image() {
+    const handlers = {};
+    return {src:'',dataset:{},classList:classes(),handlers,
+      getAttribute(name){return name==='src'?this.src:null;},
+      removeAttribute(name){if(name==='src')this.src='';},
+      cloneNode:()=>image(), replaceWith(next){nodes.set('game-gallery-main-img',next);},
+      addEventListener(name,callback){handlers[name]=callback;}};
+  }
+  nodes.set('game-gallery-main-img',image());
+  nodes.set('game-gallery-stage',{dataset:{}});
+  nodes.set('game-gallery-caption',{textContent:''});
+  nodes.set('game-gallery-placeholder',{classList:classes()});
+  const ctx=vm.createContext({console,document:{readyState:'loading',addEventListener(){},getElementById:id=>nodes.get(id)||null}});
+  vm.runInContext(read('main.js') + `;
+    activeGameModal={};
+    this.api={syncGameGalleryStage,selectGamePhoto,setPhotos:photos=>{activeModalPhotos=photos;activeModalPhotoIndex=0;},photos:()=>activeModalPhotos};`,ctx);
+  ctx.api.setPhotos(photos);
+  return {...ctx.api,nodes,main:()=>nodes.get('game-gallery-main-img')};
+}
+
+test('stage failure recovers independently of a successful or lazy thumbnail and ignores old requests',()=>{
+  const cover={url:'cover',fallbackUrl:'mirror',label:'Capa',loadedUrl:'cover'};
+  const h=stageHarness([cover,{url:'snap',label:'Jogo'}]);
+  h.syncGameGalleryStage();
+  const old=h.main();
+  old.handlers.error();
+  assert.equal(h.main().src,'mirror','stage owns fallback without waiting for a thumbnail error');
+  assert.equal(h.photos().length,2,'a successful thumbnail photo remains in the gallery');
+  h.main().handlers.load();
+  old.handlers.error();
+  assert.equal(h.main().src,'mirror','late error cannot alter the new request');
+  h.selectGamePhoto(1);
+  const selected=h.main();
+  old.handlers.load(); old.handlers.error();
+  assert.equal(h.main(),selected);
+  assert.equal(h.main().src,'snap');
+});
+
+test('a lazy or absent thumbnail cannot leave the stage broken or cause infinite retries',()=>{
+  const photo={url:'remote',label:'Capa'};
+  const h=stageHarness([photo]);
+  h.syncGameGalleryStage();
+  const first=h.main(); first.handlers.error();
+  assert.notEqual(h.main(),first,'one retry creates a separate attributable request');
+  const retry=h.main(); retry.handlers.error();
+  assert.equal(h.main(),retry,'failure is bounded to one retry per URL');
+  assert.equal(h.photos().length,1,'stage failure does not delete the photo by global selection');
+  assert.equal(h.nodes.get('game-gallery-stage').dataset.hasPhoto,'false');
+  assert.match(h.nodes.get('game-gallery-caption').textContent,/indisponível/);
+  photo.fallbackUrl='later-enrichment'; h.syncGameGalleryStage();
+  assert.equal(h.main().src,'later-enrichment','late metadata can recover an unavailable image');
+  const late=h.main();
+  h.setPhotos([{url:'another-modal',label:'Jogo'}]);h.syncGameGalleryStage();
+  late.handlers.error();
+  assert.equal(h.main().src,'another-modal');
+  assert.equal(h.photos().length,1);
 });
