@@ -54,9 +54,8 @@ export function initDownloadQueueBridge() {
     if (ev.error) item.error = ev.error;
     item.updatedAt = Date.now();
 
-    if (item.status === "completed") {
-      registerLocalFile(item.consoleId, item.filename, item.bytesDownloaded || item.totalBytes || 0);
-    }
+    // Progress is advisory and has no published SAF URI. Only the resolved
+    // downloadFile response registers the authoritative document once.
     notify();
   });
 }
@@ -98,7 +97,15 @@ export async function enqueueDownload(consoleId, game, { onToast } = {}) {
   };
 
   queue.unshift(entry);
-  if (queue.length > 100) queue.pop();
+  // Never evict an active transfer: it must retain progress and cancellation.
+  while (queue.length > 100) {
+    let oldestTerminal = -1;
+    for (let i = queue.length - 1; i >= 0; i--) {
+      if (!["queued", "downloading"].includes(queue[i].status)) { oldestTerminal = i; break; }
+    }
+    if (oldestTerminal < 0) break;
+    queue.splice(oldestTerminal, 1);
+  }
   notify();
 
   const native = window.Capacitor?.Plugins?.LocadouraNative;
@@ -124,6 +131,9 @@ export async function enqueueDownload(consoleId, game, { onToast } = {}) {
         notify();
         onToast?.(`Download cancelado: ${filename}`);
         return;
+      }
+      if (res?.ok !== true || !(res.docUri || res.uri)) {
+        throw new Error(res?.error || "O download não confirmou um arquivo publicado.");
       }
       entry.status = "completed";
       if (typeof res?.bytesDownloaded === "number") {

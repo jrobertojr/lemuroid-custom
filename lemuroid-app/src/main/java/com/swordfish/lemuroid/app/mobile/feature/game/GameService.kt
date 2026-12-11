@@ -9,9 +9,9 @@ import com.swordfish.lemuroid.app.mobile.shared.NotificationsManager
 import dagger.android.DaggerService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import timber.log.Timber
@@ -25,7 +25,6 @@ class GameService : DaggerService() {
     override fun onCreate() {
         super.onCreate()
         serviceRunning = true
-        terminationRequested = false
         serviceScope.launch {
             awaitTermination()
             withContext(Dispatchers.Main) {
@@ -73,12 +72,7 @@ class GameService : DaggerService() {
     companion object {
         private const val EXTRA_GAME_ACTIVITY_INTENT = "EXTRA_GAME_ACTIVITY_INTENT"
 
-        private data class GameProcessTask(
-            val task: suspend () -> Unit = {},
-            val terminate: Boolean = false,
-        )
-
-        private val tasks = Channel<GameProcessTask>(capacity = Channel.BUFFERED)
+        private val tasks = GameTaskQueue()
 
         @Volatile
         private var serviceRunning = false
@@ -98,40 +92,31 @@ class GameService : DaggerService() {
         }
 
         fun schedule(task: suspend () -> Unit): Boolean {
-            val result = tasks.trySend(GameProcessTask(task = task))
-            Timber.i("GameService.schedule sent=%s", result.isSuccess)
-            return result.isSuccess
+            val accepted = tasks.submit(task) != null
+            Timber.i("GameService.schedule sent=%s", accepted)
+            return accepted
         }
 
-        fun scheduleIfRunning(task: suspend () -> Unit): Boolean {
+        suspend fun scheduleIfRunning(task: suspend () -> Unit): Deferred<Unit>? {
             if (!serviceRunning || terminationRequested) {
                 Timber.w(
                     "GameService.scheduleIfRunning skipped running=%s terminating=%s",
                     serviceRunning,
                     terminationRequested,
                 )
-                return false
+                return null
             }
-            val result = tasks.trySend(GameProcessTask(task = task))
-            Timber.i("GameService.scheduleIfRunning sent=%s", result.isSuccess)
-            return result.isSuccess
+            return tasks.submitAwaitingCapacity(task)
         }
 
         fun requestTermination() {
             terminationRequested = true
-            val result = tasks.trySend(GameProcessTask(terminate = true))
-            Timber.i("GameService.requestTermination sent=%s", result.isSuccess)
+            tasks.finish()
+            Timber.i("GameService.requestTermination: draining accepted writes")
         }
 
         private suspend fun awaitTermination() {
-            for (task in tasks) {
-                runCatching { task.task() }
-                    .onFailure { Timber.e(it, "GameService task failed") }
-
-                if (task.terminate) {
-                    return
-                }
-            }
+            tasks.consume { Timber.e(it, "GameService task failed") }
         }
     }
 }

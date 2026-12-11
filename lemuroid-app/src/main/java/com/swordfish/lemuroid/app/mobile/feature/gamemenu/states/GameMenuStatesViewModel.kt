@@ -9,7 +9,10 @@ import com.swordfish.lemuroid.app.mobile.feature.gamemenu.GameMenuActivity
 import com.swordfish.lemuroid.app.shared.gamemenu.GameMenuHelper
 import com.swordfish.lemuroid.lib.saves.StatesManager
 import com.swordfish.lemuroid.lib.saves.StatesPreviewManager
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flow
+import java.io.IOException
+import timber.log.Timber
 
 class GameMenuStatesViewModel(
     private val application: Application,
@@ -72,5 +75,15 @@ class GameMenuStatesViewModel(
                 }
 
             emit(State(entries))
+        }.catch { error ->
+            if (error !is IOException) throw error
+            Timber.w(error, "Could not read save slots: storage unavailable")
+            // A failed query is not an empty slot. Do not offer a write over an unknown state.
+            emit(State(listOf(StateEntry(
+                title = "Estados indisponíveis",
+                description = "Não foi possível acessar o armazenamento dos estados. Verifique o armazenamento do dispositivo e abra este menu novamente.",
+                enabled = false,
+                preview = null,
+            ))))
         }
 }

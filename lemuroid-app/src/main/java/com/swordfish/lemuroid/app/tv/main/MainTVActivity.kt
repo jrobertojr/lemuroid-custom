@@ -204,9 +204,14 @@ class MainTVActivity : BaseTVActivity(), BusyActivity, DescriptionScrollHost {
             .create()
         exitDialog = dialog
         dialog.setOnDismissListener { exitDialog = null }
+        val dialogBack = com.swordfish.lemuroid.app.shared.hub.BackKeyPressTracker()
         dialog.setOnKeyListener { _, keyCode, event ->
-            if (keyCode == android.view.KeyEvent.KEYCODE_BUTTON_B) {
-                if (event.action == android.view.KeyEvent.ACTION_UP) dialog.dismiss()
+            if (keyCode == KeyEvent.KEYCODE_BUTTON_B) {
+                when (event.action) {
+                    KeyEvent.ACTION_DOWN -> if (event.isCanceled) dialogBack.reset()
+                        else dialogBack.down(keyCode, event.repeatCount, event.downTime)
+                    KeyEvent.ACTION_UP -> if (dialogBack.up(keyCode, event.isCanceled, event.downTime)) dialog.dismiss()
+                }
                 true
             } else false
         }

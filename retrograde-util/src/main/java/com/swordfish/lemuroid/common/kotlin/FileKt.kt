@@ -129,6 +129,9 @@ fun File.writeBytesAtomic(data: ByteArray) {
     }
 }
 
+/** Read the last committed bytes, recovering an interrupted legacy AtomicFile write. */
+fun File.readBytesAtomic(): ByteArray = AtomicFile(this).openRead().use { it.readBytes() }
+
 /** Read text from file using AtomicFile. */
 fun File.readTextAtomic(): String {
     val atomicFile = AtomicFile(this)

@@ -9,6 +9,8 @@ import com.swordfish.lemuroid.app.mobile.shared.compose.ui.themeArtwork
 import com.swordfish.lemuroid.app.mobile.shared.compose.ui.LocalFrontendMotion
 import com.swordfish.lemuroid.app.mobile.shared.compose.ui.rememberFrontendMotion
 import com.swordfish.lemuroid.app.mobile.shared.compose.ui.rememberFrontendLoop
+import com.swordfish.lemuroid.app.shared.ui.controllerKeyAction
+import com.swordfish.lemuroid.app.shared.ui.rememberControllerPressTracker
 import com.swordfish.lemuroid.app.shared.hub.HubDirectionalNavigation
 import android.view.KeyEvent
 import androidx.compose.animation.Crossfade
@@ -174,21 +176,11 @@ private val GroupedGameEntry.versionCount: Int
  * propagate cleanly to the root console controller handler.
  */
 private fun Modifier.tvConfirmKeyAction(onConfirm: () -> Unit): Modifier =
-    this.onPreviewKeyEvent { keyEvent ->
-        when (keyEvent.nativeKeyEvent.keyCode) {
-            KeyEvent.KEYCODE_DPAD_CENTER,
-            KeyEvent.KEYCODE_ENTER,
-            KeyEvent.KEYCODE_NUMPAD_ENTER,
-            KeyEvent.KEYCODE_BUTTON_A,
-            -> {
-                if (keyEvent.type == KeyEventType.KeyUp && !keyEvent.nativeKeyEvent.isCanceled) {
-                    onConfirm()
-                }
-                true
-            }
-            else -> false
-        }
-    }
+    this.controllerKeyAction(
+        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
+        KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_BUTTON_A,
+        onAction = onConfirm,
+    )
 
 private fun Modifier.optionalFocusRequester(focusRequester: FocusRequester?): Modifier =
     if (focusRequester != null) this.focusRequester(focusRequester) else this
@@ -629,6 +621,7 @@ private fun TVThemedFrontendContent(
     val isDialogOpen = activeMultiDiscGroup != null || actionDialogGame != null
 
     val rootFocusRequester = remember { FocusRequester() }
+    val rootActionTracker = rememberControllerPressTracker()
     val settingsFocusRequester = remember { FocusRequester() }
     var settingsFocused by remember { mutableStateOf(false) }
     var filtersFocused by remember { mutableStateOf(false) }
@@ -637,8 +630,10 @@ private fun TVThemedFrontendContent(
     var filterFocusRequest by remember { mutableIntStateOf(0) }
     val firstItemFocusRequester = remember { FocusRequester() }
 
-    // Always keep keyboard/gamepad focus anchored on the root Surface whenever no dialog is open.
+    val libraryReady = systemCountsSnapshot != null && librarySnapshot != null && groupedAllSnapshot != null
+    // Loading has no library focus target. Even an empty first result must request focus once mounted.
     LaunchedEffect(
+        libraryReady,
         isDialogOpen,
         safeTabIndex,
         filteredEntries.size,
@@ -647,7 +642,7 @@ private fun TVThemedFrontendContent(
         locadoraSelectedConsoleKey,
         consoleRoomSelectedKey,
     ) {
-        if (!isDialogOpen && !settingsFocused && !filtersFocused) {
+        if (libraryReady && !isDialogOpen && !settingsFocused && !filtersFocused) {
             delay(40)
             if (!settingsFocused && !filtersFocused) runCatching { rootFocusRequester.requestFocus() }
         }
@@ -720,7 +715,7 @@ private fun TVThemedFrontendContent(
         (theme == FrontendTheme.LOCADORA && locadoraSelectedConsoleKey != null) ||
             (theme == FrontendTheme.CONSOLE && consoleRoomSelectedKey != null)
 
-    if (systemCountsSnapshot == null || librarySnapshot == null || groupedAllSnapshot == null) {
+    if (!libraryReady) {
         com.swordfish.lemuroid.app.shared.ui.PixelLoadingScreen("Carregando sua biblioteca…")
         return
     }
@@ -730,21 +725,44 @@ private fun TVThemedFrontendContent(
             Modifier
                 .fillMaxSize()
                 .focusRequester(rootFocusRequester)
-                .onFocusChanged { libraryRootFocused = it.isFocused }
+                .onFocusChanged {
+                    libraryRootFocused = it.isFocused
+                    if (!it.hasFocus) rootActionTracker.reset()
+                }
                 .focusable()
                 .onPreviewKeyEvent { keyEvent ->
-                    if (isDialogOpen) return@onPreviewKeyEvent false
+                    if (isDialogOpen) {
+                        rootActionTracker.reset()
+                        return@onPreviewKeyEvent false
+                    }
                     val keyCode = keyEvent.nativeKeyEvent.keyCode
                     val backKey = keyCode in setOf(KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE)
-                    if ((filtersFocused || settingsFocused) && backKey) {
-                        if (keyEvent.type == KeyEventType.KeyUp && !keyEvent.nativeKeyEvent.isCanceled) rootFocusRequester.requestFocus()
-                        return@onPreviewKeyEvent true
-                    }
                     val localNavigation = keyCode in setOf(
                         KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
                         KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER,
                     )
                     if (!libraryRootFocused && localNavigation) return@onPreviewKeyEvent false
+                    val pairedAction = keyCode in setOf(
+                        KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER,
+                        KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE,
+                        KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_BUTTON_SELECT,
+                        KeyEvent.KEYCODE_BUTTON_X, KeyEvent.KEYCODE_BUTTON_Y,
+                    )
+                    if (pairedAction) {
+                        val native = keyEvent.nativeKeyEvent
+                        if (keyEvent.type == KeyEventType.KeyDown) {
+                            if (native.isCanceled) rootActionTracker.reset()
+                            else rootActionTracker.down(keyCode, native.repeatCount, native.downTime)
+                            return@onPreviewKeyEvent true
+                        }
+                        if (keyEvent.type != KeyEventType.KeyUp || !rootActionTracker.up(keyCode, native.isCanceled, native.downTime)) {
+                            return@onPreviewKeyEvent true
+                        }
+                    }
+                    if ((filtersFocused || settingsFocused) && backKey) {
+                        if (keyEvent.type == KeyEventType.KeyUp && !keyEvent.nativeKeyEvent.isCanceled) rootFocusRequester.requestFocus()
+                        return@onPreviewKeyEvent true
+                    }
                     // Game-specific shortcuts must not act on a background selection while a header control owns focus.
                     if ((filtersFocused || settingsFocused) && keyCode in setOf(KeyEvent.KEYCODE_BUTTON_X, KeyEvent.KEYCODE_BUTTON_Y)) return@onPreviewKeyEvent true
 
@@ -2982,19 +3000,10 @@ private fun TVGroupedGameSelectionDialog(
 
     AlertDialog(
         modifier =
-            Modifier.onPreviewKeyEvent { keyEvent ->
-                if (keyEvent.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BUTTON_B ||
-                    keyEvent.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BACK ||
-                    keyEvent.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ESCAPE
-                ) {
-                    if (keyEvent.type == KeyEventType.KeyUp && !keyEvent.nativeKeyEvent.isCanceled) {
-                        onDismiss()
-                    }
-                    true
-                } else {
-                    false
-                }
-            },
+            Modifier.controllerKeyAction(
+                KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE,
+                onAction = onDismiss,
+            ),
         onDismissRequest = onDismiss,
         containerColor = Color(0xFF141821),
         titleContentColor = Color.White,
@@ -3028,12 +3037,7 @@ private fun TVGroupedGameSelectionDialog(
                         onFocused = { FrontendSoundEngine.playNavigate(context, theme) },
                         onClick = { onSelect(disc) },
                         modifier = Modifier.optionalFocusRequester(if (index == 0) firstDiscFocus else null)
-                            .onPreviewKeyEvent { event ->
-                                if (event.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BUTTON_X) {
-                                    if (event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) onConfigure(disc)
-                                    true
-                                } else false
-                            },
+                            .controllerKeyAction(KeyEvent.KEYCODE_BUTTON_X, onAction = { onConfigure(disc) }),
                     )
                 }
             }
@@ -3070,19 +3074,10 @@ private fun TVGameActionDialog(
 
     AlertDialog(
         modifier =
-            Modifier.onPreviewKeyEvent { keyEvent ->
-                if (keyEvent.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BUTTON_B ||
-                    keyEvent.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BACK ||
-                    keyEvent.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ESCAPE
-                ) {
-                    if (keyEvent.type == KeyEventType.KeyUp && !keyEvent.nativeKeyEvent.isCanceled) {
-                        onDismiss()
-                    }
-                    true
-                } else {
-                    false
-                }
-            },
+            Modifier.controllerKeyAction(
+                KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE,
+                onAction = onDismiss,
+            ),
         onDismissRequest = onDismiss,
         containerColor = Color(0xFF141821),
         titleContentColor = Color.White,

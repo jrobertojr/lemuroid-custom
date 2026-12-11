@@ -40,6 +40,9 @@ import com.swordfish.lemuroid.lib.saves.SavesManager
 import com.swordfish.lemuroid.lib.saves.StatesManager
 import com.swordfish.lemuroid.lib.storage.DirectoriesManager
 import com.swordfish.lemuroid.lib.storage.RomFiles
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import timber.log.Timber
@@ -73,6 +76,7 @@ class GameLoader(
         performanceProfile: PerformanceProfile? = null,
     ): Flow<LoadingState> =
         flow {
+            var pendingGameFiles: RomFiles? = null
             try {
                 emit(LoadingState.LoadingCore)
 
@@ -102,18 +106,14 @@ class GameLoader(
                     biosManager.syncArcadeBiosFromCustomFolder(appContext)
                 }
 
-                val gameFiles =
-                    runCatching {
-                        val useVFS = systemCoreConfig.supportsLibretroVFS && directLoad
-                        val dataFiles = retrogradeDatabase.dataFileDao().selectDataFilesForGame(game.id)
-                        lemuroidLibrary.getGameFiles(game, dataFiles, useVFS)
-                    }.getOrElse { throw it }
-
                 val saveRAM =
                     runCatching {
                         val data = savesManager.getSaveRAM(game, systemCoreConfig)
                         desmumeMigrationHandler.resolveSaveData(game, systemCoreConfig.coreID, data)
-                    }.getOrElse { throw GameLoaderException(GameLoaderError.Saves) }
+                    }.getOrElse {
+                        if (it is CancellationException) throw it
+                        throw GameLoaderException(GameLoaderError.Saves)
+                    }
                 val saveRAMData = saveRAM.data
 
                 val quickSaveData =
@@ -130,7 +130,10 @@ class GameLoader(
                         } else {
                             null
                         }
-                    }.getOrElse { throw GameLoaderException(GameLoaderError.Saves) }
+                    }.getOrElse {
+                        if (it is CancellationException) throw it
+                        throw GameLoaderException(GameLoaderError.Saves)
+                    }
 
                 val coreVariables =
                     coreVariablesManager.getOptionsForCore(
@@ -142,6 +145,16 @@ class GameLoader(
 
                 val systemDirectory = directoriesManager.getSystemDirectory()
                 val savesDirectory = directoriesManager.getSavesDirectory()
+
+                currentCoroutineContext().ensureActive()
+                val gameFiles =
+                    runCatching {
+                        val useVFS = systemCoreConfig.supportsLibretroVFS && directLoad
+                        val dataFiles = retrogradeDatabase.dataFileDao().selectDataFilesForGame(game.id)
+                        lemuroidLibrary.getGameFiles(game, dataFiles, useVFS)
+                    }.getOrElse { throw it }
+
+                pendingGameFiles = gameFiles
 
                 emit(
                     LoadingState.Ready(
@@ -157,12 +170,19 @@ class GameLoader(
                         ),
                     ),
                 )
+                pendingGameFiles = null // Ready's consumer now owns the descriptors.
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: GameLoaderException) {
                 Timber.e(e, "Error while preparing game")
                 throw e
             } catch (e: Exception) {
                 Timber.e(e, "Error while preparing game")
                 throw GameLoaderException(GameLoaderError.Generic)
+            } finally {
+                (pendingGameFiles as? RomFiles.Virtual)?.files?.forEach { entry ->
+                    runCatching { entry.fd.close() }
+                }
             }
         }
 

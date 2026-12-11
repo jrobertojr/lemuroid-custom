@@ -908,6 +908,8 @@ class KailleraNetplaySession(
     override fun start() {
         if (closed.get() || !started.compareAndSet(false, true)) return
         scope.launch {
+            if (closed.get() || !isActive) return@launch
+            var activeSocket: DatagramSocket? = null
             isConnecting = true
             updateHudState()
             try {
@@ -928,12 +930,14 @@ class KailleraNetplaySession(
                 val addr = InetAddress.getByName(targetHost)
                 serverAddr = addr
                 val sock = DatagramSocket()
+                activeSocket = sock
                 runCatching { sock.trafficClass = 0xB8 }
                     .onFailure { runCatching { sock.trafficClass = 0x10 } }
                 runCatching { sock.receiveBufferSize = 65536 }
                 runCatching { sock.sendBufferSize = 65536 }
                 sock.soTimeout = 3_000
                 socket = sock
+                if (closed.get() || !isActive) return@launch
                 synchronized(sendLock) {
                     recentSentMsgs.clear()
                 }
@@ -1295,8 +1299,8 @@ class KailleraNetplaySession(
             } finally {
                 pumpJob?.cancel()
                 keepAliveJob?.cancel()
-                runCatching { socket?.close() }
-                socket = null
+                runCatching { activeSocket?.close() }
+                if (socket === activeSocket) socket = null
             }
         }
     }
@@ -1599,6 +1603,7 @@ class KailleraLobbyChatClient(
     private val localUsername: String = username.trim().take(24).ifBlank { "VideoGame" }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val closed = AtomicBoolean(false)
+    private val started = AtomicBoolean(false)
     private val outSeq = AtomicInteger(0)
     private val sendLock = Any()
     private val recentSentMsgs = ArrayDeque<KailleraMsg>(5)
@@ -1630,17 +1635,21 @@ class KailleraLobbyChatClient(
     private val onlineUsers = LinkedHashSet<String>()
 
     fun start() {
-        if (closed.get()) return
+        if (closed.get() || !started.compareAndSet(false, true)) return
         scope.launch {
+            if (closed.get() || !isActive) return@launch
             var keepAliveJob: Job? = null
+            var activeSocket: DatagramSocket? = null
             try {
                 val label = serverLabel.ifBlank { "$host:$port" }
                 _statusText.value = "Conectando a $label..."
                 val addr = InetAddress.getByName(host)
                 serverAddr = addr
                 val sock = DatagramSocket()
+                activeSocket = sock
                 sock.soTimeout = 1_200
                 socket = sock
+                if (closed.get() || !isActive) return@launch
 
                 val hello = "HELLO0.83\u0000".toByteArray(Charsets.ISO_8859_1)
                 val buf = ByteArray(16384)
@@ -1781,8 +1790,8 @@ class KailleraLobbyChatClient(
                 }
             } finally {
                 keepAliveJob?.cancel()
-                runCatching { socket?.close() }
-                socket = null
+                runCatching { activeSocket?.close() }
+                if (socket === activeSocket) socket = null
             }
         }
     }

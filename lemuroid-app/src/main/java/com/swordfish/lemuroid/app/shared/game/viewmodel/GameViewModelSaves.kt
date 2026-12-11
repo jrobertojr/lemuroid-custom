@@ -16,7 +16,7 @@ import com.swordfish.lemuroid.R
 import com.swordfish.libretrodroid.GLRetroView
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -82,25 +82,25 @@ class GameViewModelSaves(
         }
     }
 
-    suspend fun captureSaveSnapshot(useEmulationThread: Boolean): SaveSnapshot? {
+    suspend fun captureSaveSnapshot(): SaveSnapshot? {
         val retroView = retroGameView.retroGameView ?: return null
         val autoSaveEnabled = isAutoSaveEnabled()
-        if (!useEmulationThread || Thread.currentThread().name.startsWith("GLThread")) {
+        if (Thread.currentThread().name.startsWith("GLThread")) {
             return captureSaveSnapshotInline(retroView, autoSaveEnabled, useEmulationThread = false)
         }
         // Batch SRAM, disk index, and state serialization in a single GLThread event so we
         // avoid blocking the Main thread and avoid extra emulated frames between reads.
-        val deferred = CompletableDeferred<SaveSnapshot>()
-        retroView.queueEvent {
-            try {
-                deferred.complete(
-                    captureSaveSnapshotInline(retroView, autoSaveEnabled, useEmulationThread = false),
-                )
-            } catch (t: Throwable) {
-                deferred.completeExceptionally(t)
-            }
+        return retroGameView.submitCoreTask {
+            captureSaveSnapshotInline(retroView, autoSaveEnabled, useEmulationThread = false)
+        }?.await()
+    }
+
+    /** Enqueue synchronously from ON_STOP; IO receives only the eventual immutable bytes. */
+    fun enqueueBackgroundSnapshot(): Deferred<SaveSnapshot>? {
+        val view = retroGameView.retroGameView ?: return null
+        return retroGameView.submitCoreTask {
+            captureSaveSnapshotInline(view, retroGameView.sessionAutoSaveEnabled, useEmulationThread = false)
         }
-        return deferred.await()
     }
 
     private fun captureSaveSnapshotInline(

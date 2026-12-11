@@ -35,9 +35,14 @@ object PerformanceProfileUi {
             .setView(scroll)
             .setPositiveButton(R.string.ok, null)
             .create()
+        val dialogBack = com.swordfish.lemuroid.app.shared.hub.BackKeyPressTracker()
         dialog.setOnKeyListener { _, keyCode, event ->
             if (keyCode == KeyEvent.KEYCODE_BUTTON_B) {
-                if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) dialog.dismiss()
+                when (event.action) {
+                    KeyEvent.ACTION_DOWN -> if (event.isCanceled) dialogBack.reset()
+                        else dialogBack.down(keyCode, event.repeatCount, event.downTime)
+                    KeyEvent.ACTION_UP -> if (dialogBack.up(keyCode, event.isCanceled, event.downTime)) dialog.dismiss()
+                }
                 true
             } else false
         }

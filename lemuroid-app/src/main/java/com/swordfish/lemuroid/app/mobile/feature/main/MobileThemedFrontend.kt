@@ -87,10 +87,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.onKeyEvent
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -126,6 +122,7 @@ import com.swordfish.lemuroid.app.shared.covers.CoverUtils
 import com.swordfish.lemuroid.app.shared.games.GroupedGameEntry
 import com.swordfish.lemuroid.app.shared.games.MultiDiscGrouper
 import com.swordfish.lemuroid.app.shared.ui.FrontendSoundEngine
+import com.swordfish.lemuroid.app.shared.ui.controllerKeyAction
 import com.swordfish.lemuroid.app.tv.main.NetflixCategoryRow
 import com.swordfish.lemuroid.app.tv.main.TVThemedFrontend
 import com.swordfish.lemuroid.app.tv.main.buildNetflixCategoryRows
@@ -158,21 +155,14 @@ private val GroupedGameEntry.mobileGame: Game
 
 /** Bubble shortcuts after focused children; dialogs keep their own input scope. */
 private fun Modifier.mobileLibrarySettingsShortcut(enabled: Boolean = true, onOpenSettings: () -> Unit): Modifier =
-    onKeyEvent { event ->
-        if (enabled && event.nativeKeyEvent.keyCode in setOf(KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_MENU)) {
-            if (event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) onOpenSettings()
-            true
-        } else false
-    }
+    controllerKeyAction(
+        KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_MENU,
+        enabled = enabled, preview = false, onAction = onOpenSettings,
+    )
 
 /** Confirm only the focused Options target with A; never interpret A as a global game launch. */
 private fun Modifier.mobileOptionsConfirm(onOpenSettings: () -> Unit): Modifier =
-    onPreviewKeyEvent { event ->
-        if (event.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BUTTON_A) {
-            if (event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) onOpenSettings()
-            true
-        } else false
-    }
+    controllerKeyAction(KeyEvent.KEYCODE_BUTTON_A, onAction = onOpenSettings)
 
 /**
  * Full-featured Mobile adaptation of all custom themes:

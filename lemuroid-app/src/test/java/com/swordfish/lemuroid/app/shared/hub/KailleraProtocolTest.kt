@@ -860,6 +860,7 @@ class KailleraProtocolTest {
         val receivedChatText = AtomicReference<String?>(null)
         val receivedQuitBody = AtomicReference<ByteArray?>(null)
         val serverSeq = AtomicInteger(0)
+        val helloPorts = java.util.Collections.synchronizedSet(HashSet<Int>())
 
         fun sendFromServer(addr: InetAddress, port: Int, msgId: Int, body: ByteArray) {
             val bundle = KailleraWire.encodeBundle(listOf(KailleraMsg(serverSeq.getAndIncrement(), msgId, body)))
@@ -876,6 +877,7 @@ class KailleraProtocolTest {
                         serverSock.receive(pkt)
                         val text = String(pkt.data, 0, pkt.length, Charsets.ISO_8859_1)
                         if (text.startsWith("HELLO0.83")) {
+                            helloPorts.add(pkt.port)
                             val reply = "HELLOD00D${serverSock.localPort}\u0000".toByteArray(Charsets.ISO_8859_1)
                             serverSock.send(DatagramPacket(reply, reply.size, pkt.address, pkt.port))
                             continue
@@ -918,8 +920,10 @@ class KailleraProtocolTest {
 
         val chat = KailleraLobbyChatClient("127.0.0.1", serverSock.localPort, "ChatTester", "Servidor BR")
         try {
-            chat.start()
+            // Recomposition/lifecycle duplicates must not open additional server slots.
+            repeat(8) { chat.start() }
             assertTrue("Lobby chat must connect", awaitUntil { chat.isConnected.value })
+            chat.start()
             assertTrue(
                 "Lobby chat must receive incoming 0x07 messages",
                 awaitUntil { chat.messages.value.any { it.sender == "RivalBR" && it.text == "Bora KOF 98?" } },
@@ -930,6 +934,7 @@ class KailleraProtocolTest {
                 "Client must display echoed own chat message",
                 awaitUntil { chat.messages.value.any { it.isSelf && it.text == "Bora jogar!" } },
             )
+            assertEquals("Repeated start must own exactly one UDP login", 1, helloPorts.size)
             chat.close()
             assertTrue("close() must send valid 0xFFFF QuitRequest", awaitUntil { receivedQuitBody.get() != null })
             val quit = receivedQuitBody.get()!!

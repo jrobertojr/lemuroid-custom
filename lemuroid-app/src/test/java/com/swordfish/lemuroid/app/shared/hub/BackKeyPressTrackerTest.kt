@@ -38,4 +38,25 @@ class BackKeyPressTrackerTest {
         tracker.down(4, 1)
         assertTrue(tracker.up(4, false))
     }
+    @Test
+    fun olderReleaseCannotConfirmANewerPressOfTheSameButton() {
+        val tracker = BackKeyPressTracker()
+        tracker.down(96, 0, 100L)
+        tracker.down(96, 0, 200L)
+        assertFalse(tracker.up(96, false, 100L))
+        assertFalse(tracker.up(96, false, 200L))
+        tracker.down(96, 0, 300L)
+        assertTrue(tracker.up(96, false, 300L))
+    }
+
+    @Test
+    fun resetAfterModalOrPauseRejectsReleaseEvenWithMatchingTimestamp() {
+        val tracker = BackKeyPressTracker()
+        tracker.down(97, 0, 100L)
+        tracker.reset()
+        tracker.down(97, 1, 100L)
+        assertFalse(tracker.up(97, false, 100L))
+        tracker.down(97, 0, 200L)
+        assertTrue(tracker.up(97, false, 200L))
+    }
 }

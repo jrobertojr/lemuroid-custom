@@ -60,6 +60,39 @@ class RetroArchNetplayLoopbackTest {
         }
     }
 
+    @Test
+    fun closingHostClosesPeersThatHaveNotCompletedTheHandshake() {
+        val host = MultiplayerNetplaySession(
+            config = hostConfig(supportsSavestateSync = false),
+            onStatusNotice = {}, onRemoteKeyEvent = { _, _, _ -> }, onRemoteMotionEvent = { _, _, _, _ -> },
+            onRequestSerializeState = { null }, onApplyRemoteState = {},
+        )
+        try {
+            host.start()
+            assertTrue("Host must listen", awaitUntil { host.boundPort > 0 })
+            java.net.Socket("127.0.0.1", host.boundPort).use { peer ->
+                peer.soTimeout = 2_000
+                val output = DataOutputStream(peer.getOutputStream())
+                val input = DataInputStream(peer.getInputStream())
+                // Read the host pre-header to prove accept() and its coroutine ran, then
+                // withhold NICK. The socket has not entered the admitted peers[] map.
+                intArrayOf(0x52414E50, (4 shl 15) or 4, 0, 8, 5, 1).forEach { output.writeInt(it) }
+                output.flush()
+                assertEquals(0x52414E50, input.readInt())
+                repeat(5) { input.readInt() }
+                host.close()
+                try {
+                    assertEquals("Unadmitted transport must close with the session", -1, peer.getInputStream().read())
+                } catch (_: java.net.SocketException) {
+                    // TCP reset is also a valid transport closure.
+                }
+            }
+            assertFalse(host.isPeerConnected)
+        } finally {
+            host.close()
+        }
+    }
+
     private fun hostConfig(
         consoleId: String = "snes",
         coreName: String = "Snes9x",

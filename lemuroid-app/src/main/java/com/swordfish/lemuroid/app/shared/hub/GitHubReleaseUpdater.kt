@@ -22,6 +22,7 @@ import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.zip.ZipFile
+import java.util.UUID
 
 data class GitHubReleaseInfo(
     val tagName: String,
@@ -38,6 +39,7 @@ data class GitHubReleaseInfo(
 }
 
 object GitHubReleaseUpdater {
+    private val downloadCoordinator = UpdateDownloadCoordinator()
     private const val REPO_OWNER = "jrobertojr"
     private const val REPO_NAME = "lemuroid-custom"
     private const val LATEST_RELEASE_API =
@@ -158,108 +160,121 @@ object GitHubReleaseUpdater {
     ): Result<Unit> =
         withContext(Dispatchers.IO) {
             runCatching {
-                if (release.downloadUrl.isBlank()) {
-                    throw IllegalStateException("Nenhum APK compatível encontrado para a arquitetura deste dispositivo.")
-                }
-                if (!canInstallPackages(context)) {
+                downloadCoordinator.runExclusive {
+                    if (release.downloadUrl.isBlank()) {
+                        throw IllegalStateException("Nenhum APK compatível encontrado para a arquitetura deste dispositivo.")
+                    }
+                    if (!canInstallPackages(context)) {
+                        withContext(Dispatchers.Main) {
+                            AppEntrySessionTracker.suppressNextEntry()
+                            runCatching { context.startActivity(createUnknownSourcesSettingsIntent(context)) }
+                        }
+                        throw IllegalStateException(
+                            "Autorize 'Instalar apps desconhecidos' nas configurações e tente atualizar novamente.",
+                        )
+                    }
+                    val updatesDir = File(context.cacheDir, "updates")
+                    check(updatesDir.isDirectory || updatesDir.mkdirs()) { "Não foi possível acessar a pasta de atualização." }
+                    // Installer reads are asynchronous. Keep recently published APKs intact.
+                    val now = System.currentTimeMillis()
+                    updatesDir.listFiles()?.filter { it.isFile && staleUpdateFile(it.name, it.lastModified(), now) }
+                        ?.forEach { runCatching { it.delete() } }
+                    requireUpdateDownloadSpace(release.assetSizeBytes, updatesDir.usableSpace)
+
+                    val rawName = release.assetName.ifBlank { "VideoGame-${release.tagName}.apk" }
+                    val strippedName = rawName.substringAfterLast('/').substringAfterLast('\\').replace("..", "_")
+                    val sanitized = strippedName.replace(Regex("[^a-zA-Z0-9._-]"), "_").trimStart('.')
+                    val safeName =
+                        when {
+                            sanitized.isBlank() -> "VideoGame-update.apk"
+                            sanitized.endsWith(".apk", ignoreCase = true) -> sanitized
+                            else -> "$sanitized.apk"
+                        }
+                    val outFile = File(updatesDir, "update-${UUID.randomUUID()}-$safeName")
+                    val partFile = File(updatesDir, outFile.name + ".part")
+
                     withContext(Dispatchers.Main) {
-                        AppEntrySessionTracker.suppressNextEntry()
-                        runCatching { context.startActivity(createUnknownSourcesSettingsIntent(context)) }
+                        onProgress(0, "Baixando atualização ${release.tagName}...")
                     }
-                    throw IllegalStateException(
-                        "Autorize 'Instalar apps desconhecidos' nas configurações e tente atualizar novamente.",
-                    )
-                }
-                val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
-                // Clean old cached APKs to protect 2 GB TV storage
-                updatesDir.listFiles()?.forEach { runCatching { it.delete() } }
 
-                val rawName = release.assetName.ifBlank { "VideoGame-${release.tagName}.apk" }
-                val strippedName = rawName.substringAfterLast('/').substringAfterLast('\\').replace("..", "_")
-                val sanitized = strippedName.replace(Regex("[^a-zA-Z0-9._-]"), "_").trimStart('.')
-                val safeName =
-                    when {
-                        sanitized.isBlank() -> "VideoGame-update.apk"
-                        sanitized.endsWith(".apk", ignoreCase = true) -> sanitized
-                        else -> "$sanitized.apk"
-                    }
-                val outFile = File(updatesDir, safeName)
-
-                withContext(Dispatchers.Main) {
-                    onProgress(0, "Baixando atualização ${release.tagName}...")
-                }
-
-                val conn =
-                    (URL(release.downloadUrl).openConnection() as HttpURLConnection).apply {
-                        instanceFollowRedirects = true
-                        connectTimeout = 15000
-                        readTimeout = 30000
-                        setRequestProperty("User-Agent", "VideoGame-Updater/${BuildConfig.VERSION_NAME}")
-                    }
-                var downloadSucceeded = false
-                try {
-                    if (conn.responseCode !in 200..299) {
-                        throw IllegalStateException("Falha ao baixar APK (HTTP ${conn.responseCode})")
-                    }
-                    val total = conn.contentLengthCompat.takeIf { it > 0L } ?: release.assetSizeBytes
-                    var downloaded = 0L
-                    var lastPct = -1
-                    conn.inputStream.use { input ->
-                        FileOutputStream(outFile).use { output ->
-                            val buf = ByteArray(64 * 1024)
-                            while (true) {
-                                currentCoroutineContext().ensureActive()
-                                val read = input.read(buf)
-                                if (read < 0) break
-                                if (read == 0) continue
-                                output.write(buf, 0, read)
-                                downloaded += read
-                                val pct =
-                                    if (total > 0L) {
-                                        ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
-                                    } else {
-                                        0
-                                    }
-                                if (pct != lastPct) {
-                                    lastPct = pct
-                                    withContext(Dispatchers.Main) {
-                                        onProgress(pct, "Baixando ${release.tagName}... $pct%")
+                    val conn =
+                        (URL(release.downloadUrl).openConnection() as HttpURLConnection).apply {
+                            instanceFollowRedirects = true
+                            connectTimeout = 15000
+                            readTimeout = 30000
+                            setRequestProperty("User-Agent", "VideoGame-Updater/${BuildConfig.VERSION_NAME}")
+                        }
+                    var downloadSucceeded = false
+                    try {
+                        if (conn.responseCode !in 200..299) {
+                            throw IllegalStateException("Falha ao baixar APK (HTTP ${conn.responseCode})")
+                        }
+                        val total = conn.contentLengthCompat.takeIf { it > 0L } ?: release.assetSizeBytes
+                        check(total > 0L) { "Não foi possível confirmar o tamanho do APK da atualização." }
+                        requireUpdateDownloadSpace(total, updatesDir.usableSpace)
+                        var downloaded = 0L
+                        var lastPct = -1
+                        conn.inputStream.use { input ->
+                            FileOutputStream(partFile).use { output ->
+                                val buf = ByteArray(64 * 1024)
+                                while (true) {
+                                    currentCoroutineContext().ensureActive()
+                                    val read = input.read(buf)
+                                    if (read < 0) break
+                                    if (read == 0) continue
+                                    check(downloaded <= MAX_UPDATE_APK_BYTES - read) { "O download excedeu o limite de tamanho do APK." }
+                                    output.write(buf, 0, read)
+                                    downloaded += read
+                                    val pct =
+                                        if (total > 0L) {
+                                            ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
+                                        } else {
+                                            0
+                                        }
+                                    if (pct != lastPct) {
+                                        lastPct = pct
+                                        withContext(Dispatchers.Main) {
+                                            onProgress(pct, "Baixando ${release.tagName}... $pct%")
+                                        }
                                     }
                                 }
                             }
                         }
-                    }
-                    check(downloaded > 0L && (total <= 0L || downloaded == total)) {
-                        "Download incompleto: $downloaded de $total bytes. Tente novamente."
-                    }
-                    currentCoroutineContext().ensureActive()
-                    validateDownloadedApk(context, outFile)
-                    downloadSucceeded = true
-                } catch (t: Throwable) {
-                    runCatching { outFile.delete() }
-                    throw t
-                } finally {
-                    conn.disconnect()
-                    if (!downloadSucceeded) {
+                        check(downloaded > 0L && (total <= 0L || downloaded == total)) {
+                            "Download incompleto: $downloaded de $total bytes. Tente novamente."
+                        }
+                        currentCoroutineContext().ensureActive()
+                        validateDownloadedApk(context, partFile)
+                        currentCoroutineContext().ensureActive()
+                        check(partFile.renameTo(outFile)) { "Não foi possível publicar o APK completo." }
+                        downloadSucceeded = true
+                    } catch (t: Throwable) {
                         runCatching { outFile.delete() }
+                        throw t
+                    } finally {
+                        conn.disconnect()
+                        runCatching { partFile.delete() }
+                        if (!downloadSucceeded) {
+                            runCatching { outFile.delete() }
+                        }
                     }
-                }
 
-                val apkUri =
-                    FileProvider.getUriForFile(
-                        context,
-                        "${context.packageName}.updater.fileprovider",
-                        outFile,
-                    )
-                val installIntent =
-                    Intent(Intent.ACTION_VIEW).apply {
-                        setDataAndType(apkUri, "application/vnd.android.package-archive")
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                    val apkUri =
+                        FileProvider.getUriForFile(
+                            context,
+                            "${context.packageName}.updater.fileprovider",
+                            outFile,
+                        )
+                    val installIntent =
+                        Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(apkUri, "application/vnd.android.package-archive")
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                    withContext(Dispatchers.Main) {
+                        onProgress(100, "Abrindo instalador da versão ${release.tagName}...")
+                        AppEntrySessionTracker.suppressNextEntry()
+                        context.startActivity(installIntent)
                     }
-                withContext(Dispatchers.Main) {
-                    onProgress(100, "Abrindo instalador da versão ${release.tagName}...")
-                    AppEntrySessionTracker.suppressNextEntry()
-                    context.startActivity(installIntent)
                 }
             }.onFailure { if (it is CancellationException) throw it }
         }

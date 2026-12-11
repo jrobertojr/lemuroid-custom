@@ -36,6 +36,7 @@ class GamePreferencesActivity : ImmersiveActivity() {
     private lateinit var game: Game
     private lateinit var preferences: GamePreferencesManager
     private var launching = false
+    private val controllerBack = com.swordfish.lemuroid.app.shared.hub.BackKeyPressTracker()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -103,7 +104,7 @@ class GamePreferencesActivity : ImmersiveActivity() {
         }
         button("Restaurar este jogo: usar as escolhas do sistema") {
             val prefs = SharedPreferencesHelper.getSharedPreferences(this)
-            if (prefs.edit().remove(GamePreferencesManager.coreKey(game)).remove(GamePreferencesManager.gameProfileKey(game)).commit()) render(4)
+            if (prefs.edit().remove(GamePreferencesManager.coreKey(game)).remove(GamePreferencesManager.gameProfileKey(game)).commit()) render(5)
         }
         if (intent.getBooleanExtra(EXTRA_ALLOW_LAUNCH, true)) {
             button("Iniciar com estas opções / testar núcleo") {
@@ -118,12 +119,20 @@ class GamePreferencesActivity : ImmersiveActivity() {
     }
 
     private fun AlertDialog.showForController() {
+        val backPress = com.swordfish.lemuroid.app.shared.hub.BackKeyPressTracker()
         setOnKeyListener { _, keyCode, event ->
             if (keyCode == KeyEvent.KEYCODE_BUTTON_B) {
-                if (event.action == KeyEvent.ACTION_UP) dismiss()
+                when (event.action) {
+                    KeyEvent.ACTION_DOWN -> if (event.isCanceled) backPress.reset()
+                        else backPress.down(keyCode, event.repeatCount, event.downTime)
+                    KeyEvent.ACTION_UP -> if (backPress.up(keyCode, event.isCanceled, event.downTime)) dismiss()
+                }
                 true
             } else false
         }
+        // The dialog consumes its B press; it cannot arm the editor underneath it.
+        controllerBack.reset()
+        setOnDismissListener { backPress.reset(); controllerBack.reset() }
         show()
     }
 
@@ -135,9 +144,27 @@ class GamePreferencesActivity : ImmersiveActivity() {
             }.setNegativeButton("Cancelar", null).create().showForController()
     }
 
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode != KeyEvent.KEYCODE_BUTTON_B || event == null) return super.onKeyDown(keyCode, event)
+        if (event.isCanceled) controllerBack.reset()
+        else controllerBack.down(keyCode, event.repeatCount, event.downTime)
+        return true
+    }
+
     override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
-        if (keyCode == KeyEvent.KEYCODE_BUTTON_B) { finish(); return true }
-        return super.onKeyUp(keyCode, event)
+        if (keyCode != KeyEvent.KEYCODE_BUTTON_B || event == null) return super.onKeyUp(keyCode, event)
+        if (controllerBack.up(keyCode, event.isCanceled, event.downTime)) finish()
+        return true
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        if (!hasFocus) controllerBack.reset()
+        super.onWindowFocusChanged(hasFocus)
+    }
+
+    override fun onPause() {
+        controllerBack.reset()
+        super.onPause()
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {

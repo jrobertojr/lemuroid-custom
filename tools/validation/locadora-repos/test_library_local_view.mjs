@@ -155,3 +155,21 @@ test('failed deletion does not mutate the index or hide a same-name file in anot
   assert.equal((await h.items()).length, 2);
   assert.equal(h.api.getSyncStatus().lastTotalFiles, 2);
 });
+
+
+test('shared-folder downloads are scoped to their inferred platform, including ZIP inner names', async () => {
+  const h = harness();
+  await h.scan(snapshot({}, {defaultFiles: [
+    file('content://snes', 'Same.sfc'),
+    file('content://gba', 'Other.zip', {innerName: 'Same.gba'}),
+    file('content://unknown', 'Unknown.zip'),
+  ]}));
+  assert.equal(h.api.matchLocalRom('snes', {title: 'Same', file: 'Same.zip'}).docId, 'content://snes');
+  assert.equal(h.api.matchLocalRom('gba', {title: 'Same', file: 'Same.zip'}).docId, 'content://gba');
+  assert.equal(h.api.matchLocalRom('nes', {title: 'Same', file: 'Same.zip'}), null);
+  assert.equal(h.api.matchLocalRom('snes', {title: 'Unknown', file: 'Unknown.zip'}), null);
+  assert.equal((await h.items()).length, 3, 'unclassified files remain visible locally');
+  await h.scan(snapshot({}, {defaultFiles: [file('content://replacement', 'Same.nes')]}));
+  assert.equal(h.api.matchLocalRom('snes', {title: 'Same'}), null, 'replaced snapshot cannot reuse a stale platform cache');
+  assert.equal(h.api.matchLocalRom('nes', {title: 'Same'}).docId, 'content://replacement');
+});

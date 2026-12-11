@@ -1,6 +1,7 @@
 package com.swordfish.lemuroid.lib.saves
 
 import com.swordfish.lemuroid.common.kotlin.runCatchingWithRetry
+import com.swordfish.lemuroid.common.kotlin.readBytesAtomic
 import com.swordfish.lemuroid.common.kotlin.writeBytesAtomic
 import com.swordfish.lemuroid.lib.library.SystemCoreConfig
 import com.swordfish.lemuroid.lib.library.CoreID
@@ -21,14 +22,11 @@ class SavesManager(private val directoriesManager: DirectoriesManager) {
             val result =
                 runCatchingWithRetry(FILE_ACCESS_RETRIES) {
                     val saveFile = getSaveFile(getSaveRAMFileName(game), systemCoreConfig.coreID)
-                    if (saveFile.exists() && saveFile.length() > 0) {
-                        saveFile.readBytes()
-                    } else {
-                        val savesMigrator = systemCoreConfig.getSavesMigrator()
-                        savesMigrator?.loadPreviousSaveForGame(game, directoriesManager)
+                    readSaveRamFile(saveFile, { it.readBytesAtomic() }) {
+                        systemCoreConfig.getSavesMigrator()?.loadPreviousSaveForGame(game, directoriesManager)
                     }
                 }
-            result.getOrNull()
+            result.getOrThrow()
         }
     }
 
@@ -54,8 +52,7 @@ class SavesManager(private val directoriesManager: DirectoriesManager) {
     suspend fun getSaveRAMInfo(game: Game, coreID: CoreID? = null): SaveInfo {
         return withContext(Dispatchers.IO) {
             val saveFile = getSaveFile(getSaveRAMFileName(game), coreID)
-            val fileExists = saveFile.exists() && saveFile.length() > 0
-            SaveInfo(fileExists, saveFile.lastModified())
+            atomicSaveInfo(saveFile)
         }
     }
 

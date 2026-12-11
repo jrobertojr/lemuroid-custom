@@ -27,7 +27,9 @@ with zipfile.ZipFile(args.apk) as archive:
     assert archive.testzip() is None, 'APK ZIP integrity failure'
     assert {n.split('/')[1] for n in archive.namelist() if n.startswith('lib/')} == {args.abi}
     assets = ROOT / 'lemuroid-app/src/main/assets'
-    media_assets = [assets / 'locadoura/js/main.js', *(assets / 'game-media-index').rglob('*')]
+    media_assets = [*(assets / 'locadoura').rglob('*'), *(assets / 'game-media-index').rglob('*')]
+    expected_catalog_entries = {'assets/' + p.relative_to(assets).as_posix() for p in (assets / 'locadoura').rglob('*') if p.is_file()}
+    assert {n for n in archive.namelist() if n.startswith('assets/locadoura/')} == expected_catalog_entries, 'Unexpected or missing Locadora assets'
     expected_index_entries = {'assets/' + p.relative_to(assets).as_posix() for p in (assets / 'game-media-index').rglob('*') if p.is_file()}
     assert {n for n in archive.namelist() if n.startswith('assets/game-media-index/')} == expected_index_entries, 'Unexpected or missing media index assets'
     for source in media_assets:

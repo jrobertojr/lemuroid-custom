@@ -252,9 +252,16 @@ class LocadoraWebActivity : AppCompatActivity() {
                             view: WebView?,
                             request: WebResourceRequest?,
                         ): Boolean {
-                            val uri = request?.url ?: return true
-                            // Only packaged content may execute beside the privileged native bridge.
-                            return uri.scheme != "https" || uri.host != LOCAL_HOST
+                            return shouldBlockNavigation(request?.url)
+                        }
+
+                        @Suppress("DEPRECATION")
+                        override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean =
+                            shouldBlockNavigation(url?.let(Uri::parse))
+
+                        private fun shouldBlockNavigation(uri: Uri?): Boolean {
+                            // Both API 23 and newer callbacks keep the native bridge on packaged content.
+                            return uri == null || uri.scheme != "https" || uri.host != LOCAL_HOST
                         }
 
                         override fun shouldInterceptRequest(
@@ -716,8 +723,11 @@ class LocadoraWebActivity : AppCompatActivity() {
 
                 "cancelDownload" -> {
                     val id = args.optString("id", "")
-                    cancelFlags[id]?.set(true)
-                    runCatching { activeConnections.remove(id)?.disconnect() }
+                    val connection = synchronized(cancelFlags) {
+                        cancelFlags[id]?.set(true)
+                        activeConnections.remove(id)
+                    }
+                    runCatching { connection?.disconnect() }
                     resolveJsPromise(cbId, JSONObject().put("cancelled", true))
                 }
 
@@ -846,33 +856,24 @@ class LocadoraWebActivity : AppCompatActivity() {
                     val filename = args.optString("filename", "")
                     ioExecutor.execute {
                         var deletedUri: String? = null
-                        val deleted =
-                            runCatching {
-                                when {
-                                    docUriStr.startsWith("content://") -> {
-                                        DocumentsContract.deleteDocument(contentResolver, Uri.parse(docUriStr)).also {
-                                            if (it) deletedUri = docUriStr
-                                        }
-                                    }
-                                    treeUriStr.isNotBlank() && docUriStr.isNotBlank() -> {
-                                        val built =
-                                            DocumentsContract.buildDocumentUriUsingTree(
-                                                Uri.parse(treeUriStr),
-                                                docUriStr,
-                                            )
-                                        DocumentsContract.deleteDocument(contentResolver, built).also {
-                                            if (it) deletedUri = built.toString()
-                                        }
-                                    }
-                                    treeUriStr.isNotBlank() && filename.isNotBlank() -> {
-                                        val document = DocumentFile.fromTreeUri(this@LocadoraWebActivity, Uri.parse(treeUriStr))?.findFile(filename)
-                                        (document?.delete() ?: false).also {
-                                            if (it) deletedUri = document?.uri?.toString()
-                                        }
-                                    }
-                                    else -> false
-                                }
-                            }.getOrDefault(false)
+                        val deleted = runCatching {
+                            val document = when {
+                                docUriStr.startsWith("content://") ->
+                                    DocumentFile.fromSingleUri(this@LocadoraWebActivity, Uri.parse(docUriStr))
+                                treeUriStr.isNotBlank() && docUriStr.isNotBlank() ->
+                                    DocumentFile.fromSingleUri(this@LocadoraWebActivity,
+                                        DocumentsContract.buildDocumentUriUsingTree(Uri.parse(treeUriStr), docUriStr))
+                                treeUriStr.isNotBlank() && filename.isNotBlank() ->
+                                    DocumentFile.fromTreeUri(this@LocadoraWebActivity, Uri.parse(treeUriStr))?.findFile(filename)
+                                else -> null
+                            } ?: return@runCatching false
+                            val uri = document.uri.toString()
+                            val indexed = runBlocking { HubConfigManager.refreshIndexedGamesSnapshot() }
+                            // Never let a stale/malformed web action delete a console directory,
+                            // a save, or an unrelated document for which the app has SAF permission.
+                            if (document.isDirectory || indexed.none { it.fileUri == uri }) return@runCatching false
+                            document.delete().also { if (it) deletedUri = uri }
+                        }.getOrDefault(false)
                         if (deleted) {
                             runCatching { deletedUri?.let { uri -> runBlocking { HubConfigManager.removeDeletedRomFromIndex(uri) } } }
                             LocadoraLibrarySyncReceiver.requestSync(applicationContext)
@@ -1039,6 +1040,12 @@ class LocadoraWebActivity : AppCompatActivity() {
         var committed = false
         var reservation: StorageReservationManager.Ticket? = null
         try {
+            requireDownloadFilename(filename)
+            if (cancelFlag.get()) {
+                resolveJsPromise(cbId, JSONObject().put("cancelled", true).put("id", id))
+                emitDownloadProgress(id, filename, "cancelled", 0L, 0L, null)
+                return
+            }
             val globalUri = HubConfigManager.getGlobalRomFolderUri(this)
             val targetDir =
                 if (treeUriStr == globalUri) {
@@ -1062,12 +1069,13 @@ class LocadoraWebActivity : AppCompatActivity() {
             val authHeaders = repoStore.resolveAuthHeaders(sourceId)
             authHeaders.forEach { (k, v) -> conn.setRequestProperty(k, v) }
             activeConnections[id] = conn
-            val code = conn.responseCode
-            if (code !in 200..299) {
-                emitDownloadProgress(id, filename, "failed", 0L, 0L, "HTTP $code")
-                rejectJsPromise(cbId, "Erro HTTP $code ao baixar ROM.")
+            if (cancelFlag.get()) {
+                resolveJsPromise(cbId, JSONObject().put("cancelled", true).put("id", id))
+                emitDownloadProgress(id, filename, "cancelled", 0L, 0L, null)
                 return
             }
+            val code = conn.responseCode
+            requireCompleteDownloadResponse(code, conn.getHeaderField("Content-Range"), conn.contentType)
             if (cancelFlag.get()) {
                 emitDownloadProgress(id, filename, "cancelled", 0L, 0L, null)
                 resolveJsPromise(cbId, JSONObject().put("cancelled", true).put("id", id))
@@ -1143,7 +1151,8 @@ class LocadoraWebActivity : AppCompatActivity() {
             }
 
             emitDownloadProgress(id, filename, "completed", downloaded, totalBytes, null)
-            LocadoraLibrarySyncReceiver.requestSync(applicationContext)
+            // Publication already succeeded. A scheduling failure must not report a failed ROM.
+            runCatching { LocadoraLibrarySyncReceiver.requestSync(applicationContext) }
             resolveJsPromise(
                 cbId,
                 JSONObject()

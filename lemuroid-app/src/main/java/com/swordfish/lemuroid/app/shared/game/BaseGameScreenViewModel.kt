@@ -45,6 +45,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import timber.log.Timber
 
 class BaseGameScreenViewModel(
@@ -323,21 +324,20 @@ class BaseGameScreenViewModel(
         retroView?.audioEnabled = false
         viewModelScope.launch {
             try {
-                val snapshot = saves.captureSaveSnapshot(true)
+                val snapshot = saves.captureSaveSnapshot()
                 if (snapshot == null) {
                     sideEffects.requestSuccessfulFinish()
-                    return@launch
-                }
-                if (snapshot.autoSaveFailure != null) {
-                    // Persist captured SRAM and propagate the auto-save error so the player can retry.
-                    saves.writeSaveSnapshot(snapshot)
                     return@launch
                 }
                 val scheduled =
                     GameService.scheduleIfRunning {
                         saves.writeSaveSnapshot(snapshot)
                     }
-                if (!scheduled) {
+                if (scheduled != null) {
+                    // Queue admission is not persistence. Await IO without blocking Main so a
+                    // write failure keeps this live session available for another attempt.
+                    scheduled.await()
+                } else {
                     saves.writeSaveSnapshot(snapshot)
                 }
                 sideEffects.requestSuccessfulFinish()
@@ -363,9 +363,14 @@ class BaseGameScreenViewModel(
 
     fun requestBackgroundSave() {
         if (loadingState.value || finishRequested) return
-        GameService.schedule {
-            val snapshot = saves.captureSaveSnapshot(false)
+        val pendingSnapshot = saves.enqueueBackgroundSnapshot() ?: return
+        if (!GameService.schedule {
+            // A detached GL thread must not keep the service/process alive forever. No native
+            // call is performed here: the snapshot was already admitted on the owning GL queue.
+            val snapshot = withTimeout(15_000L) { pendingSnapshot.await() }
             saves.writeSaveSnapshot(snapshot)
+        }) {
+            Timber.w("Background save queue refused the captured snapshot")
         }
     }
 

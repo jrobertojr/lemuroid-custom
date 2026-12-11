@@ -23,7 +23,6 @@ import android.content.Context
 import android.net.Uri
 import androidx.core.net.toUri
 import androidx.leanback.preference.LeanbackPreferenceFragment
-import com.swordfish.lemuroid.common.kotlin.extractEntryToFile
 import com.swordfish.lemuroid.common.kotlin.isZipped
 import com.swordfish.lemuroid.lib.R
 import com.swordfish.lemuroid.lib.library.db.entity.DataFile
@@ -108,7 +107,7 @@ class LocalStorageProvider(
 
         if (originalFile.isZipped()) {
             ZipInputStream(BufferedInputStream(originalFile.inputStream(), 64 * 1024)).use { stream ->
-                stream.extractEntryToFile(game.fileName, cacheFile)
+                stream.extractRomEntryAtomically(game.fileName, cacheFile)
             }
         }
 

@@ -34,6 +34,9 @@ object CoverDiskCache {
     private val PERIODIC_SWEEP_INTERVAL_MS = TimeUnit.HOURS.toMillis(6)
     private const val SPACE_CHECK_INTERVAL = 8
     private const val STREAM_BUFFER_BYTES = 16 * 1024
+    private val MANAGED_FILE_NAME = Regex("([0-9a-f]{24})(?: \\([1-9][0-9]*\\))?\\.(?:png|jpg|webp|gif)")
+    internal fun managedKey(name: String): String? = MANAGED_FILE_NAME.matchEntire(name)?.groupValues?.get(1)
+    internal fun isManagedFileName(name: String): Boolean = managedKey(name) != null
 
     data class CachedStream(
         val mimeType: String,
@@ -312,9 +315,7 @@ object CoverDiskCache {
                     val size = cursor.getLong(2).coerceAtLeast(0L)
                     val lastMod = cursor.getLong(3)
                     val mime = cursor.getString(4).orEmpty()
-                    if (name.startsWith(".") || mime == DocumentsContract.Document.MIME_TYPE_DIR) continue
-                    val key = name.substringBeforeLast('.')
-                    if (key.isBlank()) continue
+                    if (!isManagedFileName(name) || mime == DocumentsContract.Document.MIME_TYPE_DIR) continue
                     val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
                     rows.add(lastMod to CacheEntry(name, docUri, null, size, mimeForFileName(name), lastMod))
                 }
@@ -322,23 +323,29 @@ object CoverDiskCache {
         }
         rows.sortBy { it.first }
         for ((_, entry) in rows) {
-            val key = entry.fileName.substringBeforeLast('.')
-            lru[key] = entry
-            totalBytes += entry.sizeBytes
+            indexManagedEntryLocked(appContext, entry)
         }
     }
 
     private fun indexLocalDirectoryLocked(backend: Backend.Local) {
-        val files = backend.dir.listFiles()?.filter { it.isFile && !it.name.startsWith(".") } ?: return
+        val files = backend.dir.listFiles()?.filter { it.isFile && isManagedFileName(it.name) } ?: return
         files.sortedBy { it.lastModified() }.forEach { file ->
-            val key = file.name.substringBeforeLast('.')
-            if (key.isNotBlank()) {
-                val size = file.length().coerceAtLeast(0L)
-                val lastMod = file.lastModified()
-                lru[key] = CacheEntry(file.name, null, file, size, mimeForFileName(file.name), lastMod)
-                totalBytes += size
-            }
+            val size = file.length().coerceAtLeast(0L)
+            val lastMod = file.lastModified()
+            indexManagedEntryLocked(null, CacheEntry(file.name, null, file, size, mimeForFileName(file.name), lastMod))
         }
+    }
+
+    /** Providers may rename duplicate createDocument names to "hash (1).png". */
+    private fun indexManagedEntryLocked(appContext: Context?, entry: CacheEntry) {
+        val key = managedKey(entry.fileName) ?: return
+        lru.put(key, entry)?.let { previous ->
+            totalBytes = (totalBytes - previous.sizeBytes).coerceAtLeast(0L)
+            // Keep the newest managed duplicate and avoid leaking older provider copies.
+            if (appContext != null) deleteEntryQuietly(appContext, previous)
+            else runCatching { previous.localFile?.delete() }
+        }
+        totalBytes += entry.sizeBytes
     }
 
     private fun collectExpiredLocked(

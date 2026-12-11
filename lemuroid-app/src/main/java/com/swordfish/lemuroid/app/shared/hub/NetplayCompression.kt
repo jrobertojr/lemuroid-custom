@@ -31,3 +31,37 @@ internal fun inflateNetplayState(compressed: ByteArray, expectedSize: Int, maxSi
         inflater.end()
     }
 }
+
+/**
+ * RetroArch v7+ state container. A recognized but malformed container must never
+ * fall back to raw bytes: those bytes would reach native core_unserialize.
+ * Length arithmetic uses the remaining extent so a uint32 block cannot overflow Int.
+ */
+internal fun unwrapNetplayState(data: ByteArray): ByteArray? {
+    if (data.isEmpty()) return null
+    val magic = "NETPLAY".toByteArray(Charsets.US_ASCII)
+    if (data.size < magic.size || !magic.indices.all { data[it] == magic[it] }) return data
+    if (data.size < 8 || data[7] != 1.toByte()) return null
+    var offset = 8
+    var memoryOffset = -1
+    var memorySize = 0
+    while (data.size - offset >= 8) {
+        val tag = String(data, offset, 4, Charsets.US_ASCII)
+        var size = 0L
+        for (i in 0..3) size = size or ((data[offset + 4 + i].toLong() and 0xFFL) shl (i * 8))
+        offset += 8
+        if (size > (data.size - offset).toLong()) return null
+        if (tag == "END ") {
+            return if (size == 0L && memoryOffset >= 0) data.copyOfRange(memoryOffset, memoryOffset + memorySize) else null
+        }
+        val alignedSize = (size + 7L) and 7L.inv()
+        if (alignedSize > (data.size - offset).toLong()) return null
+        if (tag == "MEM ") {
+            if (size == 0L || memoryOffset >= 0) return null
+            memoryOffset = offset
+            memorySize = size.toInt()
+        }
+        offset += alignedSize.toInt()
+    }
+    return null
+}

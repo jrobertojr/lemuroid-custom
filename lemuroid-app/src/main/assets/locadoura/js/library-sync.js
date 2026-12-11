@@ -72,6 +72,7 @@ let activeScanTriggersRescan = false;
 let pendingTriggerRescan = false;
 let consoleIndexes = new Map(); // consoleId -> FolderIndex
 let defaultIndex = null;
+const scopedDefaultIndexes = new WeakMap();
 const syncListeners = new Set();
 let libraryRevision = 0;
 let lastNativeRevision = -1;
@@ -504,6 +505,23 @@ function findLocalRom(consoleId, game) {
   if (!game) return null;
   const cIdx = consoleIndexes.get(consoleId);
   if (!cIdx && !defaultIndex) return null;
+  // A shared folder can contain the same title on several consoles. Build each
+  // inferred platform index once, rather than treating every default document as
+  // a download for every system (or rebuilding an index for every visible card).
+  let scopedDefault = null;
+  if (defaultIndex) {
+    let byConsole = scopedDefaultIndexes.get(defaultIndex);
+    if (!byConsole) {
+      byConsole = new Map();
+      scopedDefaultIndexes.set(defaultIndex, byConsole);
+    }
+    if (!byConsole.has(consoleId)) {
+      const files = [...defaultIndex.entries.values()].filter((entry) =>
+        (entry.consoleId || guessConsoleByExt(entry.innerName || entry.name)) === consoleId);
+      byConsole.set(consoleId, buildFolderIndex(files));
+    }
+    scopedDefault = byConsole.get(consoleId);
+  }
 
   const rawFile = game.file
     ? String(game.file).split("/").pop()
@@ -520,7 +538,7 @@ function findLocalRom(consoleId, game) {
 
   return (
     lookupInIndex(cIdx, expectedFilename, expectedStem, baseTitleKey, tokenKey) ||
-    lookupInIndex(defaultIndex, expectedFilename, expectedStem, baseTitleKey, tokenKey)
+    lookupInIndex(scopedDefault, expectedFilename, expectedStem, baseTitleKey, tokenKey)
   );
 }
 

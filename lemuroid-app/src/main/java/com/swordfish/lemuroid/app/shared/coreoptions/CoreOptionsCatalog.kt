@@ -96,9 +96,14 @@ object CoreOptionsCatalog {
     }
 
     private fun showForController(dialog: AlertDialog) {
+        val dialogBack = com.swordfish.lemuroid.app.shared.hub.BackKeyPressTracker()
         dialog.setOnKeyListener { _, code, event ->
             if (code == KeyEvent.KEYCODE_BUTTON_B) {
-                if (event.action == KeyEvent.ACTION_UP) dialog.dismiss()
+                when (event.action) {
+                    KeyEvent.ACTION_DOWN -> if (event.isCanceled) dialogBack.reset()
+                        else dialogBack.down(code, event.repeatCount, event.downTime)
+                    KeyEvent.ACTION_UP -> if (dialogBack.up(code, event.isCanceled, event.downTime)) dialog.dismiss()
+                }
                 true
             } else false
         }

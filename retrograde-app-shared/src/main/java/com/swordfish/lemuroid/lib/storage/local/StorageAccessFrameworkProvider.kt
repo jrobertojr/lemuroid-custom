@@ -7,9 +7,7 @@ import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import androidx.documentfile.provider.DocumentFile
 import androidx.leanback.preference.LeanbackPreferenceFragment
-import com.swordfish.lemuroid.common.kotlin.extractEntryToFile
 import com.swordfish.lemuroid.common.kotlin.isZipped
-import com.swordfish.lemuroid.common.kotlin.writeToFile
 import com.swordfish.lemuroid.lib.R
 import com.swordfish.lemuroid.lib.library.db.entity.DataFile
 import com.swordfish.lemuroid.lib.library.db.entity.Game
@@ -18,6 +16,9 @@ import com.swordfish.lemuroid.lib.storage.BaseStorageFile
 import com.swordfish.lemuroid.lib.storage.RomFiles
 import com.swordfish.lemuroid.lib.storage.StorageFile
 import com.swordfish.lemuroid.lib.storage.StorageProvider
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import java.util.ArrayDeque
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
@@ -55,11 +56,14 @@ class StorageAccessFrameworkProvider(private val context: Context) : StorageProv
 
     private fun traverseDirectoryEntries(rootUri: Uri): Flow<List<BaseStorageFile>> =
         flow {
-            val directoryDocumentIds = mutableListOf<String>()
+            val directoryDocumentIds = ArrayDeque<String>()
+            val visited = HashSet<String>()
             DocumentsContract.getTreeDocumentId(rootUri)?.let { directoryDocumentIds.add(it) }
 
             while (directoryDocumentIds.isNotEmpty()) {
-                val currentDirectoryDocumentId = directoryDocumentIds.removeAt(0)
+                currentCoroutineContext().ensureActive()
+                val currentDirectoryDocumentId = directoryDocumentIds.removeFirst()
+                if (!visited.add(currentDirectoryDocumentId)) continue
 
                 val (files, directories) =
                     listBaseStorageFiles(rootUri, currentDirectoryDocumentId)
@@ -69,7 +73,7 @@ class StorageAccessFrameworkProvider(private val context: Context) : StorageProv
             }
         }
 
-    private fun listBaseStorageFiles(
+    private suspend fun listBaseStorageFiles(
         treeUri: Uri,
         rootDocumentId: String,
     ): Pair<List<BaseStorageFile>, List<String>> {
@@ -90,7 +94,15 @@ class StorageAccessFrameworkProvider(private val context: Context) : StorageProv
         val cursor = context.contentResolver.query(childrenUri, projection, null, null, null)
             ?: throw FileNotFoundException("Cannot list directory: $childrenUri")
         cursor.use {
+            // Cloud/remote providers may return a partial cursor without throwing.
+            // A successful partial scan would make cleanup delete games not returned yet.
+            val extras = it.extras
+            requireCompleteDirectoryListing(
+                extras.getBoolean(DocumentsContract.EXTRA_LOADING, false),
+                extras.getString(DocumentsContract.EXTRA_ERROR),
+            )
             while (it.moveToNext()) {
+                currentCoroutineContext().ensureActive()
                 val documentId = it.getString(0)
                 val documentName = it.getString(1)
                 val documentSize = it.getLong(2)
@@ -158,7 +170,7 @@ class StorageAccessFrameworkProvider(private val context: Context) : StorageProv
         }
 
         ZipInputStream(BufferedInputStream(openInputStreamResilient(originalDocument.uri), 64 * 1024)).use { stream ->
-            stream.extractEntryToFile(game.fileName, cacheFile)
+            stream.extractRomEntryAtomically(game.fileName, cacheFile)
         }
         return RomFiles.Standard(listOf(cacheFile))
     }
@@ -167,9 +179,16 @@ class StorageAccessFrameworkProvider(private val context: Context) : StorageProv
         game: Game,
         dataFiles: List<DataFile>,
     ): RomFiles {
-        val gameEntry = getGameRomVirtual(game)
-        val dataEntries = dataFiles.map { getDataFileVirtual(it) }
-        return RomFiles.Virtual(listOf(gameEntry) + dataEntries)
+        val entries = mutableListOf<RomFiles.Virtual.Entry>()
+        try {
+            entries.add(getGameRomVirtual(game))
+            dataFiles.forEach { entries.add(getDataFileVirtual(it)) }
+            return RomFiles.Virtual(entries)
+        } catch (error: Throwable) {
+            // A failed later track must not leak every descriptor already opened for this disc.
+            entries.forEach { runCatching { it.fd.close() } }
+            throw error
+        }
     }
 
     private fun getDataFileVirtual(dataFile: DataFile): RomFiles.Virtual.Entry {
@@ -196,7 +215,7 @@ class StorageAccessFrameworkProvider(private val context: Context) : StorageProv
         }
 
         val stream = openInputStreamResilient(Uri.parse(dataFile.fileUri))
-        stream.writeToFile(cacheFile)
+        stream.writeRomCacheAtomically(cacheFile)
         return cacheFile
     }
 
@@ -218,7 +237,7 @@ class StorageAccessFrameworkProvider(private val context: Context) : StorageProv
         }
 
         val stream = openInputStreamResilient(originalDocument.uri)
-        stream.writeToFile(cacheFile)
+        stream.writeRomCacheAtomically(cacheFile)
         return cacheFile
     }
 

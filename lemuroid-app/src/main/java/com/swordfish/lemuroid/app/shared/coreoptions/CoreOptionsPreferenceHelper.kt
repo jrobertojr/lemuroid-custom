@@ -54,9 +54,14 @@ object CoreOptionsPreferenceHelper {
                             preferenceScreen.removePreference(preferencesCategory)
                         } else android.widget.Toast.makeText(context, R.string.core_options_save_failed, android.widget.Toast.LENGTH_LONG).show()
                     }.create().apply {
+                        val dialogBack = com.swordfish.lemuroid.app.shared.hub.BackKeyPressTracker()
                         setOnKeyListener { _, keyCode, event ->
                             if (keyCode == android.view.KeyEvent.KEYCODE_BUTTON_B) {
-                                if (event.action == android.view.KeyEvent.ACTION_UP) dismiss()
+                                when (event.action) {
+                                    android.view.KeyEvent.ACTION_DOWN -> if (event.isCanceled) dialogBack.reset()
+                                        else dialogBack.down(keyCode, event.repeatCount, event.downTime)
+                                    android.view.KeyEvent.ACTION_UP -> if (dialogBack.up(keyCode, event.isCanceled, event.downTime)) dismiss()
+                                }
                                 true
                             } else false
                         }

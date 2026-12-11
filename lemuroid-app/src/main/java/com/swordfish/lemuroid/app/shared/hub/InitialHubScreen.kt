@@ -209,6 +209,7 @@ fun InitialHubScreen(
         val lifecycle = lifecycleOwner.lifecycle
         val observer = LifecycleEventObserver { _, _ ->
             isResumed = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+            if (!isResumed) actionKeyTracker.reset()
         }
         lifecycle.addObserver(observer)
         isResumed = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
@@ -478,9 +479,11 @@ fun InitialHubScreen(
                     )
                     if (actionKey) {
                         if (keyEvent.type == KeyEventType.KeyDown) {
-                            actionKeyTracker.down(
+                            if (keyEvent.nativeKeyEvent.isCanceled) actionKeyTracker.reset()
+                            else actionKeyTracker.down(
                                 keyEvent.nativeKeyEvent.keyCode,
                                 keyEvent.nativeKeyEvent.repeatCount,
+                                keyEvent.nativeKeyEvent.downTime,
                             )
                             return@onPreviewKeyEvent true
                         }
@@ -488,6 +491,7 @@ fun InitialHubScreen(
                             !actionKeyTracker.up(
                                 keyEvent.nativeKeyEvent.keyCode,
                                 keyEvent.nativeKeyEvent.isCanceled,
+                                keyEvent.nativeKeyEvent.downTime,
                             )
                         ) {
                             return@onPreviewKeyEvent true

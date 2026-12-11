@@ -36,6 +36,7 @@ import com.swordfish.libretrodroid.Variable
 import com.swordfish.libretrodroid.ViewportAlignment
 import com.swordfish.libretrodroid.VirtualFile
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.delay
@@ -78,6 +79,9 @@ class GameViewModelRetroGameView(
     private val gameState: MutableStateFlow<GameState> = MutableStateFlow(GameState.Uninitialized)
     private var launchProfile: PerformanceProfile? = null
     private var sessionCoreVariables: List<CoreVariable> = emptyList()
+    private var coreTaskGate: GameCoreTaskGate? = null
+    var sessionAutoSaveEnabled: Boolean = false
+        private set
 
     @Volatile
     var isFinishing: Boolean = false
@@ -128,6 +132,7 @@ class GameViewModelRetroGameView(
         launchProfile = performanceProfile
         Timber.i("Game launch settings: game=%s core=%s profile=%s", game.id, systemCoreConfig.coreID.coreName, performanceProfile.prefValue)
         val autoSaveEnabled = launchSettings.autoSaveEnabled
+        sessionAutoSaveEnabled = autoSaveEnabled && systemCoreConfig.statesSupported
         val rendering = GameRenderingPolicy.forProfile(performanceProfile)
         val hdModeQuality = rendering.hdQuality
         val alignment = launchSettings.alignment
@@ -222,7 +227,18 @@ class GameViewModelRetroGameView(
         }
 
         GameSurfaceBudget.attach(result, launchProfile ?: PerformanceProfile.BALANCED, systemCoreConfig.coreID)
-        lifecycle.lifecycle.addObserver(result)
+        val gate = GameCoreTaskGate { operation -> result.queueEvent { operation() } }
+        coreTaskGate = gate
+        // LibretroDroid 0.14's annotated observer has only ON_CREATE and ON_DESTROY.
+        // Keep its owner (used by its renderer for resume/pause) while serializing native
+        // destruction after already accepted snapshots, instead of destroying on Main.
+        lifecycle.lifecycle.addObserver(object : DefaultLifecycleObserver {
+            override fun onCreate(owner: LifecycleOwner) { result.onCreate(owner) }
+            override fun onDestroy(owner: LifecycleOwner) {
+                runCatching { gate.close { result.onDestroy() } }
+                    .onFailure { Timber.e(it, "Could not enqueue native game cleanup") }
+            }
+        })
 
         if (BuildConfig.DEBUG) {
             runCatching {
@@ -235,6 +251,8 @@ class GameViewModelRetroGameView(
 
         return currentState.gameData to result
     }
+
+    internal fun <T> submitCoreTask(operation: () -> T): Deferred<T>? = coreTaskGate?.submit(operation)
 
     suspend fun retroGameViewFlow() =
         retroGameViewFlow

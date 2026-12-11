@@ -21,22 +21,14 @@ class DirectoriesManager(private val appContext: Context) {
         }
 
     fun getStatesDirectory(): File =
-        File(appContext.getExternalFilesDir(null), "states").apply {
-            mkdirs()
-        }
+        requireExternalAppDirectory(appContext.getExternalFilesDir(null), "states")
 
     fun getStatesPreviewDirectory(): File =
-        File(appContext.getExternalFilesDir(null), "state-previews").apply {
-            mkdirs()
-        }
+        requireExternalAppDirectory(appContext.getExternalFilesDir(null), "state-previews")
 
     fun getSavesDirectory(): File =
-        File(appContext.getExternalFilesDir(null), "saves").apply {
-            mkdirs()
-        }
+        requireExternalAppDirectory(appContext.getExternalFilesDir(null), "saves")
 
     fun getInternalRomsDirectory(): File =
-        File(appContext.getExternalFilesDir(null), "roms").apply {
-            mkdirs()
-        }
+        requireExternalAppDirectory(appContext.getExternalFilesDir(null), "roms")
 }

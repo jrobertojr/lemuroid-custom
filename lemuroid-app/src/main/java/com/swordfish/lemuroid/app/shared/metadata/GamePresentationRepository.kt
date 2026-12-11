@@ -121,7 +121,8 @@ object GamePresentationRepository {
                 nameMatchCount++
             }
         }
-        if (docUri.isNotBlank() && uriMatchCount == 1) return uriMatch
+        // An explicit document identity must never borrow a different document's custom art.
+        if (docUri.isNotBlank()) return if (uriMatchCount == 1) uriMatch else null
         if (basename.isBlank()) return null
         // Approximate/mod/region matches must never steal another file's personalized cover.
         return if (nameMatchCount == 1) nameMatch else null

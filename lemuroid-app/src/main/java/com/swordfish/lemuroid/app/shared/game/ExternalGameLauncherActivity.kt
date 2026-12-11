@@ -1,6 +1,8 @@
 package com.swordfish.lemuroid.app.shared.game
 
 import android.content.Intent
+import com.swordfish.lemuroid.app.shared.deeplink.externalGameId
+import kotlinx.coroutines.CancellationException
 import android.os.Bundle
 import android.view.View
 import androidx.core.view.isVisible
@@ -56,13 +58,20 @@ class ExternalGameLauncherActivity : ImmersiveActivity() {
 
         setContentView(R.layout.activity_loading)
         if (savedInstanceState == null) {
-            val gameId = intent.data?.pathSegments?.let { it[it.size - 1].toInt() }!!
+            val gameId = externalGameId(intent.dataString, packageName)
+            if (gameId == null) {
+                loadingState.value = false
+                displayErrorMessage()
+                return
+            }
 
             lifecycleScope.launch {
                 loadingState.value = true
                 try {
                     loadGame(gameId)
-                } catch (e: Throwable) {
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
                     displayErrorMessage()
                 }
                 loadingState.value = false

@@ -20,7 +20,7 @@ class StatesManager(private val directoriesManager: DirectoriesManager) {
         index: Int,
     ): SaveState? =
         withContext(Dispatchers.IO) {
-            assert(index in 0 until MAX_STATES)
+            require(index in 0 until MAX_STATES)
             getSaveState(getSlotSaveFileName(game, index), coreID.coreName)
         }
 
@@ -30,7 +30,7 @@ class StatesManager(private val directoriesManager: DirectoriesManager) {
         coreID: CoreID,
         index: Int,
     ) = withContext(Dispatchers.IO) {
-        assert(index in 0 until MAX_STATES)
+        require(index in 0 until MAX_STATES)
         setSaveState(getSlotSaveFileName(game, index), coreID.coreName, saveState)
     }
 
@@ -40,8 +40,7 @@ class StatesManager(private val directoriesManager: DirectoriesManager) {
     ): SaveInfo =
         withContext(Dispatchers.IO) {
             val autoSaveFile = getStateFile(getAutoSaveFileName(game), coreID.coreName)
-            val autoSaveHasData = autoSaveFile.length() > 0
-            SaveInfo(autoSaveFile.exists() && autoSaveHasData, autoSaveFile.lastModified())
+            atomicSaveInfo(autoSaveFile)
         }
 
     suspend fun getAutoSave(
@@ -66,7 +65,7 @@ class StatesManager(private val directoriesManager: DirectoriesManager) {
         withContext(Dispatchers.IO) {
             (0 until MAX_STATES)
                 .map { getStateFile(getSlotSaveFileName(game, it), coreID.coreName) }
-                .map { SaveInfo(it.exists(), it.lastModified()) }
+                .map { atomicSaveInfo(it) }
                 .toList()
         }
 
@@ -77,7 +76,7 @@ class StatesManager(private val directoriesManager: DirectoriesManager) {
         return runCatchingWithRetry(FILE_ACCESS_RETRIES) {
             val saveFile = getStateFile(fileName, coreName)
             val metadataFile = getMetadataStateFile(fileName, coreName)
-            if (saveFile.exists()) {
+            if (hasAtomicSave(saveFile)) {
                 val byteArray = saveFile.readBytesUncompressedAtomic()
                 val stateMetadata =
                     runCatching {
@@ -90,7 +89,7 @@ class StatesManager(private val directoriesManager: DirectoriesManager) {
             } else {
                 null
             }
-        }.getOrNull()
+        }.getOrThrow()
     }
 
     private suspend fun setSaveState(

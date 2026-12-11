@@ -19,6 +19,8 @@ import com.swordfish.lemuroid.lib.library.db.entity.Game
 import com.swordfish.lemuroid.lib.preferences.SharedPreferencesHelper
 import com.swordfish.lemuroid.lib.saves.StatesManager
 import com.swordfish.lemuroid.lib.saves.StatesPreviewManager
+import java.io.IOException
+import timber.log.Timber
 
 class TVGameMenuFragment(
     private val statesManager: StatesManager,
@@ -189,28 +191,40 @@ class TVGameMenuFragment(
         val saveScreen = findPreference<PreferenceScreen>(GameMenuHelper.SECTION_SAVE_GAME)
         val loadScreen = findPreference<PreferenceScreen>(GameMenuHelper.SECTION_LOAD_GAME)
 
-        saveScreen?.isEnabled = systemCoreConfig.statesSupported
-        loadScreen?.isEnabled = systemCoreConfig.statesSupported && !(multiplayerActive && !multiplayerIsHost)
+        // Until listing succeeds neither empty slots nor overwrites are known to be safe.
+        saveScreen?.isEnabled = false
+        loadScreen?.isEnabled = false
+        if (!systemCoreConfig.statesSupported) return
 
-        val slotsInfo = statesManager.getSavedSlotsInfo(game, systemCoreConfig.coreID)
+        try {
+            val slotsInfo = statesManager.getSavedSlotsInfo(game, systemCoreConfig.coreID)
+            slotsInfo.forEachIndexed { index, saveInfo ->
+                val bitmap =
+                    GameMenuHelper.getSaveStateBitmap(
+                        requireContext(),
+                        statesPreviewManager,
+                        saveInfo,
+                        game,
+                        systemCoreConfig.coreID,
+                        index,
+                    )
 
-        slotsInfo.forEachIndexed { index, saveInfo ->
-            val bitmap =
-                GameMenuHelper.getSaveStateBitmap(
-                    requireContext(),
-                    statesPreviewManager,
-                    saveInfo,
-                    game,
-                    systemCoreConfig.coreID,
-                    index,
-                )
-
-            if (saveScreen != null) {
-                GameMenuHelper.addSavePreference(saveScreen, index, saveInfo, bitmap)
+                if (saveScreen != null) {
+                    GameMenuHelper.addSavePreference(saveScreen, index, saveInfo, bitmap)
+                }
+                if (loadScreen != null) {
+                    GameMenuHelper.addLoadPreference(loadScreen, index, saveInfo, bitmap)
+                }
             }
-
-            if (loadScreen != null) {
-                GameMenuHelper.addLoadPreference(loadScreen, index, saveInfo, bitmap)
+            saveScreen?.isEnabled = true
+            loadScreen?.isEnabled = !(multiplayerActive && !multiplayerIsHost)
+        } catch (error: IOException) {
+            Timber.w(error, "Could not read TV save slots: storage unavailable")
+            val message = "Armazenamento dos estados indisponível. Verifique o armazenamento do dispositivo e abra este menu novamente."
+            listOfNotNull(saveScreen, loadScreen).forEach { screen ->
+                screen.removeAll()
+                screen.isEnabled = false
+                screen.summary = message
             }
         }
     }

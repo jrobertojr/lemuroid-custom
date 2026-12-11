@@ -116,8 +116,9 @@ object CacheMigrationManager {
                 }
 
                 val targetDir = File(targetRoot, STORAGE_FRAMEWORK_GAMES_DIR)
+                requireDisjointCacheDirectories(sourceDir, targetDir)
                 sourceDir.walkTopDown()
-                    .filter { it.isFile }
+                    .filter { it.isFile && !it.name.endsWith(".part") }
                     .forEach { sourceFile ->
                         val relativePath = sourceFile.relativeTo(sourceDir).path
                         val destFile = File(targetDir, relativePath)
@@ -125,7 +126,7 @@ object CacheMigrationManager {
 
                         val copied =
                             runCatching {
-                                sourceFile.copyTo(destFile, overwrite = true)
+                                sourceFile.inputStream().writeRomCacheAtomically(destFile)
                                 destFile.exists() && destFile.length() == sourceFile.length()
                             }.getOrElse { error ->
                                 Timber.e(error, "Failed to copy cached file %s", sourceFile.absolutePath)

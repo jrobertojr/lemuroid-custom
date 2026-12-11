@@ -36,6 +36,35 @@ class CoverDiskCacheTest {
     }
 
     @Test
+    fun cacheSweepNeverDeletesUnrelatedFilesInSharedCashFolder() {
+        val cashDir = File(tempDir, CoverDiskCache.CACHE_FOLDER_NAME).apply { mkdirs() }
+        val userFile = File(cashDir, "my-cover.png").apply { writeText("user artwork"); setLastModified(1L) }
+        val backup = File(cashDir, "notes.txt").apply { writeText("keep"); setLastModified(1L) }
+        CoverDiskCache.warmUpAndPrune(testContext, forceSweep = true)
+        assertTrue(userFile.isFile)
+        assertTrue(backup.isFile)
+        assertTrue(CoverDiskCache.isManagedFileName("0123456789abcdef01234567.webp"))
+        assertTrue(!CoverDiskCache.isManagedFileName("0123456789abcdef01234567.webp.part"))
+        assertTrue(!CoverDiskCache.isManagedFileName("my-cover (1).png"))
+        assertTrue(!CoverDiskCache.isManagedFileName("0123456789abcdef01234567 (notes).png"))
+    }
+
+    @Test
+    fun providerDuplicateNamesRetainOriginalCacheKeyAndNewestBytesAfterReindex() {
+        val key = "0123456789abcdef01234567"
+        val now = System.currentTimeMillis()
+        val cashDir = File(tempDir, CoverDiskCache.CACHE_FOLDER_NAME).apply { mkdirs() }
+        val old = File(cashDir, "$key.png").apply { writeText("old"); setLastModified(now - 1000) }
+        val newest = File(cashDir, "$key (1).png").apply { writeText("new"); setLastModified(now) }
+        assertEquals(key, CoverDiskCache.managedKey(newest.name))
+        val hit = CoverDiskCache.openIfPresent(testContext, key, nowMs = now)
+        assertNotNull(hit)
+        assertEquals("new", hit!!.stream.use { it.readBytes().toString(Charsets.UTF_8) })
+        assertTrue(newest.isFile)
+        assertTrue(!old.exists())
+    }
+
+    @Test
     fun storesCoverInsideCashSubfolderAndPrunesExpiredEntries() {
         val t0 = 1_700_000_000_000L
         val keyOld = CoverDiskCache.cacheKey("cover", "snes", "old")

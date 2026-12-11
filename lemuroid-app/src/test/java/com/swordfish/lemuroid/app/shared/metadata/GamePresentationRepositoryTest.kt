@@ -30,6 +30,13 @@ class GamePresentationRepositoryTest {
         assertNull(GamePresentationRepository.findLocal(listOf(first, otherCore), "mame", "1941.zip"))
     }
 
+    @Test fun explicitUnknownDocumentNeverBorrowsAnotherFilesPersonalizedCover() {
+        val indexed = game("nes", "Game.zip", "content://games/old")
+        assertNull(GamePresentationRepository.findLocal(listOf(indexed), "nes", "Game.zip", "content://games/new"))
+        assertEquals(indexed, GamePresentationRepository.findLocal(listOf(indexed), "nes", "Game.zip"))
+        assertEquals(indexed, GamePresentationRepository.findLocal(listOf(indexed), "nes", "", indexed.fileUri))
+    }
+
     @Test fun localAliasesReuseTheSameAuthoritativeRecord() {
         val sega = game("md", "Sonic.zip", "content://games/sonic")
         assertEquals(sega, GamePresentationRepository.findLocal(listOf(sega), "megadrive", "Sonic.zip"))

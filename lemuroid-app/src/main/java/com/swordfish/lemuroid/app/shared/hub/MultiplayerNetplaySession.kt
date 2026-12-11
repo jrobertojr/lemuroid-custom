@@ -140,6 +140,8 @@ class MultiplayerNetplaySession(
 
     // Multi-peer Host state
     private val peers = ConcurrentHashMap<Int, PeerConnection>()
+    // Accepted/connecting sockets have an owner even before the RetroArch handshake admits them.
+    private val pendingHostSockets = ConcurrentHashMap<Socket, Boolean>()
     private val reservedClientNums = HashSet<Int>()
     private val portAllocationLock = Any()
 
@@ -466,6 +468,11 @@ class MultiplayerNetplaySession(
             runCatching {
                 val server = ServerSocket(config.port)
                 serverSocket = server
+                // close() may have run between socket creation and publication.
+                if (closed.get() || !scope.isActive) {
+                    server.close()
+                    return@launch
+                }
                 boundServerPort = server.localPort
                 val localIp = LanDiscoveryHelper.resolveLocalIpv4()
                 currentRoomAddress =
@@ -497,7 +504,9 @@ class MultiplayerNetplaySession(
                         runCatching { client.close() }
                         break
                     }
-                    scope.launch { runHostPeerSession(client, isDirectLan = true) }
+                    if (trackPendingHostSocket(client)) {
+                        scope.launch { runHostPeerSession(client, isDirectLan = true) }
+                    }
                 }
             }.onFailure { error ->
                 if (!closed.get()) {
@@ -526,6 +535,10 @@ class MultiplayerNetplaySession(
                 DatagramSocket(port).also { applyLowLatencyQos(it) }
             }.getOrNull() ?: return
         udpFastSocket = udp
+        if (closed.get() || !scope.isActive) {
+            udp.close()
+            return
+        }
         scope.launch {
             val buf = ByteArray(512)
             while (!closed.get() && scope.isActive) {
@@ -625,14 +638,17 @@ class MultiplayerNetplaySession(
 
     private suspend fun runPublicMitmRelayHost() {
         var announceJob: Job? = null
+        var controlSocket: Socket? = null
         try {
             emitStatusNotice("Conectando ao servidor público (${config.mitmHandle})...")
             val ctrl = Socket()
+            controlSocket = ctrl
+            relayControlSocket = ctrl
+            if (closed.get() || !scope.isActive) return
             ctrl.tcpNoDelay = true
             ctrl.keepAlive = true
             applyLowLatencyQos(ctrl)
             ctrl.connect(InetSocketAddress(config.relayHost, config.relayPort), 6000)
-            relayControlSocket = ctrl
             val input = DataInputStream(BufferedInputStream(ctrl.getInputStream()))
             val output = DataOutputStream(BufferedOutputStream(ctrl.getOutputStream()))
 
@@ -680,16 +696,22 @@ class MultiplayerNetplaySession(
                         val linkId = linkPayload.copyOf()
                         scope.launch {
                             runCatching {
-                                val dataSock = Socket()
-                                dataSock.tcpNoDelay = true
-                                dataSock.keepAlive = true
-                                applyLowLatencyQos(dataSock)
-                                dataSock.connect(InetSocketAddress(config.relayHost, config.relayPort), 6000)
-                                val dOut = DataOutputStream(BufferedOutputStream(dataSock.getOutputStream()))
-                                dOut.writeInt(MITM_LINK_MAGIC)
-                                dOut.write(linkId)
-                                dOut.flush()
-                                runHostPeerSession(dataSock, isDirectLan = false)
+                                Socket().use { dataSock ->
+                                    if (!trackPendingHostSocket(dataSock)) return@use
+                                    try {
+                                        dataSock.tcpNoDelay = true
+                                        dataSock.keepAlive = true
+                                        applyLowLatencyQos(dataSock)
+                                        dataSock.connect(InetSocketAddress(config.relayHost, config.relayPort), 6000)
+                                        val dOut = DataOutputStream(BufferedOutputStream(dataSock.getOutputStream()))
+                                        dOut.writeInt(MITM_LINK_MAGIC)
+                                        dOut.write(linkId)
+                                        dOut.flush()
+                                        runHostPeerSession(dataSock, isDirectLan = false)
+                                    } finally {
+                                        pendingHostSockets.remove(dataSock)
+                                    }
+                                }
                             }
                         }
                     }
@@ -709,8 +731,8 @@ class MultiplayerNetplaySession(
             }
         } finally {
             announceJob?.cancel()
-            runCatching { relayControlSocket?.close() }
-            relayControlSocket = null
+            runCatching { controlSocket?.close() }
+            if (relayControlSocket === controlSocket) relayControlSocket = null
         }
     }
 
@@ -797,14 +819,30 @@ class MultiplayerNetplaySession(
         return mask
     }
 
+    private fun trackPendingHostSocket(socket: Socket): Boolean {
+        pendingHostSockets[socket] = true
+        if (closed.get() || !scope.isActive) {
+            pendingHostSockets.remove(socket)
+            runCatching { socket.close() }
+            return false
+        }
+        return true
+    }
+
     private suspend fun runHostPeerSession(
         socket: Socket,
         isDirectLan: Boolean,
     ) {
+        if (closed.get() || !scope.isActive) {
+            pendingHostSockets.remove(socket)
+            runCatching { socket.close() }
+            return
+        }
         val assignedClientNum = allocateClientNum()
         if (assignedClientNum < 0) {
             Timber.w("MultiplayerNetplay: Rejecting peer connection (max %d connections reached)", MAX_HOST_CONNECTIONS)
             sendRejectionPreHeader(socket, FULL_MAGIC)
+            pendingHostSockets.remove(socket)
             runCatching { socket.close() }
             return
         }
@@ -928,6 +966,8 @@ class MultiplayerNetplaySession(
                 )
             peer = newPeer
             peers[assignedClientNum] = newPeer
+            if (closed.get() || !scope.isActive) return
+            pendingHostSockets.remove(socket)
 
             val syncPayloadSize = 8 + (MAX_INPUT_DEVICES * 4) + MAX_INPUT_DEVICES + (MAX_INPUT_DEVICES * 4) + NICK_LEN
             val deviceClients = IntArray(MAX_INPUT_DEVICES)
@@ -962,6 +1002,7 @@ class MultiplayerNetplaySession(
         } catch (e: Exception) {
             Timber.w(e, "Host peer session ended (clientNum=%d)", assignedClientNum)
         } finally {
+            pendingHostSockets.remove(socket)
             val removedPeer = peers.remove(assignedClientNum) ?: peer
             releaseClientNum(assignedClientNum)
             val freedPort = removedPeer?.assignedPort
@@ -1452,6 +1493,7 @@ class MultiplayerNetplaySession(
             applyLowLatencyQos(socket)
             val connectStartNs = System.nanoTime()
             clientSocket = socket
+            if (closed.get() || !scope.isActive) return false
             socket.connect(InetSocketAddress(targetHost, targetPort), 10000)
             val connectRttMs = ((System.nanoTime() - connectStartNs) / 1_000_000L).toInt().coerceIn(1, 9999)
             socket.soTimeout = 15000
@@ -1690,6 +1732,7 @@ class MultiplayerNetplaySession(
                     }.getOrNull()
                 if (udp != null) {
                     udpFastSocket = udp
+                    if (closed.get() || !scope.isActive) return false
                     val targetAddr = InetSocketAddress(targetHost, targetPort)
                     udp.connect(targetAddr)
                     udpClientTargetAddress = targetAddr
@@ -2050,7 +2093,7 @@ class MultiplayerNetplaySession(
                             }
                             val stateData = payload.copyOfRange(8, payload.size)
                             val inflated: ByteArray? =
-                                if (peerUsesZlib && expectedRawSize > 0) {
+                                if (peerUsesZlib) {
                                     if (expectedRawSize > MAX_DECOMPRESSED_STATE_BYTES) {
                                         Timber.w(
                                             "MultiplayerNetplay: Rejecting oversized savestate (%d bytes)",
@@ -2061,13 +2104,17 @@ class MultiplayerNetplaySession(
                                         inflateZlib(stateData, expectedRawSize)
                                     }
                                 } else {
-                                    stateData
+                                    stateData.takeIf { expectedRawSize == it.size && expectedRawSize > 0 }
                                 }
                             if (inflated == null) {
                                 lastDisconnectReason = "Estado de sincronização inválido recebido da sala."
                                 break
                             } else {
-                                val coreState = unwrapNetplayStateContainer(inflated)
+                                val coreState = unwrapNetplayState(inflated)
+                                if (coreState == null) {
+                                    lastDisconnectReason = "Contêiner de sincronização inválido recebido da sala."
+                                    break
+                                }
                                 if (coreState.isNotEmpty()) {
                                     Timber.i(
                                         "MultiplayerNetplay: Applying remote savestate (%d bytes, frame=%d)",
@@ -2648,40 +2695,6 @@ class MultiplayerNetplaySession(
     // PROTOCOL v7/v8 SAVESTATE CONTAINER ("NETPLAY\x01" + "MEM ")
     // =========================================================================
 
-    private fun unwrapNetplayStateContainer(data: ByteArray): ByteArray {
-        if (data.size < 16) return data
-        val isNetplayContainer =
-            data[0] == 'N'.code.toByte() &&
-                data[1] == 'E'.code.toByte() &&
-                data[2] == 'T'.code.toByte() &&
-                data[3] == 'P'.code.toByte() &&
-                data[4] == 'L'.code.toByte() &&
-                data[5] == 'A'.code.toByte() &&
-                data[6] == 'Y'.code.toByte() &&
-                data[7] == 1.toByte()
-        if (!isNetplayContainer) return data
-
-        var offset = 8
-        while (offset + 8 <= data.size) {
-            val tag0 = data[offset].toInt().toChar()
-            val tag1 = data[offset + 1].toInt().toChar()
-            val tag2 = data[offset + 2].toInt().toChar()
-            val tag3 = data[offset + 3].toInt().toChar()
-            val blockSize = readLeInt(data, offset + 4)
-            offset += 8
-            if (blockSize < 0 || offset + blockSize > data.size) break
-            if (tag0 == 'M' && tag1 == 'E' && tag2 == 'M' && tag3 == ' ') {
-                return data.copyOfRange(offset, offset + blockSize)
-            }
-            if (tag0 == 'E' && tag1 == 'N' && tag2 == 'D' && tag3 == ' ') {
-                break
-            }
-            val alignedSize = (blockSize + 7) and 7.inv()
-            offset += alignedSize
-        }
-        return data
-    }
-
     private fun wrapNetplayStateContainer(coreState: ByteArray): ByteArray {
         val alignedLen = (coreState.size + 7) and 7.inv()
         val bos = ByteArrayOutputStream(8 + 8 + alignedLen + 8)
@@ -2725,38 +2738,39 @@ class MultiplayerNetplaySession(
                     }
                 }
                 runCatching {
-                    val udp = DatagramSocket(MultiplayerSessionConfig.LAN_DISCOVERY_PORT)
-                    udp.broadcast = true
-                    lanBeaconSocket = udp
-                    val buf = ByteArray(512)
-                    while (!closed.get() && scope.isActive) {
-                        val packet = DatagramPacket(buf, buf.size)
-                        try {
-                            udp.receive(packet)
-                            val msg = String(packet.data, 0, packet.length).trim()
-                            if (msg == "LEMUROID_HUB_DISCOVER") {
-                                val crcHex =
-                                    String.format(Locale.US, "%08X", parseCrc32(config.gameCrcHex))
-                                val payload =
-                                    JSONObject()
-                                        .put("id", "lan_${config.gameTitle.hashCode()}_$boundPort")
-                                        .put("host", config.hostDisplayName)
-                                        .put("game", config.gameTitle)
-                                        .put("version", config.romFileName.ifBlank { config.gameTitle })
-                                        .put("crc", crcHex)
-                                        .put("core", normalizeRetroArchCoreName(config.coreName, config.consoleId))
-                                        .put("consoleId", config.consoleId)
-                                        .put("port", boundPort)
-                                        .put("romPort", boundRomSharePort)
-                                        .put("romToken", activeRomShareToken)
-                                        .put("hasPassword", config.roomPassword.isNotBlank())
-                                        .toString()
-                                        .toByteArray(Charsets.UTF_8)
-                                val reply = DatagramPacket(payload, payload.size, packet.address, packet.port)
-                                udp.send(reply)
+                    DatagramSocket(MultiplayerSessionConfig.LAN_DISCOVERY_PORT).use { udp ->
+                        udp.broadcast = true
+                        lanBeaconSocket = udp
+                        val buf = ByteArray(512)
+                        while (!closed.get() && scope.isActive) {
+                            val packet = DatagramPacket(buf, buf.size)
+                            try {
+                                udp.receive(packet)
+                                val msg = String(packet.data, 0, packet.length).trim()
+                                if (msg == "LEMUROID_HUB_DISCOVER") {
+                                    val crcHex =
+                                        String.format(Locale.US, "%08X", parseCrc32(config.gameCrcHex))
+                                    val payload =
+                                        JSONObject()
+                                            .put("id", "lan_${config.gameTitle.hashCode()}_$boundPort")
+                                            .put("host", config.hostDisplayName)
+                                            .put("game", config.gameTitle)
+                                            .put("version", config.romFileName.ifBlank { config.gameTitle })
+                                            .put("crc", crcHex)
+                                            .put("core", normalizeRetroArchCoreName(config.coreName, config.consoleId))
+                                            .put("consoleId", config.consoleId)
+                                            .put("port", boundPort)
+                                            .put("romPort", boundRomSharePort)
+                                            .put("romToken", activeRomShareToken)
+                                            .put("hasPassword", config.roomPassword.isNotBlank())
+                                            .toString()
+                                            .toByteArray(Charsets.UTF_8)
+                                    val reply = DatagramPacket(payload, payload.size, packet.address, packet.port)
+                                    udp.send(reply)
+                                }
+                            } catch (_: Exception) {
+                                if (closed.get()) break
                             }
-                        } catch (_: Exception) {
-                            if (closed.get()) break
                         }
                     }
                 }
@@ -2776,6 +2790,10 @@ class MultiplayerNetplaySession(
         if (uriStr.isBlank()) return
         val romServer = runCatching { ServerSocket(0) }.getOrNull() ?: return
         romShareServerSocket = romServer
+        if (closed.get() || !scope.isActive) {
+            romServer.close()
+            return
+        }
         boundRomSharePort = romServer.localPort
         scope.launch {
             runCatching {
@@ -2786,14 +2804,21 @@ class MultiplayerNetplaySession(
                         } catch (_: Exception) {
                             break
                         }
-                    launch {
-                        LanDiscoveryHelper.serveRomTcpConnection(
-                            context = ctx,
-                            romUriStr = uriStr,
-                            expectedToken = activeRomShareToken,
-                            socket = client,
-                            isClosed = { closed.get() },
-                        )
+                    if (trackPendingHostSocket(client)) {
+                        launch {
+                            try {
+                                LanDiscoveryHelper.serveRomTcpConnection(
+                                    context = ctx,
+                                    romUriStr = uriStr,
+                                    expectedToken = activeRomShareToken,
+                                    socket = client,
+                                    isClosed = { closed.get() },
+                                )
+                            } finally {
+                                pendingHostSockets.remove(client)
+                                runCatching { client.close() }
+                            }
+                        }
                     }
                 }
             }
@@ -2843,6 +2868,8 @@ class MultiplayerNetplaySession(
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
+        for (socket in pendingHostSockets.keys) runCatching { socket.close() }
+        pendingHostSockets.clear()
         val activePeers = ArrayList(peers.values)
         peers.clear()
         val cOut = clientOutputStream
@@ -3014,15 +3041,6 @@ class MultiplayerNetplaySession(
     ): Long =
         ((readBeInt(b, offset).toLong() and 0xFFFFFFFFL) shl 32) or
             (readBeInt(b, offset + 4).toLong() and 0xFFFFFFFFL)
-
-    private fun readLeInt(
-        b: ByteArray,
-        offset: Int,
-    ): Int =
-        (b[offset].toInt() and 0xFF) or
-            ((b[offset + 1].toInt() and 0xFF) shl 8) or
-            ((b[offset + 2].toInt() and 0xFF) shl 16) or
-            ((b[offset + 3].toInt() and 0xFF) shl 24)
 
     private fun writeLeInt(
         bos: ByteArrayOutputStream,
