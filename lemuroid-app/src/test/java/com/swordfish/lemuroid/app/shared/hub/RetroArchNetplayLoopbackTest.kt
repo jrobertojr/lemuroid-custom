@@ -39,6 +39,27 @@ class RetroArchNetplayLoopbackTest {
         return predicate()
     }
 
+    @Test
+    fun occupiedDirectPortReportsFailureInsteadOfSilentlyHostingElsewhere() {
+        ServerSocket(0).use { occupied ->
+            val notices = CopyOnWriteArrayList<String>()
+            val host = MultiplayerNetplaySession(
+                config = hostConfig().copy(port = occupied.localPort),
+                onStatusNotice = { notices += it },
+                onRemoteKeyEvent = { _, _, _ -> },
+                onRemoteMotionEvent = { _, _, _, _ -> },
+                onRequestSerializeState = { null },
+                onApplyRemoteState = {},
+            )
+            try {
+                host.start()
+                assertTrue(awaitUntil { notices.any { it.contains("Não foi possível hospedar na porta ${occupied.localPort}") } })
+                assertFalse(host.isPeerConnected)
+                assertFalse(host.isConnecting)
+            } finally { host.close() }
+        }
+    }
+
     private fun hostConfig(
         consoleId: String = "snes",
         coreName: String = "Snes9x",

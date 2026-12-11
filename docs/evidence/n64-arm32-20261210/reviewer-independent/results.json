@@ -1,0 +1,68 @@
+{
+  "device_serial": "ZF524GDZ4K",
+  "tcl": false,
+  "fixture_sha256": "da35d1781865ac99a5c0c307d9e04cbd4edc12986b83ede1e12b5627f85aead8",
+  "core_sha256": "78660112f4e690f9f78984336e70ee2dbb70ac474f12291d17bd10359cbe968e",
+  "results": [
+    {
+      "cpu": "cached_interpreter",
+      "exit_code": 0,
+      "log": "build\\n64-arm32-validation\\reviewer-independent\\cached_interpreter.log",
+      "pass": true,
+      "signature": [
+        "4e363454",
+        "0000000f",
+        "ffffffff",
+        "00000000",
+        "40700000",
+        "00000005",
+        "00000002",
+        "00000001",
+        "22334455",
+        "00000001"
+      ],
+      "counters": [
+        0,
+        0,
+        0,
+        0,
+        131,
+        1692098999,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "cpu": "dynamic_recompiler",
+      "exit_code": 0,
+      "log": "build\\n64-arm32-validation\\reviewer-independent\\dynamic_recompiler.log",
+      "pass": true,
+      "signature": [
+        "4e363454",
+        "0000000f",
+        "ffffffff",
+        "00000000",
+        "40700000",
+        "00000005",
+        "00000002",
+        "00000001",
+        "22334455",
+        "00000001"
+      ],
+      "counters": [
+        6794829,
+        2,
+        8,
+        0,
+        131,
+        770338070,
+        0,
+        0,
+        0,
+        0
+      ]
+    }
+  ]
+}

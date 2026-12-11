@@ -775,6 +775,8 @@ class KailleraNetplaySession(
 
     private val _roomReady = MutableStateFlow(false)
     val roomReady: StateFlow<Boolean> = _roomReady.asStateFlow()
+    private val _connectionUnconfirmed = MutableStateFlow(false)
+    val connectionUnconfirmed: StateFlow<Boolean> = _connectionUnconfirmed.asStateFlow()
 
     private val _gameStarted = MutableStateFlow(false)
     val gameStarted: StateFlow<Boolean> = _gameStarted.asStateFlow()
@@ -1005,6 +1007,7 @@ class KailleraNetplaySession(
 
                 while (!closed.get() && isActive) {
                     val nowNs = System.nanoTime()
+                    _connectionUnconfirmed.value = MultiplayerUiPolicy.confirmationOverdue(loggedIn, lastServerMessageNs, nowNs)
                     if (!loggedIn && nowNs >= loginDeadlineNs) throw SocketTimeoutException("Login Kaillera sem confirmação.")
                     if (inGame && nowNs - lastServerMessageNs >= 15_000_000_000L) {
                         throw SocketTimeoutException("Servidor Kaillera parou de enviar dados da partida.")
@@ -1018,6 +1021,7 @@ class KailleraNetplaySession(
                     }
                     for (m in receiveWindow.accept(KailleraWire.decodeBundle(pkt.data, pkt.length))) {
                         lastServerMessageNs = System.nanoTime()
+                        _connectionUnconfirmed.value = false
                         when (m.id) {
                             0x16 -> { // CONNECTION_REJECTED: username zstr, user id, reason zstr
                                 val (_, afterName) = KailleraWire.readZStr(m.body, 0)
@@ -1284,6 +1288,8 @@ class KailleraNetplaySession(
                     releaseAllRemoteKeys()
                     val reason = e.message ?: "tempo esgotado"
                     _failureReason.value = reason
+                    _roomReady.value = false
+                    _connectionUnconfirmed.value = false
                     emitStatus("Kaillera indisponível ($reason). Conexão encerrada.")
                 }
             } finally {
@@ -1516,6 +1522,8 @@ class KailleraNetplaySession(
         inGame = false
         isPeerConnected = false
         isConnecting = false
+        _roomReady.value = false
+        _connectionUnconfirmed.value = false
         releaseAllRemoteKeys()
         pumpJob?.cancel()
         keepAliveJob?.cancel()
@@ -1610,6 +1618,8 @@ class KailleraLobbyChatClient(
 
     private val _isConnected = MutableStateFlow(false)
     val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
+    private val _connectionUnconfirmed = MutableStateFlow(false)
+    val connectionUnconfirmed: StateFlow<Boolean> = _connectionUnconfirmed.asStateFlow()
 
     private val _statusText = MutableStateFlow("Conectando ao chat Kaillera...")
     val statusText: StateFlow<String> = _statusText.asStateFlow()
@@ -1668,6 +1678,7 @@ class KailleraLobbyChatClient(
                 var loggedIn = false
                 val receiveWindow = KailleraReceiveWindow()
                 val loginDeadlineNs = System.nanoTime() + 10_000_000_000L
+                var lastServerMessageNs = System.nanoTime()
                 sock.soTimeout = 1_000
 
                 keepAliveJob =
@@ -1679,6 +1690,7 @@ class KailleraLobbyChatClient(
                     }
 
                 while (!closed.get() && isActive) {
+                    _connectionUnconfirmed.value = MultiplayerUiPolicy.confirmationOverdue(loggedIn, lastServerMessageNs, System.nanoTime())
                     if (!loggedIn && System.nanoTime() >= loginDeadlineNs) {
                         throw SocketTimeoutException("Login no chat Kaillera sem resposta.")
                     }
@@ -1694,6 +1706,8 @@ class KailleraLobbyChatClient(
                             receiveWindow.accept(KailleraWire.decodeBundle(pkt.data, pkt.length))
                         }.getOrDefault(emptyList())
                     for (m in decoded) {
+                        lastServerMessageNs = System.nanoTime()
+                        _connectionUnconfirmed.value = false
                         when (m.id) {
                             0x05 -> { // SERVER_ACK -> CLIENT_ACK
                                 val ack =
@@ -1760,6 +1774,7 @@ class KailleraLobbyChatClient(
             } catch (e: Exception) {
                 if (!closed.get()) {
                     _isConnected.value = false
+                    _connectionUnconfirmed.value = false
                     val reason = e.message?.take(80) ?: "tempo esgotado"
                     _statusText.value = "Chat offline: $reason"
                     appendMessage("Sistema", "Conexão encerrada: $reason", isSystem = true)

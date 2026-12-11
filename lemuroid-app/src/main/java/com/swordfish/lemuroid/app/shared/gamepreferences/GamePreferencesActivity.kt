@@ -19,6 +19,7 @@ import com.swordfish.lemuroid.app.tv.shared.TVHelper
 import com.swordfish.lemuroid.lib.core.CoresSelection
 import com.swordfish.lemuroid.lib.library.GameSystem
 import com.swordfish.lemuroid.lib.library.CoreCompatibility
+import com.swordfish.lemuroid.lib.library.isIsolatedArm32Experimental
 import com.swordfish.lemuroid.lib.library.db.entity.Game
 import com.swordfish.lemuroid.lib.preferences.GamePreferencesManager
 import com.swordfish.lemuroid.lib.preferences.PerformanceProfile
@@ -93,7 +94,7 @@ class GamePreferencesActivity : ImmersiveActivity() {
             )
         }
         text("Prioridade: jogo → sistema → geral. A moldura continua seguindo sua configuração. Estados rápidos são separados por núcleo; teste o mesmo trecho e compare imagem e áudio. Arcade exige um ROMset compatível.")
-        if ((core ?: inheritedCore) == com.swordfish.lemuroid.lib.library.CoreID.PS1_ARM32_EXPERIMENTAL) {
+        if ((core ?: inheritedCore).isIsolatedArm32Experimental()) {
             text("Experimental: cartões e estados separados, sem importação automática de progresso. Multiplayer indisponível até validação. Desempenho na TCL ainda não medido.", 16f)
         }
         text(getString(com.swordfish.lemuroid.R.string.performance_profile_next_launch), 16f)

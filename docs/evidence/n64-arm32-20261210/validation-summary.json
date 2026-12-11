@@ -1,0 +1,13 @@
+{
+  "base": "d4aac16706c5e58264aabef8ca992adf29cc9464",
+  "isolated": true,
+  "jvmTests": 255,
+  "jvmFailures": 0,
+  "lintErrors": 0,
+  "lintWarnings": 48,
+  "lintInformation": 3,
+  "buildSuccessful": true,
+  "tclValidated": false,
+  "published": false,
+  "installedOnTcl": false
+}

@@ -13,6 +13,7 @@ import com.google.android.play.core.splitinstall.SplitInstallManagerFactory
 import com.swordfish.lemuroid.common.coroutines.retry
 import com.swordfish.lemuroid.lib.core.CoreUpdater
 import com.swordfish.lemuroid.lib.library.CoreID
+import com.swordfish.lemuroid.lib.library.isIsolatedArm32Experimental
 import com.swordfish.lemuroid.lib.preferences.SharedPreferencesHelper
 import com.swordfish.lemuroid.lib.storage.DirectoriesManager
 import kotlinx.coroutines.flow.asFlow
@@ -95,7 +96,7 @@ class CoreUpdaterImpl(
     ): Int? {
         val modulesToInstall =
             coreIDs
-                .filter { it != CoreID.PS1_ARM32_EXPERIMENTAL }
+                .filter { !it.isIsolatedArm32Experimental() }
                 .map { computePlayModuleName(it) }
                 .filter { it !in installManager.installedModules }
 

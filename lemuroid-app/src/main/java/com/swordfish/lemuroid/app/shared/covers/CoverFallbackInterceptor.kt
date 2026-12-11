@@ -22,6 +22,7 @@ import java.net.URLEncoder
 import java.text.Normalizer
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import java.util.zip.GZIPInputStream
 
 object CoverFallbackInterceptor : Interceptor {
     const val HEADER_GAME_FILENAME = "X-Lemuroid-Game-Filename"
@@ -43,8 +44,9 @@ object CoverFallbackInterceptor : Interceptor {
 
     fun initialize(context: Context) {
         val appContext = context.applicationContext
-        applicationContext = appContext
+        if (applicationContext === appContext) return
         constrainedMemoryDevice = runCatching { CoverUtils.isConstrainedMemoryDevice(appContext) }.getOrDefault(false)
+        applicationContext = appContext
     }
 
     private fun now() = System.nanoTime() / 1_000_000
@@ -428,7 +430,11 @@ object CoverFallbackInterceptor : Interceptor {
             }
             if (chain.call().isCanceled()) return emptyList()
 
-            val fetched = fetchSystemBoxartsFromGitHub(chain, repoName, type)
+            // A compact snapshot ships names only (no artwork), so name/region matching
+            // remains available when GitHub's anonymous API quota is exhausted.
+            val fetched = bundledSystemArtwork(repoName, type).ifEmpty {
+                fetchSystemBoxartsFromGitHub(chain, repoName, type)
+            }
             if (chain.call().isCanceled()) return emptyList()
             val ttl = if (fetched.isEmpty()) 30_000L else TimeUnit.HOURS.toMillis(6)
             synchronized(systemBoxartsCache) {
@@ -440,6 +446,30 @@ object CoverFallbackInterceptor : Interceptor {
             }
             return fetched
         }
+    }
+
+    private fun bundledSystemArtwork(repoName: String, type: String): List<String> {
+        if (!Regex("[A-Za-z0-9_().-]+").matches(repoName) || type !in setOf("Named_Boxarts", "Named_Snaps", "Named_Titles")) return emptyList()
+        val context = applicationContext ?: return emptyList()
+        return runCatching {
+            context.assets.open("game-media-index/$repoName/$type.idx").use { source ->
+                GZIPInputStream(source).use { readBundledArtworkIndex(it) }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    internal fun readBundledArtworkIndex(input: InputStream): List<String> {
+        val files = ArrayList<String>()
+        var chars = 0
+        input.bufferedReader(Charsets.UTF_8).use { reader ->
+            while (true) {
+                val line = reader.readLine() ?: break
+                chars += line.length + 1
+                if (chars > MAX_BOXARTS_TREE_BYTES || files.size >= 30_000) return emptyList()
+                if (line.endsWith(".png", ignoreCase = true) && !line.contains('/') && !line.contains('\\') && line.length <= 1024) files.add(line)
+            }
+        }
+        return files
     }
 
     private fun fetchSystemBoxartsFromGitHub(

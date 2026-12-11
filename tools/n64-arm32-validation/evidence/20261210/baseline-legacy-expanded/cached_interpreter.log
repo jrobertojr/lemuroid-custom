@@ -1,0 +1,64 @@
+GL vendor=Imagination Technologies renderer=PowerVR B-Series BXM-8-256 version=OpenGL ES 3.2 build 1.15@6133110
+EmuThread: M64CMD_ROM_OPEN
+mupen64plus: Goodname: Z64 BIOS V2.20cf
+mupen64plus: Name: ORIGINAL N64 PROBE  
+mupen64plus: MD5: 70F57078FAF644BE0FA8B138E4BEAE29
+mupen64plus: CRC: 00000000 00000000
+mupen64plus: Imagetype: .z64 (native)
+mupen64plus: Rom size: 2097152 bytes (or 2 Mb or 16 Megabits)
+mupen64plus: ClockRate = F
+mupen64plus: Version: 1444
+mupen64plus: Manufacturer: 0
+mupen64plus: Cartridge_ID: 0
+mupen64plus: Country: USA
+mupen64plus: PC = 80000400
+mupen64plus: Save type: 16
+EmuThread: M64CMD_ROM_GET_HEADER
+context_reset.
+plugin_start_gfx success.
+EmuThread: M64CMD_EXECUTE. 
+mupen64plus: Unknown CIC type (00000003849ACC09)! using CIC 6102.
+mupen64plus: Memory initialized
+mupen64plus: Starting R4300 emulator: Cached Interpreter
+SYNTHETIC_RUN_NS p50=6640616 p95=7503769 p99=9594077 samples=120 diagnostics=unavailable
+SIGNATURE 4e363454 0000000f ffffffff 00000000 40700000 00000005 00000002 00000001 22334455 00000001
+GL vendor=Imagination Technologies renderer=PowerVR B-Series BXM-8-256 version=OpenGL ES 3.2 build 1.15@6133110
+context_reset.
+COUNTERS unavailable (uninstrumented baseline; JIT execution unproven)
+OPTION mupen64plus-169screensize=640x360
+OPTION mupen64plus-43screensize=320x240
+OPTION mupen64plus-BilinearMode=standard
+OPTION mupen64plus-CorrectTexrectCoords=Off
+OPTION mupen64plus-CountPerOp=0
+OPTION mupen64plus-CropMode=Auto
+OPTION mupen64plus-EnableCopyColorToRDRAM=Off
+OPTION mupen64plus-EnableCopyDepthToRDRAM=Software
+OPTION mupen64plus-EnableFBEmulation=True
+OPTION mupen64plus-EnableFragmentDepthWrite=False
+OPTION mupen64plus-EnableHWLighting=False
+OPTION mupen64plus-EnableLegacyBlending=True
+OPTION mupen64plus-EnableNativeResTexrects=False
+OPTION mupen64plus-EnableShadersStorage=True
+OPTION mupen64plus-MultiSampling=0
+OPTION mupen64plus-aspect=4:3
+OPTION mupen64plus-astick-deadzone=15
+OPTION mupen64plus-astick-sensitivity=100
+OPTION mupen64plus-cpucore=cached_interpreter
+OPTION mupen64plus-d-cbutton=C3
+OPTION mupen64plus-l-cbutton=C2
+OPTION mupen64plus-pak1=memory
+OPTION mupen64plus-pak2=none
+OPTION mupen64plus-pak3=none
+OPTION mupen64plus-pak4=none
+OPTION mupen64plus-r-cbutton=C1
+OPTION mupen64plus-rspmode=HLE
+OPTION mupen64plus-txEnhancementMode=None
+OPTION mupen64plus-txFilterIgnoreBG=True
+OPTION mupen64plus-txFilterMode=None
+OPTION mupen64plus-txHiresEnable=False
+OPTION mupen64plus-txHiresFullAlphaChannel=False
+OPTION mupen64plus-u-cbutton=C4
+DELIVERY video=131 audio_frames=96268 audio_nonzero=192532 polls=131 inputs=0,0,0,0 state_bytes=16789316 save_bytes=296960
+PIXELS colored_before=120 colored_after_recreate=10 (CPU-written VI framebuffer, center sample only)
+mupen64plus: Stopping emulation.
+PROBE PASS (synthetic functional diagnostic; no TCL performance claim)

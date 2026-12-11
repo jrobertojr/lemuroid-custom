@@ -27,6 +27,7 @@ import com.swordfish.lemuroid.common.files.safeDelete
 import com.swordfish.lemuroid.common.kotlin.writeToFile
 import com.swordfish.lemuroid.lib.core.CoreUpdater
 import com.swordfish.lemuroid.lib.library.CoreID
+import com.swordfish.lemuroid.lib.library.isIsolatedArm32Experimental
 import com.swordfish.lemuroid.lib.preferences.SharedPreferencesHelper
 import com.swordfish.lemuroid.lib.storage.DirectoriesManager
 import kotlinx.coroutines.Dispatchers
@@ -66,7 +67,7 @@ class CoreUpdaterImpl(
         context: Context,
         coreID: CoreID,
     ) {
-        if (coreID == CoreID.PS1_ARM32_EXPERIMENTAL) return
+        if (coreID.isIsolatedArm32Experimental()) return
         findBundledLibrary(context, coreID) ?: downloadCoreFromGithub(coreID)
     }
 

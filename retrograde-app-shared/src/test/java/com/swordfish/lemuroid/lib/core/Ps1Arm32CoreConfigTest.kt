@@ -12,7 +12,7 @@ class Ps1Arm32CoreConfigTest {
 
     @Test fun appendsIdentityAndPreservesDefaultAndOldSelections() {
         assertEquals(CoreID.MUPEN64_PLUS_LEGACY.ordinal + 1, core.ordinal)
-        assertEquals(core, CoreID.entries.last())
+        assertEquals(CoreID.N64_ARM32_EXPERIMENTAL.ordinal - 1, core.ordinal)
         assertEquals(CoreID.PCSX_REARMED, GameSystem.findById("psx").systemCoreConfigs.first().coreID)
         assertEquals("ps1_arm32_experimental", core.coreName)
         assertEquals("libps1_arm32_experimental_libretro_android.so", core.libretroFileName)

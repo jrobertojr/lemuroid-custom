@@ -1,0 +1,152 @@
+{
+  "file": "VideoGame-N64-ARM32-Experimental-test.apk",
+  "bytes": 95756886,
+  "sha256": "a584fe9add86089de8345729a89fb641169d3e392028f294a780bb62d61f1a2a",
+  "package": "com.swordfish.lemuroid.debug",
+  "versionCode": 277,
+  "versionName": "1.17.25-DEBUG",
+  "signerSha256": "ce3ebf1d972c09583470e184d9b86edd20eb4679fedc632d31ac9f58e8741fc8",
+  "nativeLibraries": [
+    {
+      "module": "lemuroid-core-alternatives",
+      "file": "lib/armeabi-v7a/libfbalpha2012_libretro_android.so",
+      "sha256": "749e6f6079e03cb26736e7270f2badbcfd9e39d4dfaaa1311a010feeb9a33990"
+    },
+    {
+      "module": "lemuroid-core-alternatives",
+      "file": "lib/armeabi-v7a/libgearsystem_libretro_android.so",
+      "sha256": "ad3027b39fd46485451a322c1c776b559a5140550a872a3d02b911738f9d941c"
+    },
+    {
+      "module": "lemuroid-core-alternatives",
+      "file": "lib/armeabi-v7a/libgpsp_libretro_android.so",
+      "sha256": "1909ad5f2b053dba120d77fae58352f1ecdb066dfdcdd20d4f565bb1fd52d376"
+    },
+    {
+      "module": "lemuroid-core-alternatives",
+      "file": "lib/armeabi-v7a/libmame2000_libretro_android.so",
+      "sha256": "17491e806a01b66a0fd5a7dd865199f5c9c92e64f126df20a7d21183178f76d6"
+    },
+    {
+      "module": "lemuroid-core-alternatives",
+      "file": "lib/armeabi-v7a/libmame2003_libretro_android.so",
+      "sha256": "4ca2cd26019d565c4f964adae484ceb929085d2c1b51452fc3b7af80571b2591"
+    },
+    {
+      "module": "lemuroid-core-alternatives",
+      "file": "lib/armeabi-v7a/libmednafen_lynx_libretro_android.so",
+      "sha256": "2ef2dc14190f4af7f81ca7d80dffc5aedba559a73a8ac04345edbef9a866331d"
+    },
+    {
+      "module": "lemuroid-core-alternatives",
+      "file": "lib/armeabi-v7a/libmednafen_pce_libretro_android.so",
+      "sha256": "c5165ae91aa163162ba0ec33175dcd4eecbbeeca9847d1c4103bc122c8f2b325"
+    },
+    {
+      "module": "lemuroid-core-alternatives",
+      "file": "lib/armeabi-v7a/libmesen-s_compat_libretro_android.so",
+      "sha256": "5e61643a3204aa28439360b3a56274357d34b4aec3312be45cde73675f8f9a51"
+    },
+    {
+      "module": "lemuroid-core-alternatives",
+      "file": "lib/armeabi-v7a/libmesen-s_libretro_android.so",
+      "sha256": "6452e091881363ae18b7d0dfba3bbbf4b99bc14ae6ae9ad2d7c33ec146e4b497"
+    },
+    {
+      "module": "lemuroid-core-alternatives",
+      "file": "lib/armeabi-v7a/libmesen_compat_libretro_android.so",
+      "sha256": "6fcdbc1208ebf2cefd5bb115d8428394fed77cedcb623466efb5c3889903db2a"
+    },
+    {
+      "module": "lemuroid-core-alternatives",
+      "file": "lib/armeabi-v7a/libmesen_libretro_android.so",
+      "sha256": "d6ab647268ddd5a7faf93d8fa99eeb6fde03b84e2a6298fe03da3a5cf009a0d0"
+    },
+    {
+      "module": "lemuroid-core-alternatives",
+      "file": "lib/armeabi-v7a/libnestopia_libretro_android.so",
+      "sha256": "7ec329b1ccb20c82c5419eb76411ec1a7871105510e76a4284c9b7de72639ab9"
+    },
+    {
+      "module": "lemuroid-core-alternatives",
+      "file": "lib/armeabi-v7a/libparallel_n64_libretro_android.so",
+      "sha256": "01322b5c99e3c8e6b7f1b8ffab020c5b562a1b7fc0984ec0e1924028b1ff4890"
+    },
+    {
+      "module": "lemuroid-core-alternatives",
+      "file": "lib/armeabi-v7a/libpicodrive_libretro_android.so",
+      "sha256": "c1cc15edda64c4a98696cd678117f989029db93ed57a53a583791524c6041cf8"
+    },
+    {
+      "module": "lemuroid-core-alternatives",
+      "file": "lib/armeabi-v7a/libquicknes_libretro_android.so",
+      "sha256": "91579f6cae040ea9770c636195ecc9382ba72e2ca3c565cb9788c1c26f02f3ee"
+    },
+    {
+      "module": "lemuroid-core-alternatives",
+      "file": "lib/armeabi-v7a/librace_libretro_android.so",
+      "sha256": "8cd31e76845b423d15cc8bbba9d75a4026deb52091701dae7abceeafbfdd332d"
+    },
+    {
+      "module": "lemuroid-core-alternatives",
+      "file": "lib/armeabi-v7a/libsameboy_libretro_android.so",
+      "sha256": "2588c7fae664b8c89f5d4a7622fc1ecea3de58a61ea90cf0863e6c62d06401ce"
+    },
+    {
+      "module": "lemuroid-core-alternatives",
+      "file": "lib/armeabi-v7a/libsnes9x2005_plus_libretro_android.so",
+      "sha256": "ada4dbf17de5b04c74ea071052ea11ec6999bee94fd9d669b864f4921fab0b13"
+    },
+    {
+      "module": "lemuroid-core-alternatives",
+      "file": "lib/armeabi-v7a/libsnes9x2010_libretro_android.so",
+      "sha256": "0894ed4aaf591a575562bc37f58a92e53442ccbf40da11129c0326650a49daee"
+    },
+    {
+      "module": "lemuroid-core-alternatives",
+      "file": "lib/armeabi-v7a/libstella2014_libretro_android.so",
+      "sha256": "7d1f0a5ad37c634ed5bcb270f1620e891e8576ff56b2a5272fb3e00604b1716d"
+    },
+    {
+      "module": "lemuroid-core-alternatives",
+      "file": "lib/armeabi-v7a/libswanstation_libretro_android.so",
+      "sha256": "8324ac748ac8d68303ccd6d2735ba39ab8255207869f3a0035da3fa71479058e"
+    },
+    {
+      "module": "lemuroid-core-alternatives",
+      "file": "lib/armeabi-v7a/libvba_next_libretro_android.so",
+      "sha256": "baf625dd51a982a255811bbd37601ec66aa2f57d3273cf600297245c18f94643"
+    },
+    {
+      "module": "lemuroid-core-psx-n64",
+      "file": "lib/armeabi-v7a/libduckstation_libretro_android.so",
+      "sha256": "7b5b44dd5e61610c629100459743a49f51acd0e79cea71ca8738098610b7a786"
+    },
+    {
+      "module": "lemuroid-core-psx-n64",
+      "file": "lib/armeabi-v7a/libmednafen_psx_hw_libretro_android.so",
+      "sha256": "fedf51b4f684bb7a3f1af129e089018f0877f6d61dc75c1acc6e2c83afdcc94c"
+    },
+    {
+      "module": "lemuroid-core-psx-n64",
+      "file": "lib/armeabi-v7a/libmednafen_psx_libretro_android.so",
+      "sha256": "6f3f893d8359ffebfb7ef409d7deb1cdb8404c2db7f1cf4c730c2f69fbb7c150"
+    },
+    {
+      "module": "lemuroid-core-psx-n64",
+      "file": "lib/armeabi-v7a/libmupen64plus_legacy_libretro_android.so",
+      "sha256": "21868004a111c8e3b4f7dbaa0331a15365fafb63e4bfb14384bac538bb3c0362"
+    },
+    {
+      "module": "lemuroid-core-ps1-arm32",
+      "file": "lib/armeabi-v7a/libps1_arm32_experimental_libretro_android.so",
+      "sha256": "82c37f5d6bc02dbe81367e989d236a69ac5bfda378cae6fd7b47e8689a4280ff"
+    },
+    {
+      "module": "lemuroid-core-n64-arm32",
+      "file": "lib/armeabi-v7a/libn64_arm32_experimental_libretro_android.so",
+      "sha256": "78660112f4e690f9f78984336e70ee2dbb70ac474f12291d17bd10359cbe968e"
+    }
+  ],
+  "published": false
+}

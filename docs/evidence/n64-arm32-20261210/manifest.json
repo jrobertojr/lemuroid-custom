@@ -1,0 +1,70 @@
+{
+  "device": "Moto G54 5G",
+  "android": "15",
+  "api": 35,
+  "gpu": "PowerVR B-Series BXM-8-256",
+  "tcl": false,
+  "benchmark": false,
+  "files": [
+    {
+      "file": "candidate-expanded/cached_interpreter.log",
+      "sha256": "882cd8bc3e7a8e5252122284b7760c291d30586a99acf6be626e5ae14e333a28"
+    },
+    {
+      "file": "candidate-expanded/dynamic_recompiler.log",
+      "sha256": "2747927b248030538eafc6a4a4ca9c2e7d91aa441126dba64a944592821278c7"
+    },
+    {
+      "file": "candidate-expanded/results.json",
+      "sha256": "518e6f7402f5e7ee0eb0877edcb9433a810c5c92db35de030994f0dbe3cb413b"
+    },
+    {
+      "file": "reviewer-independent/cached_interpreter.log",
+      "sha256": "794de36e5008ccfbf26ee18045938dbfb1106f98fa06e5b4ba82ae2996b70b69"
+    },
+    {
+      "file": "reviewer-independent/dynamic_recompiler.log",
+      "sha256": "f1e710e75fbd864d484ac6f3a056e856d3d1eb4341878587cd286f51331f1675"
+    },
+    {
+      "file": "reviewer-independent/results.json",
+      "sha256": "a74f889e5c9255ca94f48f4989594a1990bd12a2cf752e843b41f99326f85b35"
+    },
+    {
+      "file": "baseline-next-expanded/cached_interpreter.log",
+      "sha256": "39b0d1ab3925a12f2fb235a65d255efd612e6f3615ba8a47ad801d5d812264e3"
+    },
+    {
+      "file": "baseline-next-expanded/dynamic_recompiler.log",
+      "sha256": "98cc1fc181468e8a80d7d745a188591504ecc576da61dda660fcc35f282702e2"
+    },
+    {
+      "file": "baseline-next-expanded/results.json",
+      "sha256": "687b26105916e981c0d8b856c560fbd57471227aff62fdd8b640454d11701ea6"
+    },
+    {
+      "file": "baseline-legacy-expanded/cached_interpreter.log",
+      "sha256": "c76db95ccc08a1b39d1fa3fd01660a4bd73c1ef51a7e3d27d474c2b6bfe0abd4"
+    },
+    {
+      "file": "baseline-legacy-expanded/dynamic_recompiler.log",
+      "sha256": "8fcfb74abdbfb223a4f4fef3ebf58e21f19353f4dc46644e3bf53a56ef6f77e6"
+    },
+    {
+      "file": "baseline-legacy-expanded/results.json",
+      "sha256": "ef1f19bb45a5e5cad1cda4f0af149b919d2dd9b5a42600b7a9e454e60fe876d2"
+    },
+    {
+      "file": "baseline-parallel-expanded320/cached_interpreter.log",
+      "sha256": "ba733878d190dd930a44eb19c5b0a3812f0d4893d407bec1941a7f7c87591f32"
+    },
+    {
+      "file": "baseline-parallel-expanded320/dynamic_recompiler.log",
+      "sha256": "70c97ed7c9157e10505ef31d8a274da058a282e6fc0364948a08ab3a6e18fc08"
+    },
+    {
+      "file": "baseline-parallel-expanded320/results.json",
+      "sha256": "58abfacb81f4d42068243c9ecac92f0d3151f43fcf7f28380e57374da9eabbf6"
+    }
+  ]
+}

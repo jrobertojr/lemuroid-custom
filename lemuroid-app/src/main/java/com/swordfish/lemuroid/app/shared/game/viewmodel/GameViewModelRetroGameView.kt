@@ -286,6 +286,8 @@ class GameViewModelRetroGameView(
                     java.io.File(gameData.savesDirectory, "noods").apply { mkdirs() }.absolutePath
                 } else if (systemCoreConfig.coreID == CoreID.PS1_ARM32_EXPERIMENTAL) {
                     java.io.File(gameData.savesDirectory, "ps1_arm32_experimental").apply { mkdirs() }.absolutePath
+                } else if (systemCoreConfig.coreID == CoreID.N64_ARM32_EXPERIMENTAL) {
+                    java.io.File(gameData.savesDirectory, "n64_arm32_experimental").apply { mkdirs() }.absolutePath
                 } else if (systemCoreConfig.coreID == CoreID.DUCKSTATION) {
                     java.io.File(gameData.savesDirectory, "duckstation").apply { mkdirs() }.absolutePath
                 } else {

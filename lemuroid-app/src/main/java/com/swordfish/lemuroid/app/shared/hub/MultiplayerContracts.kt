@@ -2,6 +2,7 @@ package com.swordfish.lemuroid.app.shared.hub
 
 import android.opengl.GLSurfaceView
 import com.swordfish.lemuroid.lib.library.CoreID
+import com.swordfish.lemuroid.lib.library.isIsolatedArm32Experimental
 import com.swordfish.lemuroid.lib.library.GameSystem
 import com.swordfish.lemuroid.lib.library.SystemCoreConfig
 import kotlinx.coroutines.flow.StateFlow
@@ -519,13 +520,13 @@ object MultiplayerCoreResolver {
             return system.systemCoreConfigs.firstOrNull { it.coreID == mappedCoreId }
         }
         return system.systemCoreConfigs.firstOrNull { config ->
-            config.coreID != CoreID.PS1_ARM32_EXPERIMENTAL && (normalizeCoreKey(config.coreID.coreName) == key ||
+            !config.coreID.isIsolatedArm32Experimental() && (normalizeCoreKey(config.coreID.coreName) == key ||
                 normalizeCoreKey(config.coreID.coreDisplayName) == key)
         }
     }
 
     fun supportsNetplaySavestateSync(systemCoreConfig: SystemCoreConfig): Boolean =
-        systemCoreConfig.statesSupported && systemCoreConfig.coreID != CoreID.PS1_ARM32_EXPERIMENTAL
+        systemCoreConfig.statesSupported && !systemCoreConfig.coreID.isIsolatedArm32Experimental()
 
     private fun normalizeCoreKey(raw: String): String {
         var cleaned = raw.trim().lowercase(Locale.ROOT)

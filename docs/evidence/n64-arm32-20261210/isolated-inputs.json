@@ -1,0 +1,222 @@
+{
+  "base": "d4aac16706c5e58264aabef8ca992adf29cc9464",
+  "checkout": "C:\\Temp\\lemuroid-n64-test-isolated",
+  "files": [
+    {
+      "file": "settings.gradle.kts",
+      "sha256": "a99b2535cde11b026e621f7d048cc59f3d993f7f66222b7739a339347e97d0ee"
+    },
+    {
+      "file": "lemuroid-app/build.gradle.kts",
+      "sha256": "d98e32e8bcea97df28b563a4a3ace560698fd61d78f155b16e5e479c2e5f09b1"
+    },
+    {
+      "file": "lemuroid-app-ext-free/src/main/java/com/swordfish/lemuroid/ext/feature/core/CoreUpdaterImpl.kt",
+      "sha256": "7ddcdd0ee92a76683a1e2af5063beffe8351b410ec6f1965a7dae7a86e3b2e03"
+    },
+    {
+      "file": "lemuroid-app-ext-play/src/main/java/com/swordfish/lemuroid/ext/feature/core/CoreUpdaterImpl.kt",
+      "sha256": "9f4cddca803f22b2a5003d4939585caba496ef8f554daa0a98449ec8d987b890"
+    },
+    {
+      "file": "lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/GameLauncher.kt",
+      "sha256": "774a0bde4f74cfab17cfe6661a27eee564a515033af44407bde90dfb2e0360c3"
+    },
+    {
+      "file": "lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/GameViewModelRetroGameView.kt",
+      "sha256": "7bfe78e942b4b1168e44c5f6a9fb28513048ea9049825fdf654d92aefb3a46c9"
+    },
+    {
+      "file": "lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/gamepreferences/GamePreferencesActivity.kt",
+      "sha256": "c00bb93d9fdd1a8ccc46e987640e7855bccbd180c69d93193e19cc176b80662b"
+    },
+    {
+      "file": "lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/hub/MultiplayerContracts.kt",
+      "sha256": "1238dd079a8d0f3224ff252bc81ee26dd62965a1a4156c6b97ef863196dbecb5"
+    },
+    {
+      "file": "lemuroid-app/src/test/java/com/swordfish/lemuroid/app/shared/hub/MultiplayerRomSyncTest.kt",
+      "sha256": "ab7139b8b61c3c501fb61688c565a7def447609ed0feac72d9a9e815720c5570"
+    },
+    {
+      "file": "retrograde-app-shared/src/main/java/com/swordfish/lemuroid/lib/core/CoreVariablesManager.kt",
+      "sha256": "8e96c73f307998b4bd71c2f403fc255a0887a454fbc284386d6c35e6a76610b2"
+    },
+    {
+      "file": "retrograde-app-shared/src/main/java/com/swordfish/lemuroid/lib/library/CoreCompatibility.kt",
+      "sha256": "19f8234e381196a52189e359c26568ec3ff2f2470cb67962287f461a45ab98d2"
+    },
+    {
+      "file": "retrograde-app-shared/src/main/java/com/swordfish/lemuroid/lib/library/CoreID.kt",
+      "sha256": "73f2bb0b22b45c8207b8ad815921186d5773d34db329799c146adab91ba13a13"
+    },
+    {
+      "file": "retrograde-app-shared/src/main/java/com/swordfish/lemuroid/lib/library/GameSystem.kt",
+      "sha256": "bc5b83fab5eea72d09a43930780340ec132d17e1810ed1a3c07bb73fd4f280a7"
+    },
+    {
+      "file": "retrograde-app-shared/src/main/java/com/swordfish/lemuroid/lib/library/PsxN64CoreConfigs.kt",
+      "sha256": "6a014ef73d3346b129f67a9f2919e1a9f049d16e96dd9f5ebe337c66c4b7a626"
+    },
+    {
+      "file": "retrograde-app-shared/src/main/java/com/swordfish/lemuroid/lib/library/N64Arm32CoreConfig.kt",
+      "sha256": "a5842d9e6dd04d489fe08582930eff2f56405d60b17d3cdccb4a9688e8e035bc"
+    },
+    {
+      "file": "retrograde-app-shared/src/test/java/com/swordfish/lemuroid/lib/core/N64Arm32CoreConfigTest.kt",
+      "sha256": "3418e1c55dec416ae3321ed44f6ec72b93d575bda723d87e23a170f2ab83f0c1"
+    },
+    {
+      "file": "retrograde-app-shared/src/test/java/com/swordfish/lemuroid/lib/core/Ps1Arm32CoreConfigTest.kt",
+      "sha256": "ac34004779f7e346881ed44163dac769998eaa4431847801431776c8c6fd1ad2"
+    },
+    {
+      "file": "retrograde-app-shared/src/test/java/com/swordfish/lemuroid/lib/core/PsxN64CoreConfigsTest.kt",
+      "sha256": "a6b6d1aad3fb066989159a11365db5e9b67d904cb3eb1db7e4004cc0a19a0c35"
+    },
+    {
+      "file": "lemuroid-core-n64-arm32/build.gradle.kts",
+      "sha256": "7e9481c524bebe7edf619b2fd46d0edff67838414ba72640910ef1a1faeaaa46"
+    },
+    {
+      "file": "lemuroid-core-n64-arm32/manifest.json",
+      "sha256": "0da00f68872b47c7014d6a3b1c87576bd34b1e746b04bf3e6595b6e5f93e2bdd"
+    },
+    {
+      "file": "lemuroid-core-n64-arm32/README.md",
+      "sha256": "f9b90ca1fb13b395d4f93887714618dafe446abec66c05b940da8388071b3c81"
+    },
+    {
+      "file": "lemuroid-core-n64-arm32/patches/next-arm32.patch",
+      "sha256": "e3d18096b51376edc8894da323626b626c1fb722b54db63e7907feec925e8798"
+    },
+    {
+      "file": "lemuroid-core-n64-arm32/tools/.gitignore",
+      "sha256": "32dae3052f331ee34d628ef535709b301259a45df7c7522c4d35dcf49873f00b"
+    },
+    {
+      "file": "lemuroid-core-n64-arm32/tools/build_core.py",
+      "sha256": "c467b30e7a8cbd0efd03c8b9d473f8002a9b28899f418d5325d6160ab75ac7f0"
+    },
+    {
+      "file": "lemuroid-core-n64-arm32/src/main/AndroidManifest.xml",
+      "sha256": "8bd85a8fc13f61efab68aeec94a7c3a76cd1946ba63dd01109278e817cf717e5"
+    },
+    {
+      "file": "lemuroid-core-n64-arm32/src/main/assets/core-licenses/n64-arm32/LICENSE",
+      "sha256": "189b1af95d661151e054cea10c91b3d754e4de4d3fecfb074c1fb29476f7167b"
+    },
+    {
+      "file": "lemuroid-core-n64-arm32/src/main/assets/core-licenses/n64-arm32/GLideN64/LICENSE",
+      "sha256": "ff2de58f8bbcc1f9859f362cada3ba0118c192c27a2a6650eb9255109fdb0ec3"
+    },
+    {
+      "file": "lemuroid-core-n64-arm32/src/main/assets/core-licenses/n64-arm32/mupen64plus-core/LICENSES",
+      "sha256": "2eff95fc290ae26695b1ce6c1948648463348c68086153edd9b9624708e4c4ea"
+    },
+    {
+      "file": "lemuroid-core-n64-arm32/src/main/assets/core-licenses/n64-arm32/mupen64plus-rsp-cxd4/COPYING",
+      "sha256": "f4e7f373b9b996950337e8d41a4a2939c2d90b7725e9baf3d5084a22717ad328"
+    },
+    {
+      "file": "lemuroid-core-n64-arm32/src/main/assets/core-licenses/n64-arm32/mupen64plus-rsp-hle/LICENSES",
+      "sha256": "cb594d322688080a0fa83b780ea4b7ec05cc3f2c26654b6ca4ae2cf2bdc4ab71"
+    },
+    {
+      "file": "lemuroid-core-n64-arm32/src/main/assets/core-licenses/n64-arm32/mupen64plus-rsp-paraLLEl/LICENSE",
+      "sha256": "b84bd6a9273c5185abd2f29e4aa53484d4ca7dbb7658a21284155acb125c0486"
+    },
+    {
+      "file": "lemuroid-core-n64-arm32/src/main/assets/core-licenses/n64-arm32/mupen64plus-rsp-paraLLEl/LICENSE.LESSER",
+      "sha256": "319917f5ccd09878db6f67c9a77dee846055644ca49eb535628b9e020a87261e"
+    },
+    {
+      "file": "lemuroid-core-n64-arm32/src/main/assets/core-licenses/n64-arm32/mupen64plus-rsp-paraLLEl/LICENSE.MIT",
+      "sha256": "4a2c26e184ea1937790a6a752e69ab90f09942d7cacc19e6729f8055d552e075"
+    },
+    {
+      "file": "lemuroid-core-n64-arm32/src/main/assets/core-licenses/n64-arm32/xxHash/xxhash.h",
+      "sha256": "71cc9bf8892dfa8436205be3990ea72f26eb200f46e6c42bdaef8690d7db83af"
+    },
+    {
+      "file": "lemuroid-core-n64-arm32/src/main/assets/core-licenses/n64-arm32/custom/dependencies/libpng/png.h",
+      "sha256": "e0fb5c49dffc0ee6fe2af3be667b9eff1a6ca12fda4adee2825bffc065608a05"
+    },
+    {
+      "file": "lemuroid-core-n64-arm32/src/main/assets/core-licenses/n64-arm32/custom/dependencies/libzlib/zlib.h",
+      "sha256": "730562db847f07242943019760733ac65e01d2885143399f67f48c42a1730d65"
+    },
+    {
+      "file": "lemuroid-core-n64-arm32/src/main/assets/core-licenses/n64-arm32/GLideN64/licenses/gles2n64/LICENSE",
+      "sha256": "03c570a068086ee577dcd795519ea93462b2ed2fcb6dcc4dfce56a71a2fd6e5a"
+    },
+    {
+      "file": "lemuroid-core-n64-arm32/src/main/assets/core-licenses/n64-arm32/GLideN64/licenses/GlideHQ/gpl-2.0.txt",
+      "sha256": "9f2e250993c6206fac643824e05e5a0d7d3e0895d9e09a5ce4b12bc2610afc11"
+    },
+    {
+      "file": "lemuroid-core-n64-arm32/src/main/assets/core-licenses/n64-arm32/GLideN64/licenses/Glow/LICENSE",
+      "sha256": "afc904c12b9ed124e9bfad8d3ce28d97c416c802c0c14cdeeabaf01c023e449e"
+    },
+    {
+      "file": "lemuroid-core-n64-arm32/src/main/assets/core-licenses/n64-arm32/GLideN64/licenses/GLSL-FXAA/LICENSE.md",
+      "sha256": "ff6294f1b0306fb1367b1015be97b93af582d24ed71e1018c6c8512ee104e978"
+    },
+    {
+      "file": "lemuroid-core-n64-arm32/src/main/assets/core-licenses/n64-arm32/GLideN64/licenses/readerwriterqueue/LICENSE.md",
+      "sha256": "f2049c1299f2b844b5f3799852ce0e6513f9aa6f852c6f42ea7cc398e43e290d"
+    },
+    {
+      "file": "lemuroid-core-n64-arm32/src/main/assets/core-licenses/n64-arm32/libretro-common/include/libretro.h",
+      "sha256": "ddfcfe4c7db4f426758c4d2db3f3492064c08a74d8f196ff3d5cdd2601dcd743"
+    },
+    {
+      "file": "lemuroid-core-n64-arm32/src/main/assets/core-licenses/n64-arm32/mupen64plus-core/doc/font-license",
+      "sha256": "94a81fd938ffe347b3805ae95b00700b46842a8dbca393165345cd600978e0dc"
+    },
+    {
+      "file": "lemuroid-core-n64-arm32/src/main/assets/core-licenses/n64-arm32/mupen64plus-core/doc/gpl-license",
+      "sha256": "471d6f6eedc8bc3851fd7e84f7726c9ca20c2122c97bfc4fee6288d4074902c5"
+    },
+    {
+      "file": "lemuroid-core-n64-arm32/src/main/assets/core-licenses/n64-arm32/mupen64plus-core/doc/lgpl-license",
+      "sha256": "891cf96c8e050ff2058fcc3a29fc8ea84ca0e2e847e41ade85cf9572ae0a3746"
+    },
+    {
+      "file": "lemuroid-core-n64-arm32/src/main/assets/core-licenses/n64-arm32/mupen64plus-core/subprojects/minizip/ioapi.h",
+      "sha256": "8a8188ba2af59029b4ced1e86eb2b1e0efb21af0a8267b6dbcbeb6cb4362a725"
+    },
+    {
+      "file": "lemuroid-core-n64-arm32/src/main/assets/core-licenses/n64-arm32/mupen64plus-core/subprojects/minizip/unzip.h",
+      "sha256": "53ce6635fd2da4b067dda6e4b933b25fbe8eef5879cb374953f71ad99121d59d"
+    },
+    {
+      "file": "lemuroid-core-n64-arm32/src/main/assets/core-licenses/n64-arm32/mupen64plus-core/subprojects/minizip/zip.h",
+      "sha256": "bcb4aab1eafd21dc5067bd0cc77915959dbb4bdd1e67454a9dd164c5d1b3841f"
+    },
+    {
+      "file": "lemuroid-core-n64-arm32/src/main/assets/core-licenses/n64-arm32/mupen64plus-rsp-paraLLEl/lightning/AUTHORS",
+      "sha256": "005536af9825d1b08f37610ad06101a17d1915d8088cd9008e4b9886fd5ffbc6"
+    },
+    {
+      "file": "lemuroid-core-n64-arm32/src/main/assets/core-licenses/n64-arm32/mupen64plus-rsp-paraLLEl/lightning/COPYING",
+      "sha256": "555b97ae7ce95f54a167cba71788ed7ccae2e3f1ccef57ff2e4fc6db4fc0c3aa"
+    },
+    {
+      "file": "lemuroid-core-n64-arm32/src/main/assets/core-licenses/n64-arm32/mupen64plus-rsp-paraLLEl/lightning/COPYING.DOC",
+      "sha256": "5a8aa5778ea8efa5ee9b330f4a70ad089b2ef819ab5aede9e7fe470895d8d548"
+    },
+    {
+      "file": "lemuroid-core-n64-arm32/src/main/assets/core-licenses/n64-arm32/mupen64plus-rsp-paraLLEl/lightning/COPYING.LESSER",
+      "sha256": "319917f5ccd09878db6f67c9a77dee846055644ca49eb535628b9e020a87261e"
+    },
+    {
+      "file": "lemuroid-core-n64-arm32/src/main/assets/core-licenses/n64-arm32/mupen64plus-video-paraLLEl/parallel-rdp/LICENSE",
+      "sha256": "6c1d377234b497e6345d2a85cd99f31cd0e4b6912b9462a4ace72267044c7789"
+    },
+    {
+      "file": "lemuroid-core-n64-arm32/src/main/jniLibs/armeabi-v7a/libn64_arm32_experimental_libretro_android.so",
+      "sha256": "78660112f4e690f9f78984336e70ee2dbb70ac474f12291d17bd10359cbe968e"
+    }
+  ]
+}

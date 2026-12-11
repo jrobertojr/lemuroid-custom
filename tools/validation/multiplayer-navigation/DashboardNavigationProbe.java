@@ -122,7 +122,9 @@ public final class DashboardNavigationProbe extends Instrumentation {
         throw new AssertionError("Missing "+(focus?"focus ":"text ")+value+"; focused="+ui(true)+"; UI="+ui(false));
     }
     void key(int code) {
-        sendKeyDownUpSync(code);
+        long t=SystemClock.uptimeMillis();
+        sendKeySync(new KeyEvent(t,t,KeyEvent.ACTION_DOWN,code,0,0,-1,0,0,InputDevice.SOURCE_GAMEPAD));
+        sendKeySync(new KeyEvent(t,t+30,KeyEvent.ACTION_UP,code,0,0,-1,0,0,InputDevice.SOURCE_GAMEPAD));
         waitForIdleSync();SystemClock.sleep(180);
     }
     void packet(InetAddress address,int port,int id,byte[] body)throws Exception {
@@ -195,12 +197,13 @@ public final class DashboardNavigationProbe extends Instrumentation {
             key(KeyEvent.KEYCODE_DPAD_RIGHT);await("Bora jogar?",true);check(true,"Right returns from history to the selected phrase");
             key(KeyEvent.KEYCODE_BUTTON_X);await("ENVIAR MENSAGEM NO CHAT",false);
             key(KeyEvent.KEYCODE_BUTTON_B);await("Bora jogar?",true);check(backs.get()==0,"B dismisses compose dialog without leaving chat");
-            for(int i=0;i<14&&!ui(true).contains("Voltar");i++)key(KeyEvent.KEYCODE_DPAD_DOWN);
-            for(int i=0;i<5&&!ui(true).contains("Voltar");i++)key(KeyEvent.KEYCODE_DPAD_RIGHT);
-            await("Voltar",true);key(KeyEvent.KEYCODE_BUTTON_A);check(backs.get()==1,"A on focused Voltar calls Back instead of sending a phrase");
+            for(int i=0;i<14&&!ui(true).contains("Digitar");i++)key(KeyEvent.KEYCODE_DPAD_DOWN);
+            for(int i=0;i<5&&!ui(true).contains("Digitar");i++)key(KeyEvent.KEYCODE_DPAD_RIGHT);
+            await("Digitar",true);key(KeyEvent.KEYCODE_BUTTON_A);await("ENVIAR MENSAGEM NO CHAT",false);
+            key(KeyEvent.KEYCODE_BUTTON_B);check(backs.get()==0,"A on focused Digitar opens compose instead of sending a phrase");
             long t=SystemClock.uptimeMillis();sendKeySync(new KeyEvent(t,t,KeyEvent.ACTION_UP,KeyEvent.KEYCODE_BUTTON_B,0,0,-1,0,0,InputDevice.SOURCE_GAMEPAD));waitForIdleSync();SystemClock.sleep(150);
-            check(backs.get()==1,"Orphan B release is ignored");
-            key(KeyEvent.KEYCODE_BUTTON_B);check(backs.get()==2,"Paired B invokes the chat Back action");
+            check(backs.get()==0,"Orphan B release is ignored");
+            key(KeyEvent.KEYCODE_BUTTON_B);check(backs.get()==1,"Paired B invokes Back; TV displays a hint instead of a close button");
             check(chats.get()==0,"Navigation sent zero chat messages to the local server");
             check(theme.equals(manager.getMethod("getActiveTheme",Context.class).invoke(config,getTargetContext())),"Theme preference is preserved");
             result.putString("result","PASS "+checks.size()+" checks; localUDP only; zero chat sends; screenshot="+image.getName());result.putString("checks",checks.toString());finish(0,result);

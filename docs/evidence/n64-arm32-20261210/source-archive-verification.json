@@ -1,0 +1,10 @@
+{
+  "pass_verified": true,
+  "members": 2309,
+  "final_test_and_recipe_files_matched": 20,
+  "bytes": 17907205,
+  "sha256": "afa9d33662425c088bf744afba0928d6ee08a27b35864093fe44047607e59c29",
+  "no_git_or_python_cache": true,
+  "packaged_license_files": 28,
+  "all_notice_bytes_match_corresponding_source": true
+}

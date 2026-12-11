@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -60,6 +61,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -67,6 +69,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -187,6 +190,7 @@ fun MultiplayerHubScreen(
     isTvMode: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
+    CompositionLocalProvider(LocalMultiplayerConsole provides isTvMode) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val visuals = remember(activeTheme) { HubConfigManager.visualsFor(activeTheme) }
@@ -194,7 +198,7 @@ fun MultiplayerHubScreen(
         (if (android.os.Process.is64Bit()) android.os.Build.SUPPORTED_64_BIT_ABIS else android.os.Build.SUPPORTED_32_BIT_ABIS).toSet()
     }
 
-    var activeTab by remember { mutableStateOf(MultiplayerTab.ROOMS) }
+    var activeTab by rememberSaveable { mutableStateOf(MultiplayerTab.ROOMS) }
     var activeServer by remember { mutableStateOf(HubConfigManager.getSelectedMultiplayerServer(context)) }
     var playerDisplayName by remember {
         mutableStateOf(HubConfigManager.getPlayerDisplayName(context, isTvMode))
@@ -215,26 +219,26 @@ fun MultiplayerHubScreen(
     }
     var isLoadingRooms by remember { mutableStateOf(true) }
     var roomError by remember { mutableStateOf<String?>(null) }
-    var selectedRowIndex by remember { mutableIntStateOf(0) }
+    var selectedRowIndex by rememberSaveable { mutableIntStateOf(0) }
 
     // Live ping probing state
     var roomPings by remember { mutableStateOf<Map<String, Int?>>(emptyMap()) }
     var isMeasuringRoomPings by remember { mutableStateOf(false) }
     var presetPings by remember { mutableStateOf<Map<String, Int?>>(emptyMap()) }
     var isMeasuringPresetPings by remember { mutableStateOf(false) }
-    var sortByLowestPing by remember { mutableStateOf(true) }
+    var sortByLowestPing by rememberSaveable { mutableStateOf(true) }
 
     // Filters & search
-    var roomQuickFilter by remember { mutableStateOf(RoomQuickFilter.ALL) }
-    var roomConsoleFilter by remember { mutableStateOf<String?>(null) }
-    var roomSearchQuery by remember { mutableStateOf("") }
-    var createConsoleFilter by remember { mutableStateOf<String?>(null) }
-    var createSearchQuery by remember { mutableStateOf("") }
+    var roomQuickFilter by rememberSaveable { mutableStateOf(RoomQuickFilter.ALL) }
+    var roomConsoleFilter by rememberSaveable { mutableStateOf<String?>(null) }
+    var roomSearchQuery by rememberSaveable { mutableStateOf("") }
+    var createConsoleFilter by rememberSaveable { mutableStateOf<String?>(null) }
+    var createSearchQuery by rememberSaveable { mutableStateOf("") }
 
     // Room creation options
     var createRoomPassword by remember { mutableStateOf("") }
-    var createMaxPlayers by remember { mutableIntStateOf(4) }
-    var createPpssppBuiltinServer by remember { mutableStateOf(false) }
+    var createMaxPlayers by rememberSaveable { mutableIntStateOf(4) }
+    var createPpssppBuiltinServer by rememberSaveable { mutableStateOf(false) }
 
     // Modals & async jobs
     var pendingDownloadRoom by remember { mutableStateOf<MultiplayerRoom?>(null) }
@@ -252,6 +256,8 @@ fun MultiplayerHubScreen(
     var showNicknameModal by remember { mutableStateOf(false) }
     var showCreateOptionsModal by remember { mutableStateOf(false) }
     var showNavigationMenu by remember { mutableStateOf(false) }
+    var showSearchModal by remember { mutableStateOf(false) }
+    var showDetailsModal by remember { mutableStateOf(false) }
     var activePreGameChatTarget by remember { mutableStateOf<PreGameChatTarget?>(null) }
     var activeKailleraRoomLobby by remember { mutableStateOf<Pair<Game, MultiplayerSessionConfig>?>(null) }
 
@@ -376,8 +382,12 @@ fun MultiplayerHubScreen(
 
     LaunchedEffect(statusBanner) {
         if (statusBanner != null) {
-            kotlinx.coroutines.delay(3500L)
-            statusBanner = null
+            val notice = statusBanner.orEmpty()
+            val needsAcknowledgement = listOf("falha", "incompat", "não foi", "sem endereço", "cancelado").any { notice.contains(it, ignoreCase = true) }
+            if (!needsAcknowledgement) {
+                kotlinx.coroutines.delay(8000L)
+                statusBanner = null
+            }
         }
     }
 
@@ -387,7 +397,7 @@ fun MultiplayerHubScreen(
             showDirectIpModal ||
             showNicknameModal ||
             showCreateOptionsModal ||
-            showNavigationMenu ||
+            showNavigationMenu || showSearchModal || showDetailsModal ||
             activePreGameChatTarget != null ||
             activeKailleraRoomLobby != null
 
@@ -400,6 +410,10 @@ fun MultiplayerHubScreen(
     var listHasFocus by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val lifecycleOwner = LocalLifecycleOwner.current
+    var screenActive by remember { mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) }
+    var resumeRevision by remember { mutableIntStateOf(0) }
+    var roomsGeneration by remember { mutableIntStateOf(0) }
+    var selectionContext by rememberSaveable { mutableStateOf("${activeServer.id}:${activeTab.name}") }
     var roomsJob by remember { mutableStateOf<Job?>(null) }
     var pingJob by remember { mutableStateOf<Job?>(null) }
     var presetPingJob by remember { mutableStateOf<Job?>(null) }
@@ -433,9 +447,7 @@ fun MultiplayerHubScreen(
         if (!anyModalOpen && isTvMode) {
             withFrameNanos { }
             if (currentAnyModalOpen) return@LaunchedEffect
-            if (runCatching { selectedListFocusRequester.requestFocus() }.isFailure &&
-                runCatching { headerFocusRequester.requestFocus() }.isFailure
-            ) {
+            if (runCatching { selectedListFocusRequester.requestFocus() }.isFailure) {
                 runCatching { focusRequester.requestFocus() }
             }
         }
@@ -444,7 +456,12 @@ fun MultiplayerHubScreen(
     DisposableEffect(lifecycleOwner) {
         val observer =
             LifecycleEventObserver { _, event ->
-                if (event == Lifecycle.Event.ON_STOP) {
+                if (event == Lifecycle.Event.ON_START) {
+                    if (!screenActive) { screenActive = true; resumeRevision++ }
+                } else if (event == Lifecycle.Event.ON_STOP) {
+                    screenActive = false
+                    roomsGeneration++
+                    pendingJoinIntent = null
                     val wasDownloading = downloadJob?.isActive == true
                     roomsJob?.cancel()
                     pingJob?.cancel()
@@ -490,6 +507,9 @@ fun MultiplayerHubScreen(
 
     fun refreshRooms() {
         val restoreListFocusAfterRefresh = rootHasFocus || listHasFocus
+        val previousIndex = selectedRowIndex
+        val previousId = if (roomsServer == activeServer) filteredRooms.getOrNull(previousIndex)?.id else null
+        val generation = ++roomsGeneration
         roomsJob?.cancel()
         pingJob?.cancel()
         val requestedServer = activeServer
@@ -499,17 +519,17 @@ fun MultiplayerHubScreen(
         }
         roomsServer = requestedServer
         isMeasuringRoomPings = false
-        selectedRowIndex = 0
         roomsJob =
             scope.launch {
                 isLoadingRooms = true
                 roomError = null
                 val res = MultiplayerRomSyncManager.fetchRooms(requestedServer, context)
-                if (activeServer != requestedServer) return@launch
+                coroutineContext.ensureActive()
+                if (!screenActive || generation != roomsGeneration || activeServer != requestedServer || activeTab != MultiplayerTab.ROOMS) return@launch
                 res.onSuccess { list ->
                     val distinctRooms = list.distinctBy { it.id }
                     rooms = distinctRooms
-                    selectedRowIndex = 0
+                    selectedRowIndex = MultiplayerUiPolicy.restoredSelection(visibleRooms(roomPings).map { it.id }, previousId, previousIndex)
                     if (isTvMode && restoreListFocusAfterRefresh && !currentAnyModalOpen &&
                         activeTab == MultiplayerTab.ROOMS && (rootHasFocus || listHasFocus)
                     ) listFocusRequest++
@@ -521,7 +541,7 @@ fun MultiplayerHubScreen(
                         pingJob =
                             scope.launch {
                                 val measured = MultiplayerRomSyncManager.measureRoomPings(distinctRooms)
-                                if (activeServer == requestedServer) {
+                                if (screenActive && generation == roomsGeneration && activeServer == requestedServer) {
                                     applyMeasuredRoomPings(preSeeded + measured)
                                     isMeasuringRoomPings = false
                                 }
@@ -536,7 +556,8 @@ fun MultiplayerHubScreen(
             }
     }
 
-    LaunchedEffect(activeServer, activeTab) {
+    LaunchedEffect(activeServer, activeTab, screenActive, resumeRevision) {
+        if (!screenActive) return@LaunchedEffect
         if (activeTab == MultiplayerTab.ROOMS) {
             presetPingJob?.cancel()
             isMeasuringPresetPings = false
@@ -555,8 +576,12 @@ fun MultiplayerHubScreen(
             isMeasuringRoomPings = false
             isMeasuringPresetPings = false
         }
-        selectedRowIndex = 0
-        listState.scrollToItem(0)
+        val nextContext = "${activeServer.id}:${activeTab.name}"
+        if (selectionContext != nextContext) {
+            selectionContext = nextContext
+            selectedRowIndex = 0
+            listState.scrollToItem(0)
+        }
     }
 
     val currentItemCount =
@@ -747,7 +772,7 @@ fun MultiplayerHubScreen(
                         )
                     // Reading a large ROM must not commit an abandoned selection or launch beneath a modal.
                     val modalNow = pendingPasswordRoom != null || pendingDownloadRoom != null || showDirectIpModal ||
-                        showNicknameModal || showCreateOptionsModal || showNavigationMenu ||
+                        showNicknameModal || showCreateOptionsModal || showNavigationMenu || showSearchModal || showDetailsModal ||
                         activePreGameChatTarget != null || activeKailleraRoomLobby != null
                     if (pendingJoinIntent !== intent || activeServer != requestedServer || activeTab != requestedTab ||
                         activeTab != MultiplayerTab.ROOMS || selectedRowIndex != requestedSelection ||
@@ -813,14 +838,7 @@ fun MultiplayerHubScreen(
                         isPpssppAdhoc -> activeServer.relayHost
                         else -> ""
                     },
-                port =
-                    if (joinDirectAsClient) {
-                        resolvedDirectPort
-                    } else if (isKaillera) {
-                        27888
-                    } else {
-                        activeServer.relayPort
-                    },
+                port = MultiplayerUiPolicy.sessionPort(isDirectIp, isKaillera, resolvedDirectPort, activeServer.relayPort),
                 mitmHandle = activeServer.mitmHandle,
                 relayHost =
                     if (activeServer.isLan || isKaillera || isDirectIp || isPpssppAdhoc) {
@@ -948,7 +966,9 @@ fun MultiplayerHubScreen(
                 MultiplayerProtocol.KAILLERA -> MultiplayerServerPreset.KAILLERA_SOUTH_AMERICA
                 MultiplayerProtocol.PPSSPP_ADHOC -> MultiplayerServerPreset.PPSSPP_BRASIL
             }
-        activateServer(target)
+        HubConfigManager.setSelectedMultiplayerServer(context, target)
+        activeServer = target
+        activeTab = MultiplayerTab.CREATE
         val label =
             when (protocol) {
                 MultiplayerProtocol.RETROARCH -> "RetroArch"
@@ -1127,6 +1147,12 @@ fun MultiplayerHubScreen(
                                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_BUTTON_A,
                             )) return@onPreviewKeyEvent false
                     }
+                    if (isConsoleSplitMode && code == KeyEvent.KEYCODE_DPAD_CENTER &&
+                        ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.repeatCount == 1) {
+                        actionPress.reset()
+                        showNavigationMenu = true
+                        return@onPreviewKeyEvent true
+                    }
                     val releaseAction =
                         when (code) {
                             KeyEvent.KEYCODE_DPAD_CENTER,
@@ -1139,6 +1165,7 @@ fun MultiplayerHubScreen(
                             KeyEvent.KEYCODE_BUTTON_X,
                             KeyEvent.KEYCODE_BUTTON_L2,
                             KeyEvent.KEYCODE_BUTTON_R2,
+                            KeyEvent.KEYCODE_BUTTON_THUMBR,
                             KeyEvent.KEYCODE_BUTTON_START,
                             KeyEvent.KEYCODE_BUTTON_SELECT,
                             KeyEvent.KEYCODE_BUTTON_L1,
@@ -1151,10 +1178,10 @@ fun MultiplayerHubScreen(
                     if (releaseAction) {
                         // Keep both halves of the key here; changing screen on DOWN leaks UP to its parent.
                         if (ev.type == KeyEventType.KeyDown) {
-                            actionPress.down(code, ev.nativeKeyEvent.repeatCount)
+                            actionPress.down(code, ev.nativeKeyEvent.repeatCount, ev.nativeKeyEvent.downTime)
                             return@onPreviewKeyEvent true
                         }
-                        if (ev.type != KeyEventType.KeyUp || !actionPress.up(code, ev.nativeKeyEvent.isCanceled)) return@onPreviewKeyEvent true
+                        if (ev.type != KeyEventType.KeyUp || !actionPress.up(code, ev.nativeKeyEvent.isCanceled, ev.nativeKeyEvent.downTime)) return@onPreviewKeyEvent true
                     } else if (ev.type != KeyEventType.KeyDown) {
                         return@onPreviewKeyEvent false
                     }
@@ -1234,6 +1261,10 @@ fun MultiplayerHubScreen(
                             openPreGameServerChat()
                             true
                         }
+                        KeyEvent.KEYCODE_BUTTON_THUMBR -> {
+                            showDetailsModal = true
+                            true
+                        }
                         KeyEvent.KEYCODE_MENU -> {
                             showNavigationMenu = true
                             true
@@ -1268,7 +1299,7 @@ fun MultiplayerHubScreen(
                     .displayCutoutPadding()
                     .navigationBarsPadding(),
         ) {
-            val useTvConsoleMode = isTvMode || maxWidth >= maxHeight
+            val useTvConsoleMode = isTvMode || (maxWidth >= 960.dp && maxHeight >= 500.dp)
             LaunchedEffect(useTvConsoleMode) { isConsoleSplitMode = useTvConsoleMode }
 
             if (useTvConsoleMode) {
@@ -1303,6 +1334,7 @@ fun MultiplayerHubScreen(
                     headerFocusRequester = headerFocusRequester,
                     onListFocusChanged = { listHasFocus = it },
                     onChangeTab = { activeTab = it },
+                    onOpenActions = { showNavigationMenu = true },
                     onSelectRow = { selectedRowIndex = it },
                     onCycleRoomQuickFilter = { cycleRoomQuickFilter() },
                     onCycleRoomConsoleFilter = { cycleRoomConsoleFilter() },
@@ -1355,6 +1387,7 @@ fun MultiplayerHubScreen(
                     onBack = { navigateBack() },
                     onOpenDirectIpModal = { showDirectIpModal = true },
                     onChangeTab = { activeTab = it },
+                    onOpenActions = { showNavigationMenu = true },
                     onToggleSortByLowestPing = { sortByLowestPing = !sortByLowestPing },
                     onChangeRoomQuickFilter = { roomQuickFilter = it },
                     onChangeRoomConsoleFilter = { roomConsoleFilter = it },
@@ -1380,13 +1413,13 @@ fun MultiplayerHubScreen(
             Column(
                 modifier =
                     Modifier
-                        .align(Alignment.TopCenter)
+                        .align(Alignment.BottomCenter)
                         .displayCutoutPadding()
-                        .padding(top = 14.dp, start = 20.dp, end = 20.dp)
+                        .padding(bottom = 64.dp, start = 20.dp, end = 20.dp)
                         .fillMaxWidth(if (isTvMode) 0.58f else 0.92f),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                MultiplayerStatusAndProgress(statusBanner, downloadProgress, visuals)
+                MultiplayerStatusAndProgress(statusBanner, downloadProgress, visuals, onDismissNotice = { statusBanner = null })
             }
         }
 
@@ -1474,8 +1507,57 @@ fun MultiplayerHubScreen(
                 onServers = { showNavigationMenu = false; activeTab = MultiplayerTab.SERVER_SETTINGS },
                 onDirect = { showNavigationMenu = false; showDirectIpModal = true },
                 onNickname = { showNavigationMenu = false; showNicknameModal = true },
+                extraActions = buildList {
+                    if (activeTab != MultiplayerTab.SERVER_SETTINGS) {
+                        add("Pesquisar" to { showNavigationMenu = false; showSearchModal = true })
+                    }
+                    add("Detalhes da seleção" to { showNavigationMenu = false; showDetailsModal = true })
+                    if (activeTab == MultiplayerTab.ROOMS) {
+                        add("Filtro: ${roomQuickFilter.label}" to { cycleRoomQuickFilter() })
+                        add("Console: ${roomConsoleFilter ?: "Todos"}" to { cycleRoomConsoleFilter() })
+                        add("Alterar ordenação" to { toggleSortByLowestPing() })
+                        add("Atualizar salas" to { refreshRooms() })
+                    }
+                    if (activeTab == MultiplayerTab.CREATE) {
+                        add("Filtrar console" to { cycleCreateConsoleFilter() })
+                        add("Trocar rede da sala" to { cycleCreateProtocol() })
+                        add("Opções da sala" to { showNavigationMenu = false; showCreateOptionsModal = true })
+                    }
+                    if (activeServer.isKailleraPreset()) add("Chat do servidor" to { showNavigationMenu = false; scope.launch { withFrameNanos { }; openPreGameServerChat() } })
+                    if (activeTab == MultiplayerTab.SERVER_SETTINGS) {
+                        add("Medir acesso aos servidores" to { refreshPresetPings() })
+                        add("Restaurar servidor padrão" to { restoreDefaultServer() })
+                    }
+                    if (statusBanner != null) add("Limpar aviso" to { statusBanner = null })
+                },
                 onDismiss = { showNavigationMenu = false },
             )
+        }
+
+        if (showSearchModal) {
+            val creating = activeTab == MultiplayerTab.CREATE
+            MultiplayerTextDialog(
+                title = if (creating) "Pesquisar jogos locais" else "Pesquisar salas",
+                body = null,
+                query = if (creating) createSearchQuery else roomSearchQuery,
+                onQuery = { if (creating) createSearchQuery = it else roomSearchQuery = it; selectedRowIndex = 0 },
+                visuals = visuals,
+                onDismiss = { showSearchModal = false },
+            )
+        }
+        if (showDetailsModal) {
+            val room = filteredRooms.getOrNull(selectedRowIndex)
+            val game = filteredLocalGames.getOrNull(selectedRowIndex)
+            val details = when (activeTab) {
+                MultiplayerTab.ROOMS -> room?.let {
+                    "${it.gameName}\n\nAnfitrião: ${it.hostName}\nNúcleo: ${it.coreName}\nSistema: ${it.consoleId}\n" +
+                        "Arquivo: ${it.romVersionName}\nCRC exigido: ${it.gameCrc.ifBlank { "Não informado" }}\n" +
+                        "Endereço: ${it.ip}:${it.port}\n\nROM local é uma candidata; compatibilidade e versão são verificadas ao entrar."
+                }
+                MultiplayerTab.CREATE -> game?.let { "${it.title}\n\nSistema: ${it.systemId}\nArquivo: ${it.fileName}\nRede: ${activeServer.displayName}\n\nO suporte depende do núcleo, da ROM e da configuração dos participantes." }
+                MultiplayerTab.SERVER_SETTINGS -> MultiplayerServerPreset.entries.getOrNull(selectedRowIndex)?.let { "${it.displayName}\n\n${it.subtitle}\n\nA estimativa TCP não comprova conexão ou estabilidade de uma partida." }
+            }
+            MultiplayerTextDialog("Detalhes", details ?: "Nenhum item selecionado.", visuals = visuals, onDismiss = { showDetailsModal = false })
         }
 
         // PLAYER NICKNAME MODAL (TV & Mobile)
@@ -1524,46 +1606,6 @@ fun MultiplayerHubScreen(
                 catalogMatch = pendingCatalogMatch,
                 localMismatchNotice = pendingLocalMismatchNotice,
                 onConfirmDownload = { match -> startRomVersionDownload(room, match) },
-                onForceJoinLocal =
-                    pendingLocalMismatchGame?.let { localGame ->
-                        {
-                            catalogJob?.cancel()
-                            pendingDownloadRoom = null
-                            pendingCatalogMatch = null
-                            pendingLocalMismatchNotice = null
-                            pendingLocalMismatchGame = null
-                            val token =
-                                com.swordfish.lemuroid.app.shared.game.GameLauncher.stageMultiplayerSession(
-                                    gameId = localGame.id,
-                                    config =
-                                        MultiplayerSessionConfig(
-                                            isHost = false,
-                                            protocol = room.protocol,
-                                            kailleraGameId = room.kailleraGameId,
-                                            hostIp = room.ip,
-                                            port = room.port,
-                                            mitmIp = room.mitmIp,
-                                            mitmPort = room.mitmPort,
-                                            mitmSession = room.mitmSession,
-                                            hostMethod = room.hostMethod,
-                                            hostFrontend = room.frontend,
-                                            mitmHandle = activeServer.mitmHandle,
-                                            relayHost = activeServer.relayHost,
-                                            relayPort = activeServer.relayPort,
-                                            hostDisplayName = playerDisplayName,
-                                            gameTitle = room.gameName,
-                                            romFileName = room.romVersionName,
-                                            gameCrcHex = "",
-                                            consoleId = room.consoleId,
-                                            coreName = room.coreName,
-                                            coreVersion = "",
-                                            roomPassword = "",
-                                        ),
-                                )
-                            statusBanner = "Tentando conectar à sala de ${room.hostName}..."
-                            onLaunchGame(localGame, token)
-                        }
-                    },
                 onDismiss = {
                     catalogJob?.cancel()
                     pendingDownloadRoom = null
@@ -1573,6 +1615,7 @@ fun MultiplayerHubScreen(
                 },
             )
         }
+    }
     }
 }
 
@@ -1612,6 +1655,7 @@ private fun MultiplayerTvConsoleLayout(
     headerFocusRequester: FocusRequester,
     onListFocusChanged: (Boolean) -> Unit,
     onChangeTab: (MultiplayerTab) -> Unit,
+    onOpenActions: () -> Unit,
     onSelectRow: (Int) -> Unit,
     onCycleRoomQuickFilter: () -> Unit,
     onCycleRoomConsoleFilter: () -> Unit,
@@ -1641,8 +1685,8 @@ private fun MultiplayerTvConsoleLayout(
             Modifier
                 .fillMaxSize()
 
-                .padding(horizontal = 24.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(horizontal = 18.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         // Console Dashboard Header (touch clickable, non-focusable by D-Pad / Left Analog)
         Row(
@@ -1652,13 +1696,13 @@ private fun MultiplayerTvConsoleLayout(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.weight(1f),
             ) {
                 Text(
                     text = "MULTIPLAYER",
                     color = Color.White,
-                    fontSize = 21.sp,
+                    fontSize = 18.sp,
                     fontWeight = FontWeight.Black,
                     letterSpacing = 1.6.sp,
                 )
@@ -1713,6 +1757,9 @@ private fun MultiplayerTvConsoleLayout(
             }
         }
 
+        Text("Ações · Menu ou segure OK", color = visuals.accent, fontSize = 12.sp,
+            modifier = Modifier.focusProperties { canFocus = false }.clickable(onClick = onOpenActions).padding(vertical = 4.dp))
+
         // Console Tab Bar (L1 / R1 shortcuts only — non-focusable by D-Pad / Left Analog)
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1729,7 +1776,7 @@ private fun MultiplayerTvConsoleLayout(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    GamepadButtonIcon(glyph = GamepadGlyph.L1, size = 20.dp)
+                    GamepadButtonIcon(glyph = GamepadGlyph.L1, size = 16.dp)
                     MultiplayerTab.entries.forEach { tab ->
                         val selected = tab == activeTab
                         Surface(
@@ -1738,7 +1785,7 @@ private fun MultiplayerTvConsoleLayout(
                             modifier = Modifier.focusProperties { canFocus = false }.clickable { onChangeTab(tab) },
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
@@ -1758,7 +1805,7 @@ private fun MultiplayerTvConsoleLayout(
                             }
                         }
                     }
-                    GamepadButtonIcon(glyph = GamepadGlyph.R1, size = 20.dp)
+                    GamepadButtonIcon(glyph = GamepadGlyph.R1, size = 16.dp)
                 }
             }
         }
@@ -2071,8 +2118,8 @@ private fun MultiplayerTvConsoleLayout(
                         .clip(RoundedCornerShape(14.dp))
                         .background(visuals.cardSurface)
                         .border(1.5.dp, visuals.cardBorder, RoundedCornerShape(14.dp))
-                        .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                        .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 when (activeTab) {
                     MultiplayerTab.ROOMS -> {
@@ -2090,7 +2137,7 @@ private fun MultiplayerTvConsoleLayout(
                                 formatPingBadge(effectivePing, isMeasuringRoomPings && room.id !in roomPings)
                             Column(
                                 modifier = Modifier.weight(1f).verticalScroll(inspectorScroll),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 Text(
                                     "SALA SELECIONADA",
@@ -2102,7 +2149,7 @@ private fun MultiplayerTvConsoleLayout(
                                 Text(
                                     room.gameName,
                                     color = Color.White,
-                                    fontSize = 21.sp,
+                                    fontSize = 18.sp,
                                     fontWeight = FontWeight.Black,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
@@ -2116,7 +2163,7 @@ private fun MultiplayerTvConsoleLayout(
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(
-                                        text = "Ping",
+                                        text = "Acesso estimado",
                                         color = Color(0xFF94A3B8),
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.SemiBold,
@@ -2141,7 +2188,7 @@ private fun MultiplayerTvConsoleLayout(
                                         modifier = Modifier.fillMaxWidth(),
                                     ) {
                                         Text(
-                                            text = "Ping alto — prefira salas com ping verde (< 60 ms) ou Rede Local.",
+                                            text = "Acesso estimado alto. Este valor não mede jitter nem a latência completa entre jogadores.",
                                             color = Color(0xFFFCA5A5),
                                             fontSize = 11.5.sp,
                                             lineHeight = 16.sp,
@@ -2192,7 +2239,7 @@ private fun MultiplayerTvConsoleLayout(
                                 }.joinToString(" • ").ifBlank { "Padrão" }
                             Column(
                                 modifier = Modifier.weight(1f).verticalScroll(inspectorScroll),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 Text(
                                     "JOGO DA BIBLIOTECA",
@@ -2204,7 +2251,7 @@ private fun MultiplayerTvConsoleLayout(
                                 Text(
                                     game.title,
                                     color = Color.White,
-                                    fontSize = 21.sp,
+                                    fontSize = 18.sp,
                                     fontWeight = FontWeight.Black,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
@@ -2215,7 +2262,7 @@ private fun MultiplayerTvConsoleLayout(
                                 InspectorKeyValueRow("Opções", optionsSummary)
                                 InspectorKeyValueRow(
                                     label = "Netplay",
-                                    value = if (noSavestate) "SEM SAVESTATE" else "NETPLAY OK",
+                                    value = if (noSavestate) "SEM SAVESTATE" else "SUPORTE A VERIFICAR",
                                     valueColor = if (noSavestate) Color(0xFFFBBF24) else Color(0xFF34D399),
                                 )
                                 if (noSavestate) {
@@ -2239,7 +2286,7 @@ private fun MultiplayerTvConsoleLayout(
                         val preset = selectedPreset
                         Column(
                             modifier = Modifier.weight(1f).verticalScroll(inspectorScroll),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Text(
                                 "SERVIDOR DE PARTIDAS",
@@ -2267,7 +2314,7 @@ private fun MultiplayerTvConsoleLayout(
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(
-                                        text = "Latência do servidor",
+                                        text = "Acesso TCP estimado",
                                         color = Color(0xFF94A3B8),
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.SemiBold,
@@ -2343,7 +2390,7 @@ private fun MultiplayerTvConsoleLayout(
             val hints = listOf(
                 GamepadGlyph.L1_R1 to "Abas",
                 GamepadGlyph.DPAD_UD to "Lista",
-                GamepadGlyph.A to "Confirmar",
+                GamepadGlyph.A to "Confirmar · Segure OK: ações",
                 GamepadGlyph.START to "Apelido",
                 GamepadGlyph.B to "Voltar",
             )
@@ -2372,11 +2419,11 @@ private fun ConsoleShortcutChip(
         modifier = Modifier.focusProperties { canFocus = false }.clickable(onClick = onClick),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            GamepadButtonIcon(glyph = glyph, size = 15.dp)
+            GamepadButtonIcon(glyph = glyph, size = 13.dp)
             Text(
                 text = label,
                 color = if (highlighted) visuals.accent else Color.White,
@@ -2453,6 +2500,7 @@ private fun MultiplayerMobileTouchLayout(
     listState: LazyListState,
     onBack: () -> Unit,
     onChangeTab: (MultiplayerTab) -> Unit,
+    onOpenActions: () -> Unit,
     onToggleSortByLowestPing: () -> Unit,
     onChangeRoomQuickFilter: (RoomQuickFilter) -> Unit,
     onChangeRoomConsoleFilter: (String?) -> Unit,
@@ -2471,8 +2519,8 @@ private fun MultiplayerMobileTouchLayout(
     onOpenServerChat: () -> Unit,
     onSelectCreateProtocol: (MultiplayerProtocol) -> Unit,
 ) {
-    var expandedRoomId by remember(activeServer) { mutableStateOf<String?>(null) }
-    var showFilters by remember { mutableStateOf(false) }
+    var expandedRoomId by rememberSaveable(activeServer) { mutableStateOf<String?>(null) }
+    var showFilters by rememberSaveable { mutableStateOf(false) }
     Column(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 6.dp),
@@ -2510,11 +2558,7 @@ private fun MultiplayerMobileTouchLayout(
         }
 
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ModalActionButton("Trocar servidor", false, accent = visuals.accent, onClick = { onChangeTab(MultiplayerTab.SERVER_SETTINGS) })
-            ModalActionButton("Conectar por IP", false, accent = visuals.accent, onClick = onOpenDirectIpModal)
-            if (activeServer.isKailleraPreset()) {
-                ModalActionButton("Chat", true, accent = visuals.accent, onClick = onOpenServerChat)
-            }
+            ModalActionButton("Ações", false, accent = visuals.accent, onClick = onOpenActions)
         }
 
         Column(
@@ -2933,7 +2977,7 @@ private fun createCompatibilityBadge(systemId: String): BadgeSpec =
     if (isNoSavestateSystem(systemId)) {
         BadgeSpec("SEM SAVESTATE", Color(0xFF78350F), Color(0xFFFDE68A))
     } else {
-        BadgeSpec("NETPLAY OK", Color(0xFF065F46), Color(0xFFA7F3D0))
+        BadgeSpec("SUPORTE A VERIFICAR", Color(0xFF065F46), Color(0xFFA7F3D0))
     }
 
 @Composable
@@ -3143,7 +3187,7 @@ private fun ConsoleListRow(
                     shape = shape,
                 )
                 .multiplayerGamepadActivation(onClick).clickable(onClick = onClick)
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -3322,7 +3366,7 @@ private fun ConsolePrimaryActionButton(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .height(42.dp)
+                .heightIn(min = if (LocalMultiplayerConsole.current) 32.dp else 48.dp)
                 .focusProperties { canFocus = false }
                 .clip(RoundedCornerShape(10.dp))
                 .background(accent)
@@ -3403,16 +3447,17 @@ private fun MultiplayerStatusAndProgress(
     statusBanner: String?,
     downloadProgress: RomDownloadProgress?,
     visuals: HubThemeVisuals,
+    onDismissNotice: () -> Unit,
 ) {
     if (!statusBanner.isNullOrBlank()) {
         Surface(
             color = Color(0xEB0D1320),
             shape = RoundedCornerShape(14.dp),
             border = BorderStroke(1.3.dp, visuals.accent.copy(alpha = 0.85f)),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().clickable(onClick = onDismissNotice),
         ) {
             Text(
-                text = statusBanner,
+                text = "$statusBanner  ·  Toque para fechar / Menu → Limpar aviso",
                 color = Color.White,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
@@ -3511,8 +3556,8 @@ private fun Modifier.multiplayerGamepadActivation(onClick: () -> Unit): Modifier
         val code = event.nativeKeyEvent.keyCode
         if (code !in setOf(KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER,
                 KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER)) return@onPreviewKeyEvent false
-        if (event.type == KeyEventType.KeyDown) press.down(code, event.nativeKeyEvent.repeatCount)
-        if (event.type == KeyEventType.KeyUp && press.up(code, event.nativeKeyEvent.isCanceled)) onClick()
+        if (event.type == KeyEventType.KeyDown) press.down(code, event.nativeKeyEvent.repeatCount, event.nativeKeyEvent.downTime)
+        if (event.type == KeyEventType.KeyUp && press.up(code, event.nativeKeyEvent.isCanceled, event.nativeKeyEvent.downTime)) onClick()
         true
     }
 }
@@ -3532,6 +3577,7 @@ private fun MultiplayerNavigationMenu(
     onServers: () -> Unit,
     onDirect: () -> Unit,
     onNickname: () -> Unit,
+    extraActions: List<Pair<String, () -> Unit>>,
     onDismiss: () -> Unit,
 ) {
     val first = remember { FocusRequester() }
@@ -3542,9 +3588,12 @@ private fun MultiplayerNavigationMenu(
                 Text("Multiplayer · Navegar", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
                 ModalActionButton("Ver salas", true, accent = visuals.accent, focusRequester = first, onClick = onRooms)
                 ModalActionButton("Criar uma sala", false, accent = visuals.accent, onClick = onCreate)
-                ModalActionButton("Trocar servidor", false, accent = visuals.accent, onClick = onServers)
+            ModalActionButton("Trocar servidor", false, accent = visuals.accent, onClick = onServers)
                 ModalActionButton("Conectar por IP", false, accent = visuals.accent, onClick = onDirect)
                 ModalActionButton("Alterar apelido", false, accent = visuals.accent, onClick = onNickname)
+                extraActions.forEach { (label, action) ->
+                    ModalActionButton(label, false, accent = visuals.accent, onClick = action)
+                }
                 ModalActionButton("Fechar", false, accent = visuals.accent, onClick = onDismiss)
             }
         }
@@ -3552,7 +3601,7 @@ private fun MultiplayerNavigationMenu(
 }
 
 @Composable
-private fun ModalActionButton(
+internal fun ModalActionButton(
     label: String,
     primary: Boolean,
     enabled: Boolean = true,
@@ -3560,6 +3609,12 @@ private fun ModalActionButton(
     focusRequester: FocusRequester? = null,
     onClick: () -> Unit,
 ) {
+    val compact = LocalMultiplayerConsole.current
+    if (compact && listOf("FECHAR", "CANCELAR").any { label.equals(it, ignoreCase = true) }) {
+        Text("B  Voltar", color = Color(0xFFCBD5E1), fontSize = 11.sp,
+            modifier = Modifier.then(if (focusRequester != null) Modifier.focusRequester(focusRequester).focusable() else Modifier).padding(4.dp))
+        return
+    }
     var focused by remember { mutableStateOf(false) }
     val press = remember { BackKeyPressTracker() }
     val bgColor =
@@ -3581,7 +3636,7 @@ private fun ModalActionButton(
             primary && enabled -> accent
             else -> Color.White.copy(alpha = 0.25f)
         }
-    var mod = Modifier.clip(RoundedCornerShape(10.dp))
+    var mod = Modifier.heightIn(min = if (compact) 30.dp else 48.dp).clip(RoundedCornerShape(10.dp))
     if (focusRequester != null) {
         mod = mod.focusRequester(focusRequester)
     }
@@ -3602,8 +3657,8 @@ private fun ModalActionButton(
                         Key.NumPadEnter,
                         -> {
                             val code = ev.nativeKeyEvent.keyCode
-                            if (ev.type == KeyEventType.KeyDown) press.down(code, ev.nativeKeyEvent.repeatCount)
-                            if (ev.type == KeyEventType.KeyUp && press.up(code, ev.nativeKeyEvent.isCanceled)) onClick()
+                            if (ev.type == KeyEventType.KeyDown) press.down(code, ev.nativeKeyEvent.repeatCount, ev.nativeKeyEvent.downTime)
+                            if (ev.type == KeyEventType.KeyUp && press.up(code, ev.nativeKeyEvent.isCanceled, ev.nativeKeyEvent.downTime)) onClick()
                             true
                         }
                         else -> false
@@ -3615,8 +3670,8 @@ private fun ModalActionButton(
             text = label,
             color = textColor,
             fontWeight = if (primary) FontWeight.Black else FontWeight.Bold,
-            fontSize = 12.sp,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+            fontSize = if (compact) 11.sp else 12.sp,
+            modifier = Modifier.padding(horizontal = if (compact) 12.dp else 16.dp, vertical = if (compact) 5.dp else 9.dp),
         )
     }
 }
@@ -3627,8 +3682,8 @@ private fun Modifier.modalDismissKeyHandler(onDismiss: () -> Unit): Modifier {
     return onPreviewKeyEvent { event ->
         if (event.key !in setOf(Key.Back, Key.Escape, Key.ButtonB)) return@onPreviewKeyEvent false
         val code = event.nativeKeyEvent.keyCode
-        if (event.type == KeyEventType.KeyDown) press.down(code, event.nativeKeyEvent.repeatCount)
-        if (event.type == KeyEventType.KeyUp && press.up(code, event.nativeKeyEvent.isCanceled)) onDismiss()
+        if (event.type == KeyEventType.KeyDown) press.down(code, event.nativeKeyEvent.repeatCount, event.nativeKeyEvent.downTime)
+        if (event.type == KeyEventType.KeyUp && press.up(code, event.nativeKeyEvent.isCanceled, event.nativeKeyEvent.downTime)) onDismiss()
         true
     }
 }
@@ -3655,16 +3710,7 @@ private fun MultiplayerPasswordModal(
                     .fillMaxSize()
                     .imePadding()
                     .padding(24.dp)
-                    .onPreviewKeyEvent { ev ->
-                        if (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BUTTON_START) {
-                            if (ev.type == KeyEventType.KeyUp && !ev.nativeKeyEvent.isCanceled && password.isNotBlank()) {
-                                onConfirmPassword(password)
-                            }
-                            true
-                        } else {
-                            false
-                        }
-                    }
+                    .multiplayerConfirmKeys(KeyEvent.KEYCODE_BUTTON_START) { if (password.isNotBlank()) onConfirmPassword(password) }
                     .modalDismissKeyHandler(onDismiss),
             contentAlignment = Alignment.Center,
         ) {
@@ -3749,6 +3795,7 @@ private fun MultiplayerDirectIpModal(
 ) {
     var hostText by remember { mutableStateOf(initialHost) }
     var portText by remember { mutableStateOf(initialPort.toString()) }
+    val validPort = MultiplayerUiPolicy.directPort(portText)
     val hostFocus = remember { FocusRequester() }
     val saveFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { hostFocus.requestFocus() } }
@@ -3763,16 +3810,7 @@ private fun MultiplayerDirectIpModal(
                     .fillMaxSize()
                     .imePadding()
                     .padding(24.dp)
-                    .onPreviewKeyEvent { ev ->
-                        if (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BUTTON_START) {
-                            if (ev.type == KeyEventType.KeyUp && !ev.nativeKeyEvent.isCanceled) {
-                                onSave(hostText.trim(), portText.toIntOrNull() ?: 55435)
-                            }
-                            true
-                        } else {
-                            false
-                        }
-                    }
+                    .multiplayerConfirmKeys(KeyEvent.KEYCODE_BUTTON_START) { validPort?.let { onSave(hostText.trim(), it) } }
                     .modalDismissKeyHandler(onDismiss),
             contentAlignment = Alignment.Center,
         ) {
@@ -3807,7 +3845,7 @@ private fun MultiplayerDirectIpModal(
                         placeholder = { Text("ex: 192.168.15.78", fontSize = 11.5.sp) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = { onSave(hostText.trim(), portText.toIntOrNull() ?: 55435) }),
+                        keyboardActions = KeyboardActions(onDone = { validPort?.let { onSave(hostText.trim(), it) } }),
                         colors = multiplayerTextFieldColors(visuals),
                         modifier =
                             Modifier
@@ -3826,9 +3864,11 @@ private fun MultiplayerDirectIpModal(
                         value = portText,
                         onValueChange = { portText = it.filter { ch -> ch.isDigit() }.take(5) },
                         label = { Text("Porta", fontSize = 11.5.sp) },
+                        isError = validPort == null,
+                        supportingText = { if (validPort == null) Text("Use 1 a 65535") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = { onSave(hostText.trim(), portText.toIntOrNull() ?: 55435) }),
+                        keyboardActions = KeyboardActions(onDone = { validPort?.let { onSave(hostText.trim(), it) } }),
                         colors = multiplayerTextFieldColors(visuals),
                         modifier =
                             Modifier
@@ -3857,10 +3897,11 @@ private fun MultiplayerDirectIpModal(
                     Spacer(modifier = Modifier.width(8.dp))
                     ModalActionButton(
                         label = "SALVAR (START)",
+                        enabled = validPort != null,
                         primary = true,
                         accent = visuals.accent,
                         focusRequester = saveFocus,
-                        onClick = { onSave(hostText.trim(), portText.toIntOrNull() ?: 55435) },
+                        onClick = { validPort?.let { onSave(hostText.trim(), it) } },
                     )
                 }
             }
@@ -3890,16 +3931,7 @@ private fun MultiplayerNicknameModal(
                     .fillMaxSize()
                     .imePadding()
                     .padding(24.dp)
-                    .onPreviewKeyEvent { ev ->
-                        if (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BUTTON_START) {
-                            if (ev.type == KeyEventType.KeyUp && !ev.nativeKeyEvent.isCanceled) {
-                                onSave(nickname.trim())
-                            }
-                            true
-                        } else {
-                            false
-                        }
-                    }
+                    .multiplayerConfirmKeys(KeyEvent.KEYCODE_BUTTON_START) { onSave(nickname.trim()) }
                     .modalDismissKeyHandler(onDismiss),
             contentAlignment = Alignment.Center,
         ) {
@@ -3942,12 +3974,6 @@ private fun MultiplayerNicknameModal(
                                 when {
                                     ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_DOWN -> {
                                         runCatching { saveFocus.requestFocus() }
-                                        true
-                                    }
-                                    ev.type == KeyEventType.KeyUp &&
-                                        !ev.nativeKeyEvent.isCanceled &&
-                                        ev.nativeKeyEvent.keyCode in setOf(KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER) -> {
-                                        onSave(nickname.trim())
                                         true
                                     }
                                     else -> false
@@ -4150,7 +4176,6 @@ private fun MultiplayerVersionConfirmModal(
     catalogMatch: CatalogRomMatch?,
     localMismatchNotice: String? = null,
     onConfirmDownload: (CatalogRomMatch) -> Unit,
-    onForceJoinLocal: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val systemLabel = room.consoleId.uppercase(Locale.ROOT)
@@ -4260,15 +4285,6 @@ private fun MultiplayerVersionConfirmModal(
                         }
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        if (onForceJoinLocal != null) {
-                            ModalActionButton(
-                                label = "TENTAR ENTRAR",
-                                primary = false,
-                                accent = visuals.accent,
-                                onClick = onForceJoinLocal,
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                        }
                         ModalActionButton(
                             label = "FECHAR",
                             primary = true,

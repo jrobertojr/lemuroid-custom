@@ -8,6 +8,7 @@ import com.swordfish.lemuroid.app.shared.main.GameLaunchTaskHandler
 import com.swordfish.lemuroid.common.displayToast
 import com.swordfish.lemuroid.lib.core.CoresSelection
 import com.swordfish.lemuroid.lib.library.GameSystem
+import com.swordfish.lemuroid.lib.library.isIsolatedArm32Experimental
 import com.swordfish.lemuroid.lib.library.db.entity.Game
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.GlobalScope
@@ -65,11 +66,11 @@ class GameLauncher(
                     } else {
                         coresSelection.getCoreConfigForGame(game)
                     }
-                val experimental = coreConfig.coreID == com.swordfish.lemuroid.lib.library.CoreID.PS1_ARM32_EXPERIMENTAL
+                val experimental = coreConfig.coreID.isIsolatedArm32Experimental()
                 val unavailableReason = when {
-                    experimental && stagedMp != null -> "O núcleo PS1 ARM32 — Experimental ainda não oferece multiplayer validado. Selecione manualmente um núcleo compatível."
+                    experimental && stagedMp != null -> "${coreConfig.coreID.coreDisplayName} ainda não oferece multiplayer validado. Selecione manualmente um núcleo compatível."
                     !com.swordfish.lemuroid.lib.library.CoreCompatibility.supports(coreConfig) -> if (experimental) {
-                        "Este núcleo está indisponível neste processo. PS1 ARM32 — Experimental requer um aplicativo ARM de 32 bits. Sua escolha foi preservada."
+                        "Este núcleo está indisponível neste processo. ${coreConfig.coreID.coreDisplayName} requer um aplicativo ARM de 32 bits. Sua escolha foi preservada."
                     } else "Este núcleo está indisponível na arquitetura deste processo. Sua escolha foi preservada."
                     else -> null
                 }

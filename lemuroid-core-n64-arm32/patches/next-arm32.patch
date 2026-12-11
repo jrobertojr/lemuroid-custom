@@ -1,0 +1,344 @@
+diff --git a/custom/GLideN64/mupenplus/CommonAPIImpl_mupenplus.cpp b/custom/GLideN64/mupenplus/CommonAPIImpl_mupenplus.cpp
+index 8e3d81e..3dfb9d1 100644
+--- a/custom/GLideN64/mupenplus/CommonAPIImpl_mupenplus.cpp
++++ b/custom/GLideN64/mupenplus/CommonAPIImpl_mupenplus.cpp
+@@ -66,7 +66,7 @@ void getRetroArchDir(wchar_t * _strPath)
+ 	std::string str(systemDir);
+ 	if (str.back() != '/' && str.back() != '\\')
+ 		str += "/";
+-	str += "Mupen64plus/";
++	str += "n64_arm32_experimental/";
+ 	_getWSPath(str.c_str(), _strPath);
+ }
+ void PluginAPI::GetUserDataPath(wchar_t * _strPath)
+diff --git a/custom/mupen64plus-core/api/config.c b/custom/mupen64plus-core/api/config.c
+index 63a79c1..5634bdd 100644
+--- a/custom/mupen64plus-core/api/config.c
++++ b/custom/mupen64plus-core/api/config.c
+@@ -1294,7 +1294,7 @@ EXPORT const char * CALL ConfigGetSharedDataFilepath(const char *filename)
+   strncpy(systemDir, sys_systemDir, 2048);
+   if (systemDir[(strlen(systemDir)-1)] != '/' && systemDir[(strlen(systemDir)-1)] != '\\')
+      strcat(systemDir, "/");
+-  strcat(systemDir, "Mupen64plus/");
++  strcat(systemDir, "n64_arm32_experimental/");
+   strcat(systemDir, filename);
+   return systemDir;
+ }
+diff --git a/libretro/jni/Android.mk b/libretro/jni/Android.mk
+index 55b847a..31938b5 100644
+--- a/libretro/jni/Android.mk
++++ b/libretro/jni/Android.mk
+@@ -32,15 +32,15 @@ ifeq ($(TARGET_ARCH_ABI),armeabi-v7a)
+   WITH_DYNAREC := arm
+   HAVE_NEON := 1
+   LLE = 1
+-  HAVE_PARALLEL_RSP = 1
+-  HAVE_PARALLEL_RDP = 1
+-  HAVE_THR_AL = 1
++  HAVE_PARALLEL_RSP = 0
++  HAVE_PARALLEL_RDP = 0
++  HAVE_THR_AL = 0
+ else ifeq ($(TARGET_ARCH_ABI),arm64-v8a)
+   WITH_DYNAREC := aarch64
+   LLE = 1
+-  HAVE_PARALLEL_RSP = 1
+-  HAVE_PARALLEL_RDP = 1
+-  HAVE_THR_AL = 1
++  HAVE_PARALLEL_RSP = 0
++  HAVE_PARALLEL_RDP = 0
++  HAVE_THR_AL = 0
+ else ifeq ($(TARGET_ARCH_ABI),x86)
+   WITH_DYNAREC := x86
+   COREASMFLAGS := -f elf -d ELF_TYPE -DPIC
+@@ -57,6 +57,7 @@ else
+ endif
+ 
+ include $(ROOT_DIR)/Makefile.common
++SOURCES_C += $(LIBRETRO_DIR)/n64_arm32_diagnostics.c
+ 
+ AWK_DEST_DIR    := $(NDK_APP_OUT)/local/$(TARGET_ARCH_ABI)/asm_defines
+ ASM_DEFINES_NASM := $(AWK_DEST_DIR)/asm_defines_nasm.h
+@@ -80,12 +81,12 @@ endif
+ include $(CLEAR_VARS)
+ 
+ include $(CLEAR_VARS)
+-LOCAL_MODULE           := retro
++LOCAL_MODULE           := n64_arm32_experimental_libretro_android
+ LOCAL_SRC_FILES        := $(SOURCES_CXX) $(SOURCES_C) $(SOURCES_ASM) $(SOURCES_NASM)
+ LOCAL_C_INCLUDES       := $(AWK_DEST_DIR)
+ LOCAL_ASMFLAGS         := $(COREASMFLAGS) -I$(AWK_DEST_DIR)/
+-LOCAL_CPPFLAGS         := -std=gnu++11 $(CXXFLAGS) $(COREFLAGS)
+-LOCAL_CFLAGS           := $(CFLAGS) $(COREFLAGS)
++LOCAL_CPPFLAGS         := -std=gnu++11 -O2 $(CXXFLAGS) $(COREFLAGS)
++LOCAL_CFLAGS           := -O2 -fcommon $(CFLAGS) $(COREFLAGS)
+ LOCAL_LDFLAGS          := -Wl,-version-script=$(LIBRETRO_DIR)/link.T
+ LOCAL_LDLIBS           := -llog -lEGL $(GLLIB) $(CORELDLIBS)
+ LOCAL_STATIC_LIBRARIES := 
+@@ -99,11 +100,8 @@ include $(BUILD_SHARED_LIBRARY)
+ # Use the core's NDK-compiled object so offsets match its ABI and flags.
+ ASM_DEFINES_OBJ := $(LOCAL_OBJS_DIR)/$(call get-object-name,$(CORE_DIR)/src/asm_defines/asm_defines.c)
+ 
+-$(ASM_DEFINES_NASM): $(ASM_DEFINES_OBJ) $(CORE_DIR)/tools/gen_asm_defines.awk
+-	@mkdir -p $(dir $@)
+-	$(STRINGS) "$<" | $(TR) -d '\r' | $(AWK) \
+-		-v dest_dir="$(dir $@)" \
+-		-f $(CORE_DIR)/tools/gen_asm_defines.awk
++$(ASM_DEFINES_NASM): $(ASM_DEFINES_OBJ) $(LOCAL_PATH)/generate_asm_defines.py
++	python "$(LOCAL_PATH)/generate_asm_defines.py" "$<" "$(AWK_DEST_DIR)"
+ 
+ $(ASM_DEFINES_GAS): $(ASM_DEFINES_NASM)
+ 
+diff --git a/libretro/jni/Application.mk b/libretro/jni/Application.mk
+index fab8ab1..edd1241 100644
+--- a/libretro/jni/Application.mk
++++ b/libretro/jni/Application.mk
+@@ -1,4 +1,4 @@
+-APP_ABI := armeabi-v7a arm64-v8a x86 x86_64
++APP_ABI := armeabi-v7a
+ APP_STL := c++_static
+-APP_PLATFORM := android-21
++APP_PLATFORM := android-23
+ APP_SHORT_COMMANDS := true
+diff --git a/libretro/jni/generate_asm_defines.py b/libretro/jni/generate_asm_defines.py
+new file mode 100644
+index 0000000..c75e4f6
+--- /dev/null
++++ b/libretro/jni/generate_asm_defines.py
+@@ -0,0 +1,10 @@
++"""Extract target-layout constants from the actual NDK-built object, no host ABI assumption."""
++from pathlib import Path
++import re
++import sys
++obj=Path(sys.argv[1]).read_bytes()
++out=Path(sys.argv[2]); out.mkdir(parents=True,exist_ok=True)
++rows=re.findall(rb'@ASM_DEFINE (offsetof_struct_[a-zA-Z_0-9]+) (0x[0-9a-fA-F]+)', obj)
++if not rows: raise SystemExit('No target ASM_DEFINE records in object')
++for name, prefix in [('asm_defines_nasm.h','%define'),('asm_defines_gas.h','#define')]:
++ (out/name).write_text(''.join(f'{prefix} {key.decode()} ({value.decode()})\n' for key,value in rows))
+diff --git a/libretro/libretro.c b/libretro/libretro.c
+index 4a9f129..e010723 100644
+--- a/libretro/libretro.c
++++ b/libretro/libretro.c
+@@ -29,6 +29,7 @@
+ 
+ #include "GLideN64_libretro.h"
+ #include "mupen64plus-next_common.h"
++#include "n64_arm32_diagnostics.h"
+ 
+ #include <libco.h>
+ 
+@@ -653,8 +654,8 @@ void retro_set_environment(retro_environment_t cb)
+ 
+ void retro_get_system_info(struct retro_system_info *info)
+ {
+-    info->library_name = "Mupen64Plus-Next";
+-    info->library_version = "3.0" FLAVOUR_VERSION GIT_VERSION;
++    info->library_name = "N64 ARM32 Experimental (Next)";
++    info->library_version = "8623e49-lemuroid-arm32.1";
+     info->valid_extensions = "n64|v64|z64|bin|u1";
+     info->need_fullpath = false;
+     info->block_extract = false;
+@@ -699,7 +700,7 @@ void retro_init(void)
+     strncpy(pathname, sys_pathname, PATH_SIZE);
+     if (pathname[(strlen(pathname)-1)] != '/' && pathname[(strlen(pathname)-1)] != '\\')
+         strcat(pathname, "/");
+-    strcat(pathname, "Mupen64plus/");
++    strcat(pathname, "n64_arm32_experimental/");
+     mbstowcs(w_pathname, pathname, PATH_SIZE);
+     if (!osal_path_existsW(w_pathname) || !osal_is_directory(w_pathname))
+         osal_mkdirp(w_pathname);
+@@ -1951,6 +1952,10 @@ bool retro_load_game(const struct retro_game_info *game)
+     format_saved_memory();
+ 
+     update_variables(true);
++    if (EnableThreadedRenderer) {
++       if (log_cb) log_cb(RETRO_LOG_ERROR, "N64 ARM32: threaded renderer is unsupported in this candidate. Select False.\n");
++       return false;
++    }
+ 
+     if(current_rdp_type == RDP_PLUGIN_GLIDEN64 && EnableThreadedRenderer)
+     {
+@@ -2044,6 +2049,8 @@ void retro_unload_game(void)
+ 
+ void retro_run (void)
+ {
++    const uint64_t diagnostic_begin = n64_arm32_diagnostics_enabled ? n64_arm32_now() : 0;
++    if (n64_arm32_diagnostics_enabled) n64_arm32_counters[4]++;
+     libretro_swap_buffer = false;
+     static bool updated = false;
+ 
+@@ -2098,6 +2105,7 @@ void retro_run (void)
+         // screen_pitch will be 0 for GLN
+         video_cb(NULL, retro_screen_width, retro_screen_height, screen_pitch);
+     }
++    if (n64_arm32_diagnostics_enabled) n64_arm32_counters[5] += n64_arm32_now() - diagnostic_begin;
+ }
+ 
+ void retro_reset (void)
+diff --git a/libretro/libretro_core_options.h b/libretro/libretro_core_options.h
+index fb39aa9..3277c1c 100644
+--- a/libretro/libretro_core_options.h
++++ b/libretro/libretro_core_options.h
+@@ -178,11 +178,10 @@ struct retro_core_option_v2_definition option_defs_us[] = {
+         CORE_NAME "-ThreadedRenderer",
+         "Threaded Renderer",
+         NULL,
+-        "(GLN64) Use the Threaded Renderer, improves performance but increases input lag.",
+-        "Use the Threaded Renderer, improves performance but increases input lag.",
++        "(GLN64) Dedicated ARM32 candidate supports the single-context renderer only.",
++        "Single-context renderer; threaded mode not validated in this candidate.",
+         "gliden64",
+         {
+-            {"True", "Enabled"},
+             {"False", "Disabled"},
+             { NULL, NULL },
+         },
+@@ -1776,6 +1775,9 @@ static INLINE void libretro_set_core_options(retro_environment_t environ_cb,
+    if (!environ_cb(RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION, &version))
+       version = 0;
+ 
++   /* LibretroDroid 0.14 consumes v0 variables; retain default-first conversion. */
++   version = 0;
++
+    if (version >= 2)
+    {
+ #ifndef HAVE_NO_LANGEXTRA
+diff --git a/libretro/n64_arm32_diagnostics.c b/libretro/n64_arm32_diagnostics.c
+new file mode 100644
+index 0000000..82e33bb
+--- /dev/null
++++ b/libretro/n64_arm32_diagnostics.c
+@@ -0,0 +1,26 @@
++#include "libretro.h"
++#include "n64_arm32_diagnostics.h"
++#include <string.h>
++#include <time.h>
++int n64_arm32_diagnostics_enabled;
++uint64_t n64_arm32_counters[10];
++uint32_t n64_arm32_executed_entries;
++uint64_t n64_arm32_now(void) {
++ struct timespec ts;
++ clock_gettime(CLOCK_MONOTONIC, &ts);
++ return (uint64_t)ts.tv_sec * 1000000000ULL + ts.tv_nsec;
++}
++/* Call on the emulation thread only, between retro_run calls. No concurrent reader. */
++RETRO_API bool retro_n64_arm32_get_diagnostics(uint64_t *out, size_t count) {
++ if (!out || count < 10) return false;
++ memcpy(out, n64_arm32_counters, sizeof(n64_arm32_counters));
++ out[0] = n64_arm32_executed_entries; /* modulo 2^32; use modular deltas */
++ return true;
++}
++RETRO_API void retro_n64_arm32_reset_diagnostics(void) {
++ memset(n64_arm32_counters, 0, sizeof(n64_arm32_counters));
++ n64_arm32_executed_entries = 0;
++}
++
++/* Set before retro_load_game; changing this does not rewrite cached code. */
++RETRO_API void retro_n64_arm32_set_diagnostics_enabled(bool enabled) { n64_arm32_diagnostics_enabled = enabled; }
+diff --git a/libretro/n64_arm32_diagnostics.h b/libretro/n64_arm32_diagnostics.h
+new file mode 100644
+index 0000000..e815090
+--- /dev/null
++++ b/libretro/n64_arm32_diagnostics.h
+@@ -0,0 +1,9 @@
++#ifndef N64_ARM32_DIAGNOSTICS_H
++#define N64_ARM32_DIAGNOSTICS_H
++#include <stdint.h>
++#include <stddef.h>
++extern int n64_arm32_diagnostics_enabled;
++extern uint64_t n64_arm32_counters[10];
++extern uint32_t n64_arm32_executed_entries;
++uint64_t n64_arm32_now(void);
++#endif
+diff --git a/mupen64plus-core/src/device/r4300/cached_interp.c b/mupen64plus-core/src/device/r4300/cached_interp.c
+index b46d99a..fa01a4e 100644
+--- a/mupen64plus-core/src/device/r4300/cached_interp.c
++++ b/mupen64plus-core/src/device/r4300/cached_interp.c
+@@ -1,3 +1,4 @@
++#include "n64_arm32_diagnostics.h"
+ /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
+  *   Mupen64plus - cached_interp.c                                         *
+  *   Mupen64Plus homepage: https://mupen64plus.org/                        *
+@@ -50,7 +51,7 @@
+ #define UPDATE_DEBUGGER() do { } while(0)
+ #endif
+ 
+-#define DECLARE_R4300 struct r4300_core* r4300 = &g_dev.r4300;
++#define DECLARE_R4300 struct r4300_core* r4300 = &g_dev.r4300; if (n64_arm32_diagnostics_enabled && r4300->emumode == EMUMODE_DYNAREC) n64_arm32_counters[3]++;
+ #define PCADDR *r4300_pc(r4300)
+ #ifdef NEW_DYNAREC
+ #define ADD_TO_PC(x) \
+diff --git a/mupen64plus-core/src/device/r4300/new_dynarec/new_dynarec.c b/mupen64plus-core/src/device/r4300/new_dynarec/new_dynarec.c
+index 1e8f261..eb44220 100644
+--- a/mupen64plus-core/src/device/r4300/new_dynarec/new_dynarec.c
++++ b/mupen64plus-core/src/device/r4300/new_dynarec/new_dynarec.c
+@@ -41,6 +41,7 @@
+ #endif
+ 
+ #include "new_dynarec.h"
++#include "n64_arm32_diagnostics.h"
+ #include "api/m64p_types.h"
+ #include "api/callbacks.h"
+ #include "main/main.h"
+@@ -2882,6 +2883,7 @@ static void invalidate_page(u_int page)
+ 
+ void invalidate_block(u_int block)
+ {
++  if (n64_arm32_diagnostics_enabled) n64_arm32_counters[2]++;
+   u_int page;
+   page=block^0x80000;
+   if(block<0x100000&&page>262143&&g_dev.r4300.cp0.tlb.LUT_r[block]) page=(g_dev.r4300.cp0.tlb.LUT_r[block]^0x80000000)>>12;
+@@ -8855,6 +8857,7 @@ void new_dynarec_cleanup(void)
+ 
+ int new_recompile_block(int addr)
+ {
++  if (n64_arm32_diagnostics_enabled) n64_arm32_counters[1]++;
+ #if defined(RECOMPILER_DEBUG) && !defined(RECOMP_DBG)
+   recomp_dbg_block(addr);
+ #endif
+@@ -11634,6 +11637,19 @@ int new_recompile_block(int addr)
+       }
+       // branch target entry point
+       instr_addr[i]=(uintptr_t)out;
++#if defined(__arm__)
++      /* Count actual emitted-code entries, including internal branch targets.
++       * PUSH/POP preserve r0/r1, MOVW/MOVT/LDR/ADD(no S)/STR preserve flags.
++       * No call, VFP register or stack-alignment dependency is introduced. */
++      if (n64_arm32_diagnostics_enabled && (i == 0 || bt[i])) {
++        output_w32(0xe92d0003); /* push {r0,r1} */
++        emit_movimm((uintptr_t)&n64_arm32_executed_entries, 0);
++        output_w32(0xe5901000); /* ldr r1,[r0] */
++        output_w32(0xe2811001); /* add r1,r1,#1 (flags unchanged) */
++        output_w32(0xe5801000); /* str r1,[r0] */
++        output_w32(0xe8bd0003); /* pop {r0,r1} */
++      }
++#endif
+       assem_debug("<->");
+       // load regs
+       if(regs[i].regmap_entry[HOST_CCREG]==CCREG&&regs[i].regmap[HOST_CCREG]!=CCREG)
+diff --git a/mupen64plus-core/src/device/rcp/rsp/rsp_core.c b/mupen64plus-core/src/device/rcp/rsp/rsp_core.c
+index 99767bc..a87c5a7 100644
+--- a/mupen64plus-core/src/device/rcp/rsp/rsp_core.c
++++ b/mupen64plus-core/src/device/rcp/rsp/rsp_core.c
+@@ -1,3 +1,4 @@
++#include "n64_arm32_diagnostics.h"
+ /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
+  *   Mupen64plus - rsp_core.c                                              *
+  *   Mupen64Plus homepage: https://mupen64plus.org/                        *
+@@ -325,6 +326,8 @@ void write_rsp_regs2(void* opaque, uint32_t address, uint32_t value, uint32_t ma
+ 
+ void do_SP_Task(struct rsp_core* sp)
+ {
++    const uint64_t diagnostic_begin = n64_arm32_diagnostics_enabled ? n64_arm32_now() : 0;
++    if (n64_arm32_diagnostics_enabled) n64_arm32_counters[6]++;
+     uint32_t save_pc = sp->regs2[SP_PC_REG] & ~0xfff;
+ 
+     uint32_t sp_delay_time;
+@@ -383,6 +386,7 @@ void do_SP_Task(struct rsp_core* sp)
+         sp_delay_time = 0;
+     }
+ 
++    if (n64_arm32_diagnostics_enabled) n64_arm32_counters[7] += n64_arm32_now() - diagnostic_begin;
+     sp->rsp_task_locked = 0;
+     sp->mi->r4300->cp0.interrupt_unsafe_state &= ~INTR_UNSAFE_RSP;
+     if ((sp->regs[SP_STATUS_REG] & (SP_STATUS_HALT | SP_STATUS_BROKE)) == 0)

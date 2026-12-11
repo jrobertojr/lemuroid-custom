@@ -1,0 +1,450 @@
+C:\Temp\lemuroid-n64-test-isolated\lemuroid-app\src\main\AndroidManifest.xml:21: Warning: READ_EXTERNAL_STORAGE is deprecated (and is not granted) when targeting Android 13+. If you need to query or interact with MediaStore or media files on the shared storage, you should instead use one or more new storage permissions: READ_MEDIA_IMAGES, READ_MEDIA_VIDEO or READ_MEDIA_AUDIO. [ScopedStorage]
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+                                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+   Explanation for issues of type "ScopedStorage":
+   Scoped storage is enforced on Android 10+ (or Android 11+ if using
+   requestLegacyExternalStorage). In particular, WRITE_EXTERNAL_STORAGE will
+   no longer provide write access to all files; it will provide the equivalent
+   of READ_EXTERNAL_STORAGE instead.
+
+   As of Android 13, if you need to query or interact with MediaStore or media
+   files on the shared storage, you should be using instead one or more new
+   storage permissions:
+   * android.permission.READ_MEDIA_IMAGES
+   * android.permission.READ_MEDIA_VIDEO
+   * android.permission.READ_MEDIA_AUDIO
+
+   and then add maxSdkVersion="33" to the older permission. See the developer
+   guide for how to do this:
+   https://developer.android.com/about/versions/13/behavior-changes-13#granula
+   r-media-permissions
+
+   The MANAGE_EXTERNAL_STORAGE permission can be used to manage all files, but
+   it is rarely necessary and most apps on Google Play are not allowed to use
+   it. Most apps should instead migrate to use scoped storage. To modify or
+   delete files, apps should request write access from the user as described
+   at https://goo.gle/android-mediastore-createwriterequest.
+
+   To learn more, read these resources: Play policy:
+   https://goo.gle/policy-storage-help Allowable use cases:
+   https://goo.gle/policy-storage-usecases
+
+   https://goo.gle/android-storage-usecases
+
+C:\Temp\lemuroid-n64-test-isolated\lemuroid-app\src\main\java\com\swordfish\lemuroid\app\shared\hub\HubConfigManager.kt:417: Warning: Consider using apply() instead; commit writes its data to persistent storage immediately, whereas apply will handle it in the background [ApplySharedPref]
+            .commit()
+             ~~~~~~~~
+C:\Temp\lemuroid-n64-test-isolated\lemuroid-app\src\main\java\com\swordfish\lemuroid\app\shared\hub\HubConfigManager.kt:769: Warning: Consider using apply() instead; commit writes its data to persistent storage immediately, whereas apply will handle it in the background [ApplySharedPref]
+        prefs.edit().putString(PREF_KEY_MP_SERVER, preset.id).commit()
+                                                              ~~~~~~~~
+C:\Temp\lemuroid-n64-test-isolated\lemuroid-app\src\main\java\com\swordfish\lemuroid\app\shared\hub\HubConfigManager.kt:774: Warning: Consider using apply() instead; commit writes its data to persistent storage immediately, whereas apply will handle it in the background [ApplySharedPref]
+        prefs.edit().putString(PREF_KEY_MP_SERVER, MultiplayerServerPreset.DEFAULT.id).commit()
+                                                                                       ~~~~~~~~
+C:\Temp\lemuroid-n64-test-isolated\lemuroid-app\src\main\java\com\swordfish\lemuroid\app\shared\hub\HubConfigManager.kt:956: Warning: Consider using apply() instead; commit writes its data to persistent storage immediately, whereas apply will handle it in the background [ApplySharedPref]
+            .commit()
+             ~~~~~~~~
+C:\Temp\lemuroid-n64-test-isolated\lemuroid-app\src\main\java\com\swordfish\lemuroid\app\shared\hub\HubConfigManager.kt:971: Warning: Consider using apply() instead; commit writes its data to persistent storage immediately, whereas apply will handle it in the background [ApplySharedPref]
+            .commit()
+             ~~~~~~~~
+C:\Temp\lemuroid-n64-test-isolated\lemuroid-app\src\main\java\com\swordfish\lemuroid\app\shared\hub\HubConfigManager.kt:994: Warning: Consider using apply() instead; commit writes its data to persistent storage immediately, whereas apply will handle it in the background [ApplySharedPref]
+            .commit()
+             ~~~~~~~~
+C:\Temp\lemuroid-n64-test-isolated\lemuroid-app\src\main\java\com\swordfish\lemuroid\app\shared\hub\HubConfigManager.kt:1019: Warning: Consider using apply() instead; commit writes its data to persistent storage immediately, whereas apply will handle it in the background [ApplySharedPref]
+            .commit()
+             ~~~~~~~~
+C:\Temp\lemuroid-n64-test-isolated\lemuroid-app\src\main\java\com\swordfish\lemuroid\app\shared\hub\HubConfigManager.kt:1034: Warning: Consider using apply() instead; commit writes its data to persistent storage immediately, whereas apply will handle it in the background [ApplySharedPref]
+            .commit()
+             ~~~~~~~~
+C:\Temp\lemuroid-n64-test-isolated\lemuroid-app\src\main\java\com\swordfish\lemuroid\app\shared\settings\SettingsInteractor.kt:47: Warning: Consider using apply() instead; commit writes its data to persistent storage immediately, whereas apply will handle it in the background [ApplySharedPref]
+        SharedPreferencesHelper.getLegacySharedPreferences(context).edit().clear().commit()
+                                                                                   ~~~~~~~~
+C:\Temp\lemuroid-n64-test-isolated\lemuroid-app\src\main\java\com\swordfish\lemuroid\app\shared\settings\SettingsInteractor.kt:50: Warning: Consider using apply() instead; commit writes its data to persistent storage immediately, whereas apply will handle it in the background [ApplySharedPref]
+            .commit()
+             ~~~~~~~~
+
+   Explanation for issues of type "ApplySharedPref":
+   Consider using apply() instead of commit on shared preferences. Whereas
+   commit blocks and writes its data to persistent storage immediately, apply
+   will handle it in the background.
+
+C:\Temp\lemuroid-n64-test-isolated\lemuroid-app\src\main\java\com\swordfish\lemuroid\app\mobile\feature\game\GameService.kt:58: Warning: Field requires API level 29 (current min is 23): android.content.pm.ServiceInfo#FOREGROUND_SERVICE_TYPE_DATA_SYNC [InlinedApi]
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+   Explanation for issues of type "InlinedApi":
+   This check scans through all the Android API field references in the
+   application and flags certain constants, such as static final integers and
+   Strings, which were introduced in later versions. These will actually be
+   copied into the class files rather than being referenced, which means that
+   the value is available even when running on older devices. In some cases
+   that's fine, and in other cases it can result in a runtime crash or
+   incorrect behavior. It depends on the context, so consider the code
+   carefully and decide whether it's safe and can be suppressed or whether the
+   code needs to be guarded.
+
+   If you really want to use this API and don't need to support older devices
+   just set the minSdkVersion in your build.gradle or AndroidManifest.xml
+   files.
+
+   If your code is deliberately accessing newer APIs, and you have ensured
+   (e.g. with conditional execution) that this code will only ever be called
+   on a supported platform, then you can annotate your class or method with
+   the @TargetApi annotation specifying the local minimum SDK to apply, such
+   as @TargetApi(11), such that this check considers 11 rather than your
+   manifest file's minimum SDK as the required API level.
+
+C:\Temp\lemuroid-n64-test-isolated\lemuroid-app\src\main\java\com\swordfish\lemuroid\app\tv\folderpicker\TVFolderPickerFolderFragment.kt:26: Warning: Do not use @NonNull in Kotlin; the nullability is already implied by the Kotlin type GuidanceStylist.Guidance not ending with ? [KotlinNullnessAnnotation]
+    @NonNull
+    ~~~~~~~~
+C:\Temp\lemuroid-n64-test-isolated\lemuroid-app\src\main\java\com\swordfish\lemuroid\app\tv\folderpicker\TVFolderPickerStorageFragment.kt:13: Warning: Do not use @NonNull in Kotlin; the nullability is already implied by the Kotlin type GuidanceStylist.Guidance not ending with ? [KotlinNullnessAnnotation]
+    @NonNull
+    ~~~~~~~~
+C:\Temp\lemuroid-n64-test-isolated\lemuroid-app\src\main\java\com\swordfish\lemuroid\app\tv\input\TVGamePadBindingFragment.kt:11: Warning: Do not use @NonNull in Kotlin; the nullability is already implied by the Kotlin type GuidanceStylist.Guidance not ending with ? [KotlinNullnessAnnotation]
+    @NonNull
+    ~~~~~~~~
+C:\Temp\lemuroid-n64-test-isolated\lemuroid-app\src\main\java\com\swordfish\lemuroid\app\tv\settings\TVGamePadBindingFragment.kt:14: Warning: Do not use @NonNull in Kotlin; the nullability is already implied by the Kotlin type GuidanceStylist.Guidance not ending with ? [KotlinNullnessAnnotation]
+    @NonNull
+    ~~~~~~~~
+
+   Explanation for issues of type "KotlinNullnessAnnotation":
+   In Kotlin, nullness is part of the type system; s: String is never null and
+   s: String? is sometimes null, whether or not you add in additional
+   annotations stating @NonNull or @Nullable. These are likely copy/paste
+   mistakes, and are misleading.
+
+C:\Temp\lemuroid-n64-test-isolated\lemuroid-app\src\main\AndroidManifest.xml:51: Warning: Attribute networkSecurityConfig is only used in API level 24 and higher (current min is 23) [UnusedAttribute]
+        android:networkSecurityConfig="@xml/network_security_config"
+        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+   Explanation for issues of type "UnusedAttribute":
+   This check finds attributes set in XML files that were introduced in a
+   version newer than the oldest version targeted by your application (with
+   the minSdkVersion attribute).
+
+   This is not an error; the application will simply ignore the attribute.
+   However, if the attribute is important to the appearance or functionality
+   of your application, you should consider finding an alternative way to
+   achieve the same result with only available attributes, and then you can
+   optionally create a copy of the layout in a layout-vNN folder which will be
+   used on API NN or higher where you can take advantage of the newer
+   attribute.
+
+   Note: This check does not only apply to attributes. For example, some tags
+   can be unused too, such as the new <tag> element in layouts introduced in
+   API 21.
+
+C:\Temp\lemuroid-n64-test-isolated\lemuroid-app\src\main\res\layout\activity_empty_navigation.xml:21: Warning: Replace the <fragment> tag with FragmentContainerView. [FragmentTagUsage from androidx.fragment]
+    <fragment
+     ~~~~~~~~
+C:\Temp\lemuroid-n64-test-isolated\lemuroid-app\src\main\res\layout\activity_empty_navigation_overlay.xml:23: Warning: Replace the <fragment> tag with FragmentContainerView. [FragmentTagUsage from androidx.fragment]
+    <fragment
+     ~~~~~~~~
+
+   Explanation for issues of type "FragmentTagUsage":
+   FragmentContainerView replaces the <fragment> tag as the preferred         
+          way of adding fragments via XML. Unlike the <fragment> tag,
+   FragmentContainerView                 uses a normal FragmentTransaction
+   under the hood to add the initial fragment,                 allowing
+   further FragmentTransaction operations on the FragmentContainerView        
+           and providing a consistent timing for lifecycle events.
+
+   https://developer.android.com/reference/androidx/fragment/app/FragmentContainerView.html
+
+   Vendor: Android Open Source Project
+   Identifier: androidx.fragment
+   Feedback: https://issuetracker.google.com/issues/new?component=460964
+
+C:\Pessoal\0 - DESENVOLVIMENTO\2 - PROJETOS\0 - SISTEMAS\17 - Lemuroid\lemuroid-app\src\main\AndroidManifest.xml:26: Warning: Requiring Wifi permissions limits app availability on TVs that support only Ethernet [LeanbackUsesWifi]
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+   Explanation for issues of type "LeanbackUsesWifi":
+   WiFi is not required for Android TV and many devices connect to the
+   internet via alternative methods e.g. Ethernet.
+
+   If your app is not focused specifically on WiFi functionality and only
+   wishes to connect to the internet, please modify your Manifest to contain:
+   <uses-feature android:name="android.hardware.wifi" android:required="false"
+   />
+
+   Un-metered or non-roaming connections can be detected in software using
+   NetworkCapabilities#NET_CAPABILITY_NOT_METERED and
+   NetworkCapabilities#NET_CAPABILITY_NOT_ROAMING.
+
+C:\Temp\lemuroid-n64-test-isolated\lemuroid-app\build.gradle.kts:235: Warning: A newer version of org.jetbrains.kotlinx:kotlinx-coroutines-test than 1.6.4 is available: 1.8.0 [GradleDependency]
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.6.4")
+                       ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+   Explanation for issues of type "GradleDependency":
+   This detector looks for usages of libraries where the version you are using
+   is not the current stable release. Using older versions is fine, and there
+   are cases where you deliberately want to stick with an older version.
+   However, you may simply not be aware that a more recent version is
+   available, and that is what this lint check helps find.
+
+C:\Temp\lemuroid-n64-test-isolated\lemuroid-app\src\main\java\com\swordfish\lemuroid\app\mobile\shared\compose\ui\Game3DObject.kt:82: Warning: Modifier parameter should be the first optional parameter [ModifierParameter from androidx.compose.ui]
+    modifier: Modifier = Modifier,
+    ~~~~~~~~
+C:\Temp\lemuroid-n64-test-isolated\lemuroid-app\src\main\java\com\swordfish\lemuroid\app\shared\hub\HubDashboardChrome.kt:32: Warning: Modifier parameter should be the first optional parameter [ModifierParameter from androidx.compose.ui]
+    modifier: Modifier = Modifier,
+    ~~~~~~~~
+C:\Temp\lemuroid-n64-test-isolated\lemuroid-app\src\main\java\com\swordfish\lemuroid\app\shared\hub\InitialHubScreen.kt:151: Warning: Modifier parameter should be the first optional parameter [ModifierParameter from androidx.compose.ui]
+    modifier: Modifier = Modifier,
+    ~~~~~~~~
+C:\Temp\lemuroid-n64-test-isolated\lemuroid-app\src\main\java\com\swordfish\lemuroid\app\shared\hub\MultiplayerHubScreen.kt:188: Warning: Modifier parameter should be the first optional parameter [ModifierParameter from androidx.compose.ui]
+    modifier: Modifier = Modifier,
+    ~~~~~~~~
+C:\Temp\lemuroid-n64-test-isolated\lemuroid-app\src\main\java\com\swordfish\lemuroid\app\mobile\shared\compose\ui\ThemedGameItem.kt:96: Warning: Modifier parameter should be the first optional parameter [ModifierParameter from androidx.compose.ui]
+    modifier: Modifier = Modifier,
+    ~~~~~~~~
+
+   Explanation for issues of type "ModifierParameter":
+   The first (or only) Modifier parameter in a Composable function should
+   follow the following rules:
+   - Be named modifier
+   - Have a type of Modifier
+   - Either have no default value, or have a default value of Modifier
+   - If optional, be the first optional parameter in the parameter list
+
+   Vendor: Jetpack Compose
+   Identifier: androidx.compose.ui
+   Feedback: https://issuetracker.google.com/issues/new?component=612128
+
+C:\Temp\lemuroid-n64-test-isolated\lemuroid-app\src\main\java\com\swordfish\lemuroid\app\tv\channel\ChannelHandler.kt:80: Warning: Use AppCompatResources.getDrawable() [UseCompatLoadingForDrawables from androidx.appcompat]
+        val drawable = context.getDrawable(resourceId)
+                       ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+   Explanation for issues of type "UseCompatLoadingForDrawables":
+   Use Compat loading of drawables
+
+   Vendor: Android Open Source Project
+   Identifier: androidx.appcompat
+   Feedback: https://issuetracker.google.com/issues/new?component=460343
+
+C:\Temp\lemuroid-n64-test-isolated\lemuroid-app\src\main\java\com\swordfish\lemuroid\app\shared\hub\LanDiscoveryHelper.kt:473: Warning: This InputStream should be freed up after use with #close() [Recycle]
+            val input = context.contentResolver.openInputStream(uri) ?: return@serveStreamTcpConnection null
+                                                ~~~~~~~~~~~~~~~
+
+   Explanation for issues of type "Recycle":
+   Many resources, such as TypedArrays, VelocityTrackers, etc., should be
+   recycled (with a recycle() call) after use. This lint check looks for
+   missing recycle() calls.
+
+C:\Temp\lemuroid-n64-test-isolated\lemuroid-app\src\main\java\com\swordfish\lemuroid\app\shared\hub\LanDiscoveryHelper.kt:290: Warning: Unnecessary; SDK_INT is always >= 23 [ObsoleteSdkInt]
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+C:\Temp\lemuroid-n64-test-isolated\lemuroid-app\src\main\java\com\swordfish\lemuroid\app\shared\hub\LanDiscoveryHelper.kt:428: Warning: Unnecessary; SDK_INT is always >= 23 [ObsoleteSdkInt]
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+   Explanation for issues of type "ObsoleteSdkInt":
+   This check flags version checks that are not necessary, because the
+   minSdkVersion (or surrounding known API level) is already at least as high
+   as the version checked for.
+
+   Similarly, it also looks for resources in -vNN folders, such as values-v14
+   where the version qualifier is less than or equal to the minSdkVersion,
+   where the contents should be merged into the best folder.
+
+C:\Temp\lemuroid-n64-test-isolated\lemuroid-app\src\main\res\layout\activity_tv_main.xml:2: Warning: This <FrameLayout> can be replaced with a <merge> tag [MergeRootFrame]
+<FrameLayout
+^
+
+   Explanation for issues of type "MergeRootFrame":
+   If a <FrameLayout> is the root of a layout and does not provide background
+   or padding etc, it can often be replaced with a <merge> tag which is
+   slightly more efficient. Note that this depends on context, so make sure
+   you understand how the <merge> tag works before proceeding.
+
+   https://android-developers.googleblog.com/2009/03/android-layout-tricks-3-optimize-by.html
+
+C:\Temp\lemuroid-n64-test-isolated\lemuroid-app\src\main\java\com\swordfish\lemuroid\app\mobile\feature\main\MainActivity.kt:101: Information: Prefer mutableIntStateOf instead of mutableStateOf [AutoboxingStateCreation from androidx.compose.runtime]
+    private val folderResumeRevision = mutableStateOf(0)
+                                       ~~~~~~~~~~~~~~
+C:\Temp\lemuroid-n64-test-isolated\lemuroid-app\src\main\java\com\swordfish\lemuroid\app\tv\main\MainTVActivity.kt:119: Information: Prefer mutableIntStateOf instead of mutableStateOf [AutoboxingStateCreation from androidx.compose.runtime]
+    private val folderResumeRevision = mutableStateOf(0)
+                                       ~~~~~~~~~~~~~~
+C:\Temp\lemuroid-n64-test-isolated\lemuroid-app\src\main\java\com\swordfish\lemuroid\app\utils\settings\SafeIntPreferenceSettingValueState.kt:34: Information: Prefer mutableIntStateOf instead of mutableStateOf [AutoboxingStateCreation from androidx.compose.runtime]
+    private var _value by mutableStateOf(preferences.safeGetInt(key, defaultValue))
+                          ~~~~~~~~~~~~~~
+
+   Explanation for issues of type "AutoboxingStateCreation":
+   Calling mutableStateOf<T>() when T is either backed by a primitive type on
+   the JVM or is a value class results in a state implementation that requires
+   all state values to be boxed. This usually causes an additional allocation
+   for each state write, and adds some additional work to auto-unbox values
+   when reading the value of the state. Instead, prefer to use a specialized
+   primitive state implementation for Int, Long, Float, and Double when the
+   state does not need to track null values and does not override the default
+   SnapshotMutationPolicy. See mutableIntStateOf(), mutableLongStateOf(),
+   mutableFloatStateOf(), and mutableDoubleStateOf() for more information.
+
+   Vendor: Jetpack Compose
+   Identifier: androidx.compose.runtime
+   Feedback: https://issuetracker.google.com/issues/new?component=612128
+
+C:\Temp\lemuroid-n64-test-isolated\lemuroid-app\src\main\res\layout\activity_game.xml:34: Warning: Possible overdraw: Root element paints background #000 with a theme that also paints a background (inferred theme is @style/LemuroidMaterialTheme_Game) [Overdraw]
+    android:background="#000">
+    ~~~~~~~~~~~~~~~~~~~~~~~~~
+C:\Temp\lemuroid-n64-test-isolated\lemuroid-app\src\main\res\layout\activity_loading.xml:5: Warning: Possible overdraw: Root element paints background #0A1022 with a theme that also paints a background (inferred theme is @style/LemuroidMaterialTheme_Game) [Overdraw]
+    android:background="#0A1022">
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+   Explanation for issues of type "Overdraw":
+   If you set a background drawable on a root view, then you should use a
+   custom theme where the theme background is null. Otherwise, the theme
+   background will be painted first, only to have your custom background
+   completely cover it; this is called "overdraw".
+
+   NOTE: This detector relies on figuring out which layouts are associated
+   with which activities based on scanning the Java code, and it's currently
+   doing that using an inexact pattern matching algorithm. Therefore, it can
+   incorrectly conclude which activity the layout is associated with and then
+   wrongly complain that a background-theme is hidden.
+
+   If you want your custom background on multiple pages, then you should
+   consider making a custom theme with your custom background and just using
+   that theme instead of a root element background.
+
+   Of course it's possible that your custom drawable is translucent and you
+   want it to be mixed with the background. However, you will get better
+   performance if you pre-mix the background with your drawable and use that
+   resulting image or color as a custom theme background instead.
+
+C:\Temp\lemuroid-n64-test-isolated\lemuroid-app\src\main\java\com\swordfish\lemuroid\app\shared\metadata\CoverDiskCache.kt:452: Warning: Consider also using StorageManager#getAllocatableBytes and allocateBytes which will consider clearable cached data [UsableSpace]
+                runCatching { backend.dir.usableSpace }.getOrDefault(Long.MAX_VALUE)
+                                          ~~~~~~~~~~~
+
+   Explanation for issues of type "UsableSpace":
+   When you need to allocate disk space for large files, consider using the
+   new allocateBytes(FileDescriptor, long) API, which will automatically clear
+   cached files belonging to other apps (as needed) to meet your request.
+
+   When deciding if the device has enough disk space to hold your new data,
+   call getAllocatableBytes(UUID) instead of using getUsableSpace(), since the
+   former will consider any cached data that the system is willing to clear on
+   your behalf.
+
+   Note that these methods require API level 26. If your app is running on
+   older devices, you will probably need to use both APIs, conditionally
+   switching on Build.VERSION.SDK_INT. Lint only looks in the same compilation
+   unit to see if you are already using both APIs, so if it warns even though
+   you are already using the new API, consider moving the calls to the same
+   file or suppressing the warning.
+
+C:\Temp\lemuroid-n64-test-isolated\lemuroid-app\src\main\res\mipmap-hdpi\lemuroid_launcher.png: Warning: Launcher icons should not fill every pixel of their square region; see the design guide for details [IconLauncherShape]
+C:\Temp\lemuroid-n64-test-isolated\lemuroid-app\src\main\res\mipmap-mdpi\lemuroid_launcher.png: Warning: Launcher icons should not fill every pixel of their square region; see the design guide for details [IconLauncherShape]
+C:\Temp\lemuroid-n64-test-isolated\lemuroid-app\src\main\res\mipmap-xhdpi\lemuroid_launcher.png: Warning: Launcher icons should not fill every pixel of their square region; see the design guide for details [IconLauncherShape]
+C:\Temp\lemuroid-n64-test-isolated\lemuroid-app\src\main\res\mipmap-xxhdpi\lemuroid_launcher.png: Warning: Launcher icons should not fill every pixel of their square region; see the design guide for details [IconLauncherShape]
+C:\Temp\lemuroid-n64-test-isolated\lemuroid-app\src\main\res\mipmap-xxxhdpi\lemuroid_launcher.png: Warning: Launcher icons should not fill every pixel of their square region; see the design guide for details [IconLauncherShape]
+
+   Explanation for issues of type "IconLauncherShape":
+   According to the Android Design Guide
+   (https://d.android.com/r/studio-ui/designer/material/iconography) your
+   launcher icons should "use a distinct silhouette", a "three-dimensional,
+   front view, with a slight perspective as if viewed from above, so that
+   users perceive some depth."
+
+   The unique silhouette implies that your launcher icon should not be a
+   filled square.
+
+C:\Temp\lemuroid-n64-test-isolated\lemuroid-app\src\main\res\mipmap-anydpi-v26\lemuroid_launcher.xml:2: Warning: The application adaptive icon is missing a monochrome tag [MonochromeLauncherIcon]
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+^
+C:\Temp\lemuroid-n64-test-isolated\lemuroid-app\src\main\res\mipmap-anydpi-v26\lemuroid_launcher_round.xml:2: Warning: The application adaptive roundIcon is missing a monochrome tag [MonochromeLauncherIcon]
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+^
+
+   Explanation for issues of type "MonochromeLauncherIcon":
+   If android:roundIcon and android:icon are both in your manifest, you must
+   either remove the reference to android:roundIcon if it is not needed; or,
+   supply the monochrome icon in the drawable defined by the android:roundIcon
+   and android:icon attribute.
+
+   For example, if android:roundIcon and android:icon are both in the
+   manifest, a launcher might choose to use android:roundIcon over
+   android:icon to display the adaptive app icon. Therefore, your themed
+   application iconwill not show if your monochrome attribute is not also
+   specified in android:roundIcon.
+
+C:\Temp\lemuroid-n64-test-isolated\lemuroid-app\src\main\res\mipmap-xxxhdpi\lemuroid_launcher.png: Warning: The following unrelated icon files have identical contents: brand_portal.png, lemuroid_launcher.png [IconDuplicates]
+C:\Temp\lemuroid-n64-test-isolated\lemuroid-app\src\main\res\drawable-nodpi\loading_16bit.webp: Warning: The following unrelated icon files have identical contents: dashboard_module_play.webp, loading_16bit.webp [IconDuplicates]
+
+   Explanation for issues of type "IconDuplicates":
+   If an icon is repeated under different names, you can consolidate and just
+   use one of the icons and delete the others to make your application
+   smaller. However, duplicated icons usually are not intentional and can
+   sometimes point to icons that were accidentally overwritten or accidentally
+   not updated.
+
+C:\Temp\lemuroid-n64-test-isolated\lemuroid-app\src\main\res\layout\activity_crash.xml:14: Warning: Missing contentDescription attribute on image [ContentDescription]
+        <ImageView
+         ~~~~~~~~~
+C:\Temp\lemuroid-n64-test-isolated\lemuroid-app\src\main\res\layout\layout_game_long_press.xml:26: Warning: Missing contentDescription attribute on image [ContentDescription]
+    <ImageView
+     ~~~~~~~~~
+
+   Explanation for issues of type "ContentDescription":
+   Non-textual widgets like ImageViews and ImageButtons should use the
+   contentDescription attribute to specify a textual description of the widget
+   such that screen readers and other accessibility tools can adequately
+   describe the user interface.
+
+   Note that elements in application screens that are purely decorative and do
+   not provide any content or enable a user action should not have
+   accessibility content descriptions. In this case, set their descriptions to
+   @null. If your app's minSdkVersion is 16 or higher, you can instead set
+   these graphical elements' android:importantForAccessibility attributes to
+   no.
+
+   Note that for text fields, you should not set both the hint and the
+   contentDescription attributes since the hint will never be shown. Just set
+   the hint.
+
+   https://developer.android.com/guide/topics/ui/accessibility/apps#special-cases
+
+C:\Temp\lemuroid-n64-test-isolated\lemuroid-app\src\main\java\com\swordfish\lemuroid\app\shared\gamepreferences\SystemProfilesActivity.kt:43: Warning: Do not concatenate text displayed with setText. Use resource string with placeholders. [SetTextI18n]
+                fun refresh() { text = "${getString(system.titleResId)}: ${names[profiles.indexOf(preferences.getSystemProfileOverride(system.id))]}" }
+                                       ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+   Explanation for issues of type "SetTextI18n":
+   When calling TextView#setText
+   * Never call Number#toString() to format numbers; it will not handle
+   fraction separators and locale-specific digits properly. Consider using
+   String#format with proper format specifications (%d or %f) instead.
+   * Do not pass a string literal (e.g. "Hello") to display text. Hardcoded
+   text can not be properly translated to other languages. Consider using
+   Android resource strings instead.
+   * Do not build messages by concatenating text chunks. Such messages can not
+   be properly translated.
+
+   https://developer.android.com/guide/topics/resources/localization.html
+
+C:\Temp\lemuroid-n64-test-isolated\lemuroid-app\src\main\res\layout\activity_game.xml:57: Warning: Consider replacing android:layout_marginLeft with android:layout_marginStart="4dp" to better support right-to-left layouts [RtlHardcoded]
+        android:layout_marginLeft="4dp"
+        ~~~~~~~~~~~~~~~~~~~~~~~~~
+C:\Temp\lemuroid-n64-test-isolated\lemuroid-app\src\main\res\layout\activity_game.xml:72: Warning: Consider replacing android:layout_marginRight with android:layout_marginEnd="4dp" to better support right-to-left layouts [RtlHardcoded]
+        android:layout_marginRight="4dp"
+        ~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+   Explanation for issues of type "RtlHardcoded":
+   Using Gravity#LEFT and Gravity#RIGHT can lead to problems when a layout is
+   rendered in locales where text flows from right to left. Use Gravity#START
+   and Gravity#END instead. Similarly, in XML gravity and layout_gravity
+   attributes, use start rather than left.
+
+   For XML attributes such as paddingLeft and layout_marginLeft, use
+   paddingStart and layout_marginStart. NOTE: If your minSdkVersion is less
+   than 17, you should add both the older left/right attributes as well as the
+   new start/end attributes. On older platforms, where RTL is not supported
+   and the start/end attributes are unknown and therefore ignored, you need
+   the older left/right attributes. There is a separate lint check which
+   catches that type of error.
+
+   (Note: For Gravity#LEFT and Gravity#START, you can use these constants even
+   when targeting older platforms, because the start bitmask is a superset of
+   the left bitmask. Therefore, you can use gravity="start" rather than
+   gravity="left|start".)
+
+0 errors, 48 warnings

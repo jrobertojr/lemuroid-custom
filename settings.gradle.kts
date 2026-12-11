@@ -78,3 +78,4 @@ if (usePlayDynamicFeatures()) {
 include(":lemuroid-core-alternatives")
 include(":lemuroid-core-psx-n64")
 include(":lemuroid-core-ps1-arm32")
+include(":lemuroid-core-n64-arm32")

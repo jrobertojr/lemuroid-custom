@@ -1,0 +1,154 @@
+GL vendor=Imagination Technologies renderer=PowerVR B-Series BXM-8-256 version=OpenGL ES 3.2 build 1.15@6133110
+Set filtering mode...
+Set dithering mode...
+mupen64plus: Using full mem base
+EmuThread: M64CMD_ROM_OPEN
+mupen64plus: Goodname: ORIGINAL N64 PROBE (unknown rom)
+mupen64plus: Name: ORIGINAL N64 PROBE  
+mupen64plus: MD5: 70F57078FAF644BE0FA8B138E4BEAE29
+mupen64plus: CRC: 00000000 00000000
+mupen64plus: Imagetype: .z64 (native)
+mupen64plus: Rom size: 2097152 bytes (or 2 Mb or 16 Megabits)
+mupen64plus: ClockRate = F
+mupen64plus: Version: 1444
+mupen64plus: Manufacturer: 0
+mupen64plus: Cartridge_ID: 0
+mupen64plus: Country: USA
+mupen64plus: PC = 80000400
+mupen64plus: Save type: 0
+EmuThread: M64CMD_ROM_GET_HEADER
+context_reset.
+EmuThread: M64CMD_EXECUTE.
+mupen64plus: Game controller 0 (Standard controller) has nothing plugged in
+mupen64plus: Game controller 1 (Standard controller) has nothing plugged in
+mupen64plus: Game controller 2 (Standard controller) has nothing plugged in
+mupen64plus: Game controller 3 (Standard controller) has nothing plugged in
+mupen64plus: Unknown CIC type (00000003849ACC09)! using CIC 6102.
+mupen64plus: Using CIC type X102
+mupen64plus: Initializing 4 RDRAM modules for a total of 8 MB
+mupen64plus: Starting R4300 emulator: Dynamic Recompiler (Ari64)
+mupen64plus: Init new dynarec
+mupen64plus: ARM CPU Features:, Half, Thumb, FastMult, VFP, ESDP, NEON, VFPv3, TLS, VFPv4, IDIVa, IDIVt
+Set dithering mode...
+Set filtering mode...
+SYNTHETIC_RUN_NS p50=2637231 p95=3881769 p99=5707693 samples=120 diagnostics=unavailable
+SIGNATURE 4e363454 0000000f ffffffff 00000000 40700000 00000005 00000002 00000001 22334455 00000001
+GL vendor=Imagination Technologies renderer=PowerVR B-Series BXM-8-256 version=OpenGL ES 3.2 build 1.15@6133110
+context_reset.
+COUNTERS unavailable (uninstrumented baseline; JIT execution unproven)
+OPTION parallel-n64-64dd-hardware=disabled
+OPTION parallel-n64-OverrideSaveType=NONE
+OPTION parallel-n64-aleck64-autolevel=Normal
+OPTION parallel-n64-aleck64-coinage=1 Coin 1 Credit
+OPTION parallel-n64-aleck64-continue=disabled
+OPTION parallel-n64-aleck64-demosound=enabled
+OPTION parallel-n64-aleck64-difficulty=Normal
+OPTION parallel-n64-aleck64-extend=30,000,000
+OPTION parallel-n64-aleck64-freeplay=disabled
+OPTION parallel-n64-aleck64-joystick=2D
+OPTION parallel-n64-aleck64-kuitan=disabled
+OPTION parallel-n64-aleck64-language=English
+OPTION parallel-n64-aleck64-lives=4
+OPTION parallel-n64-aleck64-players=3
+OPTION parallel-n64-aleck64-rapid=disabled
+OPTION parallel-n64-aleck64-testmode=disabled
+OPTION parallel-n64-allow-large-roms=True
+OPTION parallel-n64-allow-unaligned-dma=True
+OPTION parallel-n64-alt-map=disabled
+OPTION parallel-n64-angrylion-deinterlace=weave
+OPTION parallel-n64-angrylion-multithread=all threads
+OPTION parallel-n64-angrylion-overscan=disabled
+OPTION parallel-n64-angrylion-sync=Low
+OPTION parallel-n64-angrylion-vioverlay=Filtered
+OPTION parallel-n64-aspectratiohint=normal
+OPTION parallel-n64-astick-deadzone=15
+OPTION parallel-n64-astick-sensitivity=100
+OPTION parallel-n64-astick-snap-angle-active=disabled
+OPTION parallel-n64-astick-snap-max-angle=15
+OPTION parallel-n64-astick-snap-min-displacement-percent=70
+OPTION parallel-n64-boot-device=Default
+OPTION parallel-n64-cpucore=dynamic_recompiler
+OPTION parallel-n64-disable_expmem=enabled
+OPTION parallel-n64-dithering=enabled
+OPTION parallel-n64-dma-timing=fixed
+OPTION parallel-n64-enhanced-hle-audio=disabled
+OPTION parallel-n64-enhanced-hle-audio-quality=32
+OPTION parallel-n64-filtering=automatic
+OPTION parallel-n64-gfxplugin=rice
+OPTION parallel-n64-gfxplugin-accuracy=rice
+OPTION parallel-n64-glide64-API=auto
+OPTION parallel-n64-glide64-shared-shader=disabled
+OPTION parallel-n64-gliden64-API=auto
+OPTION parallel-n64-gliden64-BackgroundMode=OnePiece
+OPTION parallel-n64-gliden64-BilinearMode=standard
+OPTION parallel-n64-gliden64-CorrectTexrectCoords=Off
+OPTION parallel-n64-gliden64-EnableCopyAuxToRDRAM=False
+OPTION parallel-n64-gliden64-EnableCopyColorFromRDRAM=False
+OPTION parallel-n64-gliden64-EnableCopyColorToRDRAM=Sync
+OPTION parallel-n64-gliden64-EnableCopyDepthToRDRAM=Software
+OPTION parallel-n64-gliden64-EnableFBEmulation=True
+OPTION parallel-n64-gliden64-EnableFragmentDepthWrite=False
+OPTION parallel-n64-gliden64-EnableHWLighting=False
+OPTION parallel-n64-gliden64-EnableHiResAltCRC=False
+OPTION parallel-n64-gliden64-EnableInaccurateTextureCoordinates=False
+OPTION parallel-n64-gliden64-EnableLODEmulation=True
+OPTION parallel-n64-gliden64-EnableLegacyBlending=True
+OPTION parallel-n64-gliden64-EnableN64DepthCompare=False
+OPTION parallel-n64-gliden64-EnableNativeResFactor=0
+OPTION parallel-n64-gliden64-EnableNativeResTexrects=Disabled
+OPTION parallel-n64-gliden64-EnableOverscan=Disabled
+OPTION parallel-n64-gliden64-EnableTextureCache=True
+OPTION parallel-n64-gliden64-FXAA=0
+OPTION parallel-n64-gliden64-GLideN64IniBehaviour=late
+OPTION parallel-n64-gliden64-IniBehaviour=late
+OPTION parallel-n64-gliden64-LegacySm64ToolsHacks=enabled
+OPTION parallel-n64-gliden64-OverscanBottom=0
+OPTION parallel-n64-gliden64-OverscanLeft=0
+OPTION parallel-n64-gliden64-OverscanRight=0
+OPTION parallel-n64-gliden64-OverscanTop=0
+OPTION parallel-n64-gliden64-RemoveFBBlackBars=enabled
+OPTION parallel-n64-gliden64-txCacheCompression=True
+OPTION parallel-n64-gliden64-txEnhancementMode=None
+OPTION parallel-n64-gliden64-txFilterIgnoreBG=True
+OPTION parallel-n64-gliden64-txFilterMode=None
+OPTION parallel-n64-gliden64-txHiresEnable=False
+OPTION parallel-n64-gliden64-txHiresFullAlphaChannel=True
+OPTION parallel-n64-gliden64-viewport-hack=disabled
+OPTION parallel-n64-goldeneye-tlb-hack=enabled
+OPTION parallel-n64-mouse-boost=0
+OPTION parallel-n64-mouse-left=Z
+OPTION parallel-n64-mouse-middle=None
+OPTION parallel-n64-mouse-mode=False
+OPTION parallel-n64-mouse-right=A
+OPTION parallel-n64-mouse-sensitivity-x=100
+OPTION parallel-n64-mouse-sensitivity-y=-100
+OPTION parallel-n64-mouse-wheel-down=R
+OPTION parallel-n64-mouse-wheel-up=L
+OPTION parallel-n64-pak1=none
+OPTION parallel-n64-pak2=none
+OPTION parallel-n64-pak3=none
+OPTION parallel-n64-pak4=none
+OPTION parallel-n64-parallel-rdp-dither-filter=enabled
+OPTION parallel-n64-parallel-rdp-divot-filter=enabled
+OPTION parallel-n64-parallel-rdp-downscaling=disable
+OPTION parallel-n64-parallel-rdp-gamma-dither=enabled
+OPTION parallel-n64-parallel-rdp-native-tex-rect=enabled
+OPTION parallel-n64-parallel-rdp-native-texture-lod=disabled
+OPTION parallel-n64-parallel-rdp-overscan=0
+OPTION parallel-n64-parallel-rdp-super-sampled-read-back=disabled
+OPTION parallel-n64-parallel-rdp-super-sampled-read-back-dither=enabled
+OPTION parallel-n64-parallel-rdp-synchronous=enabled
+OPTION parallel-n64-parallel-rdp-vi-aa=enabled
+OPTION parallel-n64-parallel-rdp-vi-bilinear=enabled
+OPTION parallel-n64-polyoffset-factor=-3.0
+OPTION parallel-n64-polyoffset-units=-3.0
+OPTION parallel-n64-rspplugin=hle
+OPTION parallel-n64-rtc-savestate=disabled
+OPTION parallel-n64-screensize=320x240
+OPTION parallel-n64-sdcard=disabled
+OPTION parallel-n64-send_allist_to_hle_rsp=disabled
+OPTION parallel-n64-upscaling=1x
+OPTION parallel-n64-virefresh=auto
+DELIVERY video=131 audio_frames=96610 audio_nonzero=193220 polls=132 inputs=0,0,0,0 state_bytes=16790786 save_bytes=296960
+PIXELS colored_before=0 colored_after_recreate=10 (CPU-written VI framebuffer, center sample only)
+FAIL VI pixels before/after context recreation EGL=3000 GL=0

@@ -1,0 +1,18 @@
+{
+  "command": "python lemuroid-core-n64-arm32/tools/build_core.py --work-dir C:/Temp/n64a32-repro-20261210 --build",
+  "source": "8623e490a8773fcb6c10f424cebbdb0ac44e88ea",
+  "source_fetch_and_patch_applied_from_clean_tree": true,
+  "packaged_sha256": "78660112f4e690f9f78984336e70ee2dbb70ac474f12291d17bd10359cbe968e",
+  "clean_build_sha256": "cd1ab4785768110210812c4571345fd52301b9f2f590b65cca6f0790d8bad66c",
+  "bytes": 3322292,
+  "byte_identical": false,
+  "different_bytes": 20,
+  "difference_section": ".note.gnu.build-id",
+  "difference_offsets_inclusive": [
+    508,
+    527
+  ],
+  "other_bytes_identical": true,
+  "normalized_sha256": "c6dbd6a63e7fe54ff32bfe30861f3daf750af3675e3d19aa9267cf98f39b89a9",
+  "explanation": "The stripped ELFs differ only in the 20-byte GNU build ID. Every other byte is identical, including code and data. Source/output paths differ between the clean builds; attribution to pre-strip debug-path metadata is an inference, not independently traced. The packaged artifact itself is not byte-identical."
+}

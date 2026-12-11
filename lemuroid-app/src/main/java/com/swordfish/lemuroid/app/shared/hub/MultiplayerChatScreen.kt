@@ -50,6 +50,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -138,6 +139,7 @@ fun MultiplayerChatScreen(
     onBack: () -> Unit,
     onProceedToGame: ((MultiplayerRoom) -> Unit)? = null,
 ) {
+    CompositionLocalProvider(LocalMultiplayerConsole provides isTvMode) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val focusManager = LocalFocusManager.current
@@ -182,7 +184,9 @@ fun MultiplayerChatScreen(
 
     val messages by chatClient.messages.collectAsState()
     val isConnected by chatClient.isConnected.collectAsState()
-    val statusText by chatClient.statusText.collectAsState()
+    val rawStatusText by chatClient.statusText.collectAsState()
+    val connectionUnconfirmed by chatClient.connectionUnconfirmed.collectAsState()
+    val statusText = if (connectionUnconfirmed) "Sem confirmação recente do servidor. Saia e reconecte se não houver resposta." else rawStatusText
     val onlineUsersCount by chatClient.onlineUsersCount.collectAsState()
 
     var selectedPhraseIndex by remember { mutableIntStateOf(0) }
@@ -330,6 +334,7 @@ fun MultiplayerChatScreen(
             val useConsoleLayout = isTvMode || maxWidth >= maxHeight
             val statusColor =
                 when {
+                    connectionUnconfirmed -> Color(0xFFFBBF24)
                     isConnected -> Color(0xFF34D399)
                     statusText.startsWith("Chat offline") -> Color(0xFFF87171)
                     else -> Color(0xFFFBBF24)
@@ -409,6 +414,10 @@ fun MultiplayerChatScreen(
                                 )
                             }
                         }
+                    }
+
+                    if (connectionUnconfirmed || statusText.startsWith("Chat offline")) {
+                        ModalActionButton("Reconectar", false, accent = visuals.accent, onClick = { reconnectNonce++ })
                     }
 
                     if (target.roomToJoin != null && onProceedToGame != null) {
@@ -569,7 +578,10 @@ fun MultiplayerChatScreen(
                                 ChatShortcutHint(GamepadGlyph.START, "Jogar") { launchRoomFromChat() }
                             }
                             Spacer(Modifier.weight(1f))
-                            ChatShortcutHint(GamepadGlyph.B, "Voltar") { chatClient.close(); onBack() }
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                GamepadButtonIcon(glyph = GamepadGlyph.B, size = 14.dp)
+                                Text("Voltar", color = Color.White, fontSize = 11.sp)
+                            }
                         }
                     }
                 } else {
@@ -697,6 +709,7 @@ fun MultiplayerChatScreen(
             },
             onDismiss = { showComposeModal = false },
         )
+    }
     }
 }
 
@@ -895,19 +908,7 @@ private fun ChatComposeDialog(
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Surface(
-                        color = Color(0xCC1E293B),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.chatAction(onClick = onDismiss),
-                    ) {
-                        Text(
-                            text = "CANCELAR",
-                            color = Color(0xFFCBD5E1),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                        )
-                    }
+                    ModalActionButton("CANCELAR", false, accent = visuals.accent, onClick = onDismiss)
                     Spacer(Modifier.width(10.dp))
                     Surface(
                         color = visuals.accent,
