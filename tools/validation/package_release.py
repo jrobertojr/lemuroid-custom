@@ -19,6 +19,10 @@ sdk = Path(os.environ['LOCALAPPDATA']) / 'Android/Sdk/build-tools/35.0.0'
 rows = json.loads((ROOT / 'lemuroid-core-psx-n64/manifest.json').read_text())['libraries']
 candidate_manifest = json.loads((ROOT / 'lemuroid-core-ps1-arm32/manifest.json').read_text())
 candidate = [dict(candidate_manifest['library'], abi=candidate_manifest['abi'])]
+n64_manifest_path = ROOT / 'lemuroid-core-n64-arm32/manifest.json'
+n64_manifest = json.loads(n64_manifest_path.read_text()) if n64_manifest_path.exists() else None
+if n64_manifest:
+    candidate.append(dict(n64_manifest['library'], abi=n64_manifest['abi']))
 with zipfile.ZipFile(args.apk) as archive:
     assert archive.testzip() is None, 'APK ZIP integrity failure'
     assert {n.split('/')[1] for n in archive.namelist() if n.startswith('lib/')} == {args.abi}
@@ -34,6 +38,10 @@ with zipfile.ZipFile(args.apk) as archive:
         if row['abi'] == args.abi:
             entry = 'lib/' + args.abi + '/' + Path(row['file']).name
             assert hashlib.sha256(archive.read(entry)).hexdigest() == row['sha256'], entry
+    if n64_manifest:
+        for notice in n64_manifest['licenses']:
+            entry = notice['file'].removeprefix('src/main/')
+            assert hashlib.sha256(archive.read(entry)).hexdigest() == notice['sha256'], entry
     for row in candidate:
         entry = 'lib/' + row['abi'] + '/' + Path(row['file']).name
         if row['abi'] == args.abi:
