@@ -150,7 +150,10 @@ object FrontendSoundEngine {
             FrontendTheme.ROCKSTAR,
             -> SoundProfile.HEAVY_CRISP
 
-            FrontendTheme.THREE_D -> SoundProfile.HITECH_CLEAN
+            FrontendTheme.THREE_D,
+            FrontendTheme.ZYPER_LIGHT,
+            FrontendTheme.ZYPER_DARK,
+            -> SoundProfile.HITECH_CLEAN
         }
 
     private fun playSamplesOnAudioThread(samples: ShortArray) {

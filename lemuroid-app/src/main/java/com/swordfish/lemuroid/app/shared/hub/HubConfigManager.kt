@@ -253,6 +253,19 @@ enum class MultiplayerServerPreset(
     }
 }
 
+enum class HubLayoutVariant {
+    ESSENTIAL,
+    SHELF_VERTICAL,
+    CINEMA_HERO,
+    CONSOLE_DOCK,
+    CRT_CHANNEL,
+    SYNTH_GRID,
+    VINYL_STAGE,
+    STEEL_RACK,
+    SHOWCASE_3D,
+    ZYPER_OS,
+}
+
 data class HubThemeVisuals(
     val theme: FrontendTheme,
     val displayName: String,
@@ -269,6 +282,21 @@ data class HubThemeVisuals(
     val webCardHex: String,
     val webAccentHex: String,
     val webAccent2Hex: String,
+    val isLight: Boolean = false,
+    val textPrimary: Color = Color(0xFFF8FAFC),
+    val textSecondary: Color = Color(0xFFCBD5E1),
+    val textMuted: Color = Color(0xFF94A3B8),
+    val accentContrast: Color = Color(0xFF0A0D12),
+    val surfaceBg: Color = Color(0xFF0B1120),
+    val cornerRadiusDp: Int = 18,
+    val hubLayout: HubLayoutVariant = HubLayoutVariant.ESSENTIAL,
+    val webLayoutKey: String = "essential",
+    val webTextPrimaryHex: String = "#F8FAFC",
+    val webTextSecondaryHex: String = "#CBD5E1",
+    val webTextMutedHex: String = "#94A3B8",
+    val webBorderHex: String = "rgba(255, 255, 255, 0.14)",
+    val webOverlayHex: String = "rgba(6, 9, 14, 0.84)",
+    val webAccentContrastHex: String = "#0A0D12",
 )
 
 object HubConfigManager {
@@ -793,6 +821,10 @@ object HubConfigManager {
                     webCardHex = "#1E293B",
                     webAccentHex = "#38BDF8",
                     webAccent2Hex = "#818CF8",
+                    surfaceBg = Color(0xFF0B1120),
+                    cornerRadiusDp = 18,
+                    hubLayout = HubLayoutVariant.ESSENTIAL,
+                    webLayoutKey = "essential",
                 )
             FrontendTheme.LOCADORA ->
                 HubThemeVisuals(
@@ -811,6 +843,10 @@ object HubConfigManager {
                     webCardHex = "#2F231B",
                     webAccentHex = "#FFC107",
                     webAccent2Hex = "#29B6F6",
+                    surfaceBg = Color(0xFF16100C),
+                    cornerRadiusDp = 12,
+                    hubLayout = HubLayoutVariant.SHELF_VERTICAL,
+                    webLayoutKey = "locadora",
                 )
             FrontendTheme.NETFLIX ->
                 HubThemeVisuals(
@@ -829,6 +865,12 @@ object HubConfigManager {
                     webCardHex = "#221C24",
                     webAccentHex = "#E50914",
                     webAccent2Hex = "#F59E0B",
+                    accentContrast = Color(0xFFFFFFFF),
+                    surfaceBg = Color(0xFF0D0B0E),
+                    cornerRadiusDp = 14,
+                    hubLayout = HubLayoutVariant.CINEMA_HERO,
+                    webLayoutKey = "cinema",
+                    webAccentContrastHex = "#FFFFFF",
                 )
             FrontendTheme.CONSOLE ->
                 HubThemeVisuals(
@@ -847,6 +889,10 @@ object HubConfigManager {
                     webCardHex = "#1F2A3F",
                     webAccentHex = "#38E8FF",
                     webAccent2Hex = "#FFB74D",
+                    surfaceBg = Color(0xFF0E131D),
+                    cornerRadiusDp = 22,
+                    hubLayout = HubLayoutVariant.CONSOLE_DOCK,
+                    webLayoutKey = "console",
                 )
             FrontendTheme.TV ->
                 HubThemeVisuals(
@@ -865,6 +911,10 @@ object HubConfigManager {
                     webCardHex = "#2E1B11",
                     webAccentHex = "#FFB74D",
                     webAccent2Hex = "#4CFF6A",
+                    surfaceBg = Color(0xFF140C08),
+                    cornerRadiusDp = 10,
+                    hubLayout = HubLayoutVariant.CRT_CHANNEL,
+                    webLayoutKey = "crt",
                 )
             FrontendTheme.RETRO_80_90 ->
                 HubThemeVisuals(
@@ -883,6 +933,12 @@ object HubConfigManager {
                     webCardHex = "#241042",
                     webAccentHex = "#FF2A85",
                     webAccent2Hex = "#00F0FF",
+                    accentContrast = Color(0xFFFFFFFF),
+                    surfaceBg = Color(0xFF120822),
+                    cornerRadiusDp = 8,
+                    hubLayout = HubLayoutVariant.SYNTH_GRID,
+                    webLayoutKey = "synthwave",
+                    webAccentContrastHex = "#FFFFFF",
                 )
             FrontendTheme.ROCKSTAR ->
                 HubThemeVisuals(
@@ -901,6 +957,10 @@ object HubConfigManager {
                     webCardHex = "#28221D",
                     webAccentHex = "#F5B942",
                     webAccent2Hex = "#E05A47",
+                    surfaceBg = Color(0xFF12100E),
+                    cornerRadiusDp = 12,
+                    hubLayout = HubLayoutVariant.VINYL_STAGE,
+                    webLayoutKey = "rockstar",
                 )
             FrontendTheme.THRASH_METAL ->
                 HubThemeVisuals(
@@ -919,6 +979,12 @@ object HubConfigManager {
                     webCardHex = "#272022",
                     webAccentHex = "#FF4D2D",
                     webAccent2Hex = "#FFB020",
+                    accentContrast = Color(0xFFFFFFFF),
+                    surfaceBg = Color(0xFF110E0F),
+                    cornerRadiusDp = 4,
+                    hubLayout = HubLayoutVariant.STEEL_RACK,
+                    webLayoutKey = "thrash",
+                    webAccentContrastHex = "#FFFFFF",
                 )
             FrontendTheme.THREE_D ->
                 HubThemeVisuals(
@@ -937,6 +1003,76 @@ object HubConfigManager {
                     webCardHex = "#1C2538",
                     webAccentHex = "#60A5FA",
                     webAccent2Hex = "#FBBF24",
+                    surfaceBg = Color(0xFF0A0E1A),
+                    cornerRadiusDp = 24,
+                    hubLayout = HubLayoutVariant.SHOWCASE_3D,
+                    webLayoutKey = "showcase",
+                )
+            FrontendTheme.ZYPER_LIGHT ->
+                HubThemeVisuals(
+                    theme = theme,
+                    displayName = "Zyper OS Claro",
+                    subtitle = "OS portátil R36S claro com lime",
+                    accent = Color(0xFF5B9908),
+                    secondaryAccent = Color(0xFF0D9488),
+                    cardSurface = Color(0xF2FFFFFF),
+                    cardBorder = Color(0x555B9908),
+                    scrimTop = Color(0x99F5F3EE),
+                    scrimBottom = Color(0xD9EAE6DC),
+                    webThemeKey = "zyper-light",
+                    webBgHex = "#F5F3EE",
+                    webSurfaceHex = "#FFFFFF",
+                    webCardHex = "#FFFFFF",
+                    webAccentHex = "#5B9908",
+                    webAccent2Hex = "#0D9488",
+                    isLight = true,
+                    textPrimary = Color(0xFF18181B),
+                    textSecondary = Color(0xFF44403C),
+                    textMuted = Color(0xFF78716C),
+                    accentContrast = Color(0xFFFFFFFF),
+                    surfaceBg = Color(0xFFF5F3EE),
+                    cornerRadiusDp = 20,
+                    hubLayout = HubLayoutVariant.ZYPER_OS,
+                    webLayoutKey = "zyper-light",
+                    webTextPrimaryHex = "#18181B",
+                    webTextSecondaryHex = "#44403C",
+                    webTextMutedHex = "#78716C",
+                    webBorderHex = "rgba(24, 24, 27, 0.14)",
+                    webOverlayHex = "rgba(245, 243, 238, 0.92)",
+                    webAccentContrastHex = "#FFFFFF",
+                )
+            FrontendTheme.ZYPER_DARK ->
+                HubThemeVisuals(
+                    theme = theme,
+                    displayName = "Zyper OS Escuro",
+                    subtitle = "OS portátil R36S escuro com lime",
+                    accent = Color(0xFFA3E635),
+                    secondaryAccent = Color(0xFF2DD4BF),
+                    cardSurface = Color(0xEB13161E),
+                    cardBorder = Color(0x70A3E635),
+                    scrimTop = Color(0xAD090A0D),
+                    scrimBottom = Color(0xF007080B),
+                    webThemeKey = "zyper-dark",
+                    webBgHex = "#090A0D",
+                    webSurfaceHex = "#12151C",
+                    webCardHex = "#181C26",
+                    webAccentHex = "#A3E635",
+                    webAccent2Hex = "#2DD4BF",
+                    isLight = false,
+                    textPrimary = Color(0xFFF8FAFC),
+                    textSecondary = Color(0xFFCBD5E1),
+                    textMuted = Color(0xFF94A3B8),
+                    accentContrast = Color(0xFF0E1A00),
+                    surfaceBg = Color(0xFF090A0D),
+                    cornerRadiusDp = 20,
+                    hubLayout = HubLayoutVariant.ZYPER_OS,
+                    webLayoutKey = "zyper-dark",
+                    webTextPrimaryHex = "#F8FAFC",
+                    webTextSecondaryHex = "#CBD5E1",
+                    webTextMutedHex = "#94A3B8",
+                    webBorderHex = "rgba(255, 255, 255, 0.12)",
+                    webOverlayHex = "rgba(9, 10, 13, 0.90)",
+                    webAccentContrastHex = "#0E1A00",
                 )
         }
 

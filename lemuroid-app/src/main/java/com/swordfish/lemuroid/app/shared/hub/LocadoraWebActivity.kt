@@ -493,6 +493,27 @@ class LocadoraWebActivity : AppCompatActivity() {
                     HubConfigManager.getIndexedGamesSnapshot().size,
                     folderPlanJson,
                 )
+                val appearance = if (visuals.isLight) "light" else "dark"
+                val radiusCard = visuals.cornerRadiusDp
+                val radiusBtn = (visuals.cornerRadiusDp - 4).coerceAtLeast(4)
+                val elevatedHex = if (visuals.isLight) "#ECE9E2" else visuals.webCardHex
+                val artFrameHex = if (visuals.isLight) "rgba(24, 24, 27, 0.06)" else "rgba(0, 0, 0, 0.38)"
+                val shadowCard = if (visuals.isLight) "0 6px 18px rgba(24, 24, 27, 0.10)" else "0 6px 18px rgba(0, 0, 0, 0.42)"
+                val shadowFocus =
+                    if (visuals.isLight) {
+                        "0 0 0 2.5px ${visuals.webAccentHex}, 0 8px 20px rgba(24, 24, 27, 0.16)"
+                    } else {
+                        "0 0 0 2.5px ${visuals.webAccentHex}, 0 8px 24px rgba(0, 0, 0, 0.55)"
+                    }
+                val heroScrim =
+                    if (visuals.isLight) {
+                        "linear-gradient(90deg, ${visuals.webBgHex} 14%, rgba(245,243,238,0.88) 58%, rgba(245,243,238,0.42) 100%)"
+                    } else {
+                        "linear-gradient(90deg, ${visuals.webBgHex} 12%, rgba(8,10,16,0.82) 56%, rgba(8,10,16,0.35) 100%)"
+                    }
+                val rowBg = if (visuals.isLight) "rgba(24, 24, 27, 0.04)" else "rgba(255, 255, 255, 0.04)"
+                val rowFocusBg = if (visuals.isLight) "rgba(91, 153, 8, 0.12)" else "rgba(255, 255, 255, 0.10)"
+                val footerHintBg = if (visuals.isLight) "rgba(24, 24, 27, 0.05)" else "rgba(0, 0, 0, 0.28)"
                 val js =
                     """
                     (function() {
@@ -500,8 +521,12 @@ class LocadoraWebActivity : AppCompatActivity() {
                         window.__lemuroidNativeMode = '$effectiveMode';
                         window.__lemuroidNativeMedia = true;
                         window.__lemuroidHubThemeKey = ${JSONObject.quote(visuals.webThemeKey)};
+                        window.__lemuroidHubLayoutKey = ${JSONObject.quote(visuals.webLayoutKey)};
+                        window.__lemuroidHubAppearance = '$appearance';
                         document.documentElement.setAttribute('data-mode', '$effectiveMode');
                         document.documentElement.setAttribute('data-theme', ${JSONObject.quote(visuals.webThemeKey)});
+                        document.documentElement.setAttribute('data-layout', ${JSONObject.quote(visuals.webLayoutKey)});
+                        document.documentElement.setAttribute('data-appearance', '$appearance');
                         var s = document.getElementById('lemuroid-hub-theme-override');
                         if (!s) {
                           s = document.createElement('style');
@@ -513,21 +538,24 @@ class LocadoraWebActivity : AppCompatActivity() {
                           ' --bg-app: ${visuals.webBgHex} !important;' +
                           ' --bg-surface: ${visuals.webSurfaceHex} !important;' +
                           ' --bg-card: ${visuals.webCardHex} !important;' +
-                          ' --bg-elevated: ${visuals.webCardHex} !important;' +
-                          ' --bg-overlay: rgba(6, 9, 14, 0.84) !important;' +
-                          ' --text-primary: #F8FAFC !important;' +
-                          ' --text-secondary: #CBD5E1 !important;' +
-                          ' --text-muted: #94A3B8 !important;' +
+                          ' --bg-elevated: $elevatedHex !important;' +
+                          ' --bg-overlay: ${visuals.webOverlayHex} !important;' +
+                          ' --bg-art-frame: $artFrameHex !important;' +
+                          ' --text-primary: ${visuals.webTextPrimaryHex} !important;' +
+                          ' --text-secondary: ${visuals.webTextSecondaryHex} !important;' +
+                          ' --text-muted: ${visuals.webTextMutedHex} !important;' +
                           ' --accent: ${visuals.webAccentHex} !important;' +
-                          ' --accent-contrast: #0A0D12 !important;' +
+                          ' --accent-contrast: ${visuals.webAccentContrastHex} !important;' +
                           ' --accent-2: ${visuals.webAccent2Hex} !important;' +
-                          ' --border-color: rgba(255, 255, 255, 0.14) !important;' +
+                          ' --border-color: ${visuals.webBorderHex} !important;' +
                           ' --focus-ring: ${visuals.webAccentHex} !important;' +
-                          ' --shadow-card: 0 6px 18px rgba(0, 0, 0, 0.42) !important;' +
-                          ' --shadow-focus: 0 0 0 2.5px ${visuals.webAccentHex}, 0 8px 24px rgba(0, 0, 0, 0.55) !important;' +
+                          ' --radius-card: ${radiusCard}px !important;' +
+                          ' --radius-btn: ${radiusBtn}px !important;' +
+                          ' --shadow-card: $shadowCard !important;' +
+                          ' --shadow-focus: $shadowFocus !important;' +
                           '}' +
-                          'html[data-theme] .tv-hero-scrim { background: linear-gradient(90deg, ${visuals.webBgHex} 12%, rgba(8,10,16,0.82) 56%, rgba(8,10,16,0.35) 100%) !important; }' +
-                          'html[data-theme] .mobile-game-card { border-top: 1px solid rgba(255,255,255,0.12) !important; border-bottom: 1px solid rgba(255,255,255,0.08) !important; }' +
+                          'html[data-theme] .tv-hero-scrim { background: $heroScrim !important; }' +
+                          'html[data-theme] .mobile-game-card { border-top: 1px solid ${visuals.webBorderHex} !important; border-bottom: 1px solid ${visuals.webBorderHex} !important; }' +
                           '#mobile-mode-toggle, #tv-mode-mobile-btn { display: none !important; }' +
                           // TV geometry and type live in dashboard.css, shared with browser validation.
                           'html[data-mode="tv"] *, html[data-mode="tv"] *::before, html[data-mode="tv"] *::after { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }' +
@@ -538,9 +566,9 @@ class LocadoraWebActivity : AppCompatActivity() {
                           'html[data-mode="tv"] .sidebar-tabs { display: flex !important; align-items: center !important; gap: 6px !important; padding: 8px 14px !important; }' +
                           'html[data-mode="tv"] .sidebar-tab-btn { flex: 1 !important; padding: 7px 10px !important; font-size: 12px !important; font-weight: 800 !important; border-radius: 999px !important; }' +
                           'html[data-mode="tv"] .sidebar-body { flex: 1 !important; overflow-y: auto !important; padding: 12px 16px !important; }' +
-                          'html[data-mode="tv"] .sb-console-row { width: 100% !important; text-align: left !important; display: flex !important; flex-direction: column !important; gap: 4px !important; padding: 10px 13px !important; border-radius: 10px !important; border: 1.5px solid rgba(255,255,255,0.12) !important; background: rgba(255,255,255,0.04) !important; color: var(--text-primary) !important; cursor: pointer !important; }' +
-                          'html[data-mode="tv"] .sb-console-row:focus, html[data-mode="tv"] .sb-console-row.is-focused, html[data-mode="tv"] .sb-btn:focus, html[data-mode="tv"] .sb-btn-secondary:focus, html[data-mode="tv"] .sb-theme-card:focus { outline: none !important; border-color: ${visuals.webAccentHex} !important; box-shadow: 0 0 0 2px ${visuals.webAccentHex} !important; background: rgba(255,255,255,0.10) !important; }' +
-                          'html[data-mode="tv"] .sidebar-footer-hints { display: flex !important; align-items: center !important; justify-content: center !important; gap: 12px !important; padding: 8px 14px !important; border-top: 1px solid rgba(255,255,255,0.10) !important; font-size: 11px !important; color: var(--text-secondary) !important; background: rgba(0,0,0,0.28) !important; }';
+                          'html[data-mode="tv"] .sb-console-row { width: 100% !important; text-align: left !important; display: flex !important; flex-direction: column !important; gap: 4px !important; padding: 10px 13px !important; border-radius: ${radiusBtn}px !important; border: 1.5px solid ${visuals.webBorderHex} !important; background: $rowBg !important; color: var(--text-primary) !important; cursor: pointer !important; }' +
+                          'html[data-mode="tv"] .sb-console-row:focus, html[data-mode="tv"] .sb-console-row.is-focused, html[data-mode="tv"] .sb-btn:focus, html[data-mode="tv"] .sb-btn-secondary:focus, html[data-mode="tv"] .sb-theme-card:focus { outline: none !important; border-color: ${visuals.webAccentHex} !important; box-shadow: 0 0 0 2px ${visuals.webAccentHex} !important; background: $rowFocusBg !important; }' +
+                          'html[data-mode="tv"] .sidebar-footer-hints { display: flex !important; align-items: center !important; justify-content: center !important; gap: 12px !important; padding: 8px 14px !important; border-top: 1px solid ${visuals.webBorderHex} !important; font-size: 11px !important; color: var(--text-secondary) !important; background: $footerHintBg !important; }';
                       } catch (e) {}
 
                       if (!window.__lemuroidBridgeReady) {

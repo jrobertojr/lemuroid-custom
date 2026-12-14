@@ -13,7 +13,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -48,7 +47,7 @@ fun HubDashboardHeader(
             )
             Text(
                 text = title,
-                color = Color.White,
+                color = visuals.textPrimary,
                 fontSize = if (compact) 16.sp else 24.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
@@ -57,7 +56,7 @@ fun HubDashboardHeader(
             if (!compact && subtitle.isNotBlank()) {
                 Text(
                     text = subtitle,
-                    color = Color(0xFFBEC8D6),
+                    color = visuals.textSecondary,
                     fontSize = 12.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -65,11 +64,11 @@ fun HubDashboardHeader(
             }
         }
         if (onBack != null) {
-            val shape = RoundedCornerShape(10.dp)
+            val shape = RoundedCornerShape(visuals.cornerRadiusDp.coerceIn(6, 14).dp)
             Row(
                 modifier =
                     Modifier
-                        .background(Color(0xD0161C28), shape)
+                        .background(visuals.cardSurface, shape)
                         .border(1.dp, visuals.cardBorder, shape)
                         .clickable(onClick = onBack)
                         .padding(horizontal = if (compact) 5.dp else 10.dp, vertical = 7.dp),
@@ -77,7 +76,7 @@ fun HubDashboardHeader(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 GamepadButtonIcon(glyph = GamepadGlyph.B, modifier = Modifier.size(18.dp))
-                if (!compact) Text("Central", color = Color.White, fontSize = 12.sp)
+                if (!compact) Text("Central", color = visuals.textPrimary, fontSize = 12.sp)
             }
         }
     }

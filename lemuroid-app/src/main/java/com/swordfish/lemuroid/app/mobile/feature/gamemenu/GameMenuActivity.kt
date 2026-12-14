@@ -11,6 +11,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
@@ -26,15 +28,14 @@ import androidx.compose.material3.Divider
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -49,6 +50,8 @@ import com.swordfish.lemuroid.app.mobile.feature.gamemenu.states.GameMenuStatesV
 import com.swordfish.lemuroid.app.mobile.shared.compose.ui.AppTheme
 import com.swordfish.lemuroid.app.shared.GameMenuContract
 import com.swordfish.lemuroid.app.shared.coreoptions.LemuroidCoreOption
+import com.swordfish.lemuroid.app.shared.hub.HubConfigManager
+import com.swordfish.lemuroid.app.shared.hub.HubThemeVisuals
 import com.swordfish.lemuroid.app.shared.input.InputDeviceManager
 import com.swordfish.lemuroid.common.kotlin.serializable
 import com.swordfish.lemuroid.lib.android.RetrogradeComponentActivity
@@ -94,10 +97,14 @@ class GameMenuActivity : RetrogradeComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        enableEdgeToEdge(
-            SystemBarStyle.dark(Color.TRANSPARENT),
-            SystemBarStyle.dark(Color.TRANSPARENT),
-        )
+        val visuals = HubConfigManager.visualsFor(HubConfigManager.getActiveTheme(this))
+        val barStyle =
+            if (visuals.isLight) {
+                SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+            } else {
+                SystemBarStyle.dark(Color.TRANSPARENT)
+            }
+        enableEdgeToEdge(barStyle, barStyle)
 
         val extras = intent.extras
 
@@ -151,14 +158,17 @@ class GameMenuActivity : RetrogradeComponentActivity() {
             )
 
         setContent {
-            GameMenuScreen(gameMenuRequest)
+            GameMenuScreen(gameMenuRequest, visuals)
         }
     }
 
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable
-    private fun GameMenuScreen(gameMenuRequest: GameMenuRequest) {
-        AppTheme {
+    private fun GameMenuScreen(
+        gameMenuRequest: GameMenuRequest,
+        visuals: HubThemeVisuals,
+    ) {
+        AppTheme(darkTheme = !visuals.isLight) {
             val navController = rememberNavController()
             val navBackStackEntry = navController.currentBackStackEntryAsState()
             val currentDestination = navBackStackEntry.value?.destination
@@ -168,10 +178,16 @@ class GameMenuActivity : RetrogradeComponentActivity() {
                     ?.let { GameMenuRoute.findByRoute(it) }
                     ?: GameMenuRoute.HOME
 
-            SideMenu {
+            SideMenu(visuals) {
                 TopAppBar(
                     title = { Text(stringResource(currentRoute.titleId)) },
                     windowInsets = WindowInsets(0.dp),
+                    colors =
+                        TopAppBarDefaults.topAppBarColors(
+                            containerColor = visuals.cardSurface,
+                            titleContentColor = visuals.textPrimary,
+                            navigationIconContentColor = visuals.accent,
+                        ),
                     navigationIcon = {
                         AnimatedContent(targetState = currentRoute.canGoBack(), label = "Back") { canGoBack ->
                             if (canGoBack) {
@@ -192,7 +208,7 @@ class GameMenuActivity : RetrogradeComponentActivity() {
                         }
                     },
                 )
-                Divider(modifier = Modifier.fillMaxWidth())
+                Divider(modifier = Modifier.fillMaxWidth(), color = visuals.cardBorder)
                 NavHost(
                     modifier =
                         Modifier
@@ -253,7 +269,10 @@ class GameMenuActivity : RetrogradeComponentActivity() {
     }
 
     @Composable
-    private fun SideMenu(content: @Composable () -> Unit) {
+    private fun SideMenu(
+        visuals: HubThemeVisuals,
+        content: @Composable () -> Unit,
+    ) {
         BoxWithConstraints(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.CenterEnd,
@@ -262,14 +281,25 @@ class GameMenuActivity : RetrogradeComponentActivity() {
                 remember(maxWidth) {
                     minOf(maxWidth * 0.8f, 400f.dp)
                 }
+            val panelShape =
+                remember(visuals.cornerRadiusDp) {
+                    RoundedCornerShape(
+                        topStart = visuals.cornerRadiusDp.dp,
+                        bottomStart = visuals.cornerRadiusDp.dp,
+                    )
+                }
 
             Surface(
                 modifier =
                     Modifier
                         .padding()
                         .fillMaxHeight()
-                        .width(panelWidth)
-                        .clip(MaterialTheme.shapes.large),
+                        .width(panelWidth),
+                shape = panelShape,
+                color = visuals.surfaceBg,
+                contentColor = visuals.textPrimary,
+                border = BorderStroke(1.dp, visuals.cardBorder),
+                tonalElevation = if (visuals.isLight) 4.dp else 0.dp,
             ) {
                 Column(modifier = Modifier.fillMaxSize()) {
                     content()

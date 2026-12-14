@@ -2868,7 +2868,8 @@ class MultiplayerNetplaySession(
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
-        for (socket in pendingHostSockets.keys) runCatching { socket.close() }
+        val pendingSockets: Map<Socket, Boolean> = pendingHostSockets
+        for (socket in ArrayList(pendingSockets.keys)) runCatching { socket.close() }
         pendingHostSockets.clear()
         val activePeers = ArrayList(peers.values)
         peers.clear()

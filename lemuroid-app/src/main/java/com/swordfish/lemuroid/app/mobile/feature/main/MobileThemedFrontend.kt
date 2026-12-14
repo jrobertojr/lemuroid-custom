@@ -198,16 +198,26 @@ private fun MobileThemedFrontendContent(
     val backDispatcher = androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val theme = LocalFrontendTheme.current
+    val isZyper = theme == FrontendTheme.ZYPER_LIGHT || theme == FrontendTheme.ZYPER_DARK
+    val visuals = remember(theme) { com.swordfish.lemuroid.app.shared.hub.HubConfigManager.visualsFor(theme) }
 
     if (isLandscape) {
-        Column(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .then(if (isZyper) Modifier.background(visuals.surfaceBg) else Modifier)
+                    .statusBarsPadding()
+                    .navigationBarsPadding(),
+        ) {
             // Reserve touch actions above the TV frontend instead of covering its controls.
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
             ) {
-                MobileFloatingIconButton(Icons.Filled.Search, onClick = onOpenSearch)
-                MobileFloatingIconButton(Icons.Filled.Refresh, onClick = onRescan)
+                MobileFloatingIconButton(Icons.Filled.Search, isLight = theme.isLightTheme, onClick = onOpenSearch)
+                MobileFloatingIconButton(Icons.Filled.Refresh, isLight = theme.isLightTheme, onClick = onRescan)
             }
             Box(Modifier.weight(1f)) {
                 TVThemedFrontend(
@@ -235,11 +245,12 @@ private fun MobileThemedFrontendContent(
 private fun MobileFloatingIconButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     onClick: () -> Unit,
+    isLight: Boolean = false,
 ) {
     Surface(
         shape = CircleShape,
-        color = Color.Black.copy(alpha = 0.65f),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
+        color = if (isLight) Color(0xF2FFFFFF) else Color.Black.copy(alpha = 0.65f),
+        border = BorderStroke(1.dp, if (isLight) Color(0x2418181B) else Color.White.copy(alpha = 0.25f)),
         modifier = Modifier.size(48.dp)
             .then(if (icon == Icons.Filled.Settings) Modifier.mobileOptionsConfirm(onClick) else Modifier)
             .clickable(onClick = onClick),
@@ -253,7 +264,7 @@ private fun MobileFloatingIconButton(
                     Icons.Filled.Refresh -> "Atualizar biblioteca"
                     else -> null
                 },
-                tint = Color.White,
+                tint = if (isLight) Color(0xFF18181B) else Color.White,
                 modifier = Modifier.size(18.dp),
             )
         }
@@ -518,12 +529,15 @@ private fun MobilePortraitThemedFrontend(
     }
 
     val accentColor = mobileThemeAccent(theme)
+    val visuals = remember(theme) { com.swordfish.lemuroid.app.shared.hub.HubConfigManager.visualsFor(theme) }
+    val isZyper = theme == FrontendTheme.ZYPER_LIGHT || theme == FrontendTheme.ZYPER_DARK
+    val topInkColor = if (isZyper) visuals.textPrimary else Color.White
     val canGoBackTo3D = (theme == FrontendTheme.LOCADORA && locadoraConsoleEntered) ||
         (theme == FrontendTheme.CONSOLE && consoleRoomEntered)
 
     val libraryFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { libraryFocus.requestFocus() }
-    Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0A0A0E))
+    Box(modifier = Modifier.fillMaxSize().background(if (isZyper) visuals.surfaceBg else Color(0xFF0A0A0E))
         .focusRequester(libraryFocus)
         .mobileLibrarySettingsShortcut(enabled = multiDiscDialog == null, onOpenSettings = onOpenSettings)
         .focusable(),
@@ -558,7 +572,7 @@ private fun MobilePortraitThemedFrontend(
                 }
                 Text(
                     text = mobileThemeHeader(theme, activeSystemTitle),
-                    color = Color.White,
+                    color = topInkColor,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Black,
                     maxLines = 1,
@@ -566,10 +580,10 @@ private fun MobilePortraitThemedFrontend(
                     modifier = Modifier.weight(1f),
                 )
                 IconButton(onClick = onOpenSearch) {
-                    Icon(Icons.Filled.Search, contentDescription = null, tint = Color.White)
+                    Icon(Icons.Filled.Search, contentDescription = null, tint = topInkColor)
                 }
                 IconButton(onClick = onRescan) {
-                    Icon(Icons.Filled.Refresh, contentDescription = null, tint = Color.White)
+                    Icon(Icons.Filled.Refresh, contentDescription = null, tint = topInkColor)
                 }
                 IconButton(onClick = onOpenSettings, modifier = Modifier.mobileOptionsConfirm(onOpenSettings)) {
                     Icon(Icons.Filled.Settings, contentDescription = "Opções e configurações", tint = accentColor)
@@ -584,9 +598,29 @@ private fun MobilePortraitThemedFrontend(
             ) {
                 itemsIndexed(allTabs, key = { _, tab -> tab.key }) { _, tab ->
                     val active = tab.key == selectedTabKey
+                    val pillBg =
+                        when {
+                            active -> accentColor
+                            isZyper && visuals.isLight -> Color(0xFFEBE7DE)
+                            isZyper -> Color(0xFF181C26)
+                            else -> Color.White.copy(alpha = 0.10f)
+                        }
+                    val pillInk =
+                        when {
+                            active && isZyper -> visuals.accentContrast
+                            active -> Color.Black
+                            isZyper -> visuals.textPrimary
+                            else -> Color.White
+                        }
                     Surface(
                         shape = RoundedCornerShape(16.dp),
-                        color = if (active) accentColor else Color.White.copy(alpha = 0.10f),
+                        color = pillBg,
+                        border =
+                            if (isZyper && !active) {
+                                BorderStroke(1.dp, if (visuals.isLight) Color(0x1F18181B) else Color.White.copy(alpha = 0.10f))
+                            } else {
+                                null
+                            },
                         modifier =
                             Modifier.clickable {
                                 selectedTabKey = tab.key
@@ -596,7 +630,7 @@ private fun MobilePortraitThemedFrontend(
                     ) {
                         Text(
                             text = "${tab.label} (${tab.count})",
-                            color = if (active) Color.Black else Color.White,
+                            color = pillInk,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -608,7 +642,10 @@ private fun MobilePortraitThemedFrontend(
             // Main Portrait Theme Content
             if (filteredGames.isEmpty() || selectedGame == null) {
                 Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Text("Nenhum jogo encontrado", color = Color.White.copy(alpha = 0.7f))
+                    Text(
+                        "Nenhum jogo encontrado",
+                        color = if (isZyper) visuals.textSecondary else Color.White.copy(alpha = 0.7f),
+                    )
                 }
             } else {
                 when (theme) {
@@ -682,10 +719,52 @@ private fun MobilePortraitThemedFrontend(
                         )
                     }
 
+                    FrontendTheme.ZYPER_LIGHT,
+                    FrontendTheme.ZYPER_DARK,
+                    -> {
+                        MobileZyperOSPortrait(
+                            theme = theme,
+                            games = filteredGames,
+                            selectedIndex = safeGameIdx,
+                            systemTitle = activeSystemTitle,
+                            screenshots = screenshots,
+                            screenshotIdx = screenshotIdx,
+                            description = description,
+                            onSelectOrPlay = onSelectOrPlay,
+                            onPlaySelected = { onConfirmGame(selectedEntry) },
+                            onToggleFavorite = {
+                                gameInteractor.onFavoriteToggle(selectedGame, !selectedGame.isFavorite)
+                                FrontendSoundEngine.playFavorite(context, theme)
+                            },
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                        )
+                    }
+
                     FrontendTheme.LOCADORA -> {
                         MobileLocadoraShelfPortrait(
                             games = filteredGames,
                             selectedIndex = safeGameIdx,
+                            screenshots = screenshots,
+                            screenshotIdx = screenshotIdx,
+                            description = description,
+                            onSelectOrPlay = onSelectOrPlay,
+                            onPlaySelected = { onConfirmGame(selectedEntry) },
+                            onToggleFavorite = {
+                                gameInteractor.onFavoriteToggle(selectedGame, !selectedGame.isFavorite)
+                                FrontendSoundEngine.playFavorite(context, theme)
+                            },
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                        )
+                    }
+
+                    FrontendTheme.ZYPER_LIGHT,
+                    FrontendTheme.ZYPER_DARK,
+                    -> {
+                        MobileZyperOSPortrait(
+                            theme = theme,
+                            games = filteredGames,
+                            selectedIndex = safeGameIdx,
+                            systemTitle = activeSystemTitle,
                             screenshots = screenshots,
                             screenshotIdx = screenshotIdx,
                             description = description,
@@ -726,15 +805,19 @@ private fun MobilePortraitThemedFrontend(
     }
 
     multiDiscDialog?.let { group ->
+        val isLightDialog = theme.isLightTheme
         AlertDialog(
             onDismissRequest = { multiDiscDialog = null },
+            containerColor = if (isLightDialog) Color(0xFFFFFFFF) else Color(0xFF141821),
+            titleContentColor = if (isLightDialog) Color(0xFF18181B) else Color.White,
+            textContentColor = if (isLightDialog) Color(0xFF18181B) else Color.White,
             title = { Text(group.representative.title) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     group.discs.forEach { disc ->
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = Color.White.copy(alpha = 0.08f),
+                            color = if (isLightDialog) Color(0xFFF1EEE8) else Color.White.copy(alpha = 0.08f),
                             modifier =
                                 Modifier
                                     .fillMaxWidth()
@@ -746,6 +829,7 @@ private fun MobilePortraitThemedFrontend(
                         ) {
                             Text(
                                 text = disc.fileName,
+                                color = if (isLightDialog) Color(0xFF18181B) else Color.White,
                                 modifier = Modifier.padding(12.dp),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -1745,8 +1829,266 @@ private fun MobilePlayActionStrip(
 }
 
 @Composable
+private fun MobileZyperOSPortrait(
+    theme: FrontendTheme,
+    games: List<GroupedGameEntry>,
+    selectedIndex: Int,
+    systemTitle: String,
+    screenshots: List<String>,
+    screenshotIdx: Int,
+    description: String,
+    onSelectOrPlay: (Int) -> Unit,
+    onPlaySelected: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val visuals = remember(theme) { com.swordfish.lemuroid.app.shared.hub.HubConfigManager.visualsFor(theme) }
+    val motion = LocalFrontendMotion.current
+    val context = LocalContext.current
+    val safeSelectedIdx = if (games.isEmpty()) 0 else selectedIndex.coerceIn(0, games.lastIndex)
+    val selectedGame = games.getOrNull(safeSelectedIdx)?.mobileGame ?: return
+
+    val cardBg = if (visuals.isLight) Color(0xFFFFFFFF) else Color(0xFF141820)
+    val cardBorder = if (visuals.isLight) Color(0x1E18181B) else Color.White.copy(alpha = 0.10f)
+    val wellBg = if (visuals.isLight) Color(0xFFF5F3EE) else Color(0xFF0A0C12)
+
+    Column(
+        modifier = modifier.padding(horizontal = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        // ZyperOS Spotlight Card
+        Surface(
+            modifier = Modifier.fillMaxWidth().height(184.dp),
+            shape = RoundedCornerShape(20.dp),
+            color = cardBg,
+            border = BorderStroke(1.5.dp, visuals.accent.copy(alpha = 0.65f)),
+            shadowElevation = if (visuals.isLight) 4.dp else 8.dp,
+        ) {
+            Row(
+                modifier = Modifier.fillMaxSize().padding(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                // Left preview well
+                Box(
+                    modifier =
+                        Modifier
+                            .width(134.dp)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(wellBg),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val activeUrl = screenshots.getOrNull(screenshotIdx % screenshots.size.coerceAtLeast(1))
+                    if (activeUrl != null) {
+                        val renderShot: @Composable (String) -> Unit = { url ->
+                            val imageRequest =
+                                remember(context, url, selectedGame.systemId, selectedGame.fileName) {
+                                    CoverUtils.buildHeroMediaRequest(context, url, selectedGame)
+                                }
+                            AsyncImage(
+                                model = imageRequest,
+                                contentDescription = selectedGame.displayName(),
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize().padding(4.dp),
+                            )
+                        }
+                        if (motion.mediaMillis > 0) {
+                            Crossfade(
+                                targetState = activeUrl,
+                                animationSpec = tween(motion.mediaMillis),
+                                label = "zyper_mob_snap",
+                            ) { url -> renderShot(url) }
+                        } else {
+                            renderShot(activeUrl)
+                        }
+                    } else {
+                        LemuroidGameImage(
+                            game = selectedGame,
+                            isHero = true,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize().padding(4.dp),
+                        )
+                    }
+                }
+
+                // Right info + full scrollable description + fixed CTA row
+                Column(
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    verticalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = visuals.accent.copy(alpha = if (visuals.isLight) 0.14f else 0.18f),
+                        ) {
+                            Text(
+                                text = systemTitle.uppercase(),
+                                color = visuals.accent,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                            )
+                        }
+                        Text(
+                            text = selectedGame.displayName(),
+                            color = visuals.textPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Black,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        GameDescriptionText(
+                            modifier = Modifier.weight(1f),
+                            text =
+                                description.takeIf { it.isNotBlank() }
+                                    ?: "$systemTitle • Toque em Jogar para iniciar.",
+                            color = visuals.textSecondary,
+                            fontSize = 11.sp,
+                            lineHeight = 14.5.sp,
+                            visibleLines = 4,
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = visuals.accent,
+                            modifier = Modifier.weight(1f).height(34.dp).clickable(onClick = onPlaySelected),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                            ) {
+                                Icon(
+                                    Icons.Filled.PlayArrow,
+                                    null,
+                                    tint = visuals.accentContrast,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    "JOGAR",
+                                    color = visuals.accentContrast,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Black,
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (visuals.isLight) Color(0xFFEBE7DE) else Color(0xFF1F2430),
+                            modifier = Modifier.size(34.dp).clickable(onClick = onToggleFavorite),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    if (selectedGame.isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                                    null,
+                                    tint = if (selectedGame.isFavorite) visuals.accent else visuals.textPrimary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Bottom 3-Column Rounded 18.dp ZyperOS Grid
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(3),
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(bottom = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            itemsIndexed(games, key = { idx, e -> "${e.mobileGame.id}_$idx" }) { index, entry ->
+                val isSelected = index == selectedIndex
+                val animatedBorder by animateColorAsState(
+                    targetValue = if (isSelected) visuals.accent else cardBorder,
+                    label = "zyper_mob_card_border",
+                )
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = cardBg,
+                    border = BorderStroke(if (isSelected) 2.5.dp else 1.dp, animatedBorder),
+                    shadowElevation = if (isSelected) 6.dp else if (visuals.isLight) 2.dp else 0.dp,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .height(138.dp)
+                            .clickable { onSelectOrPlay(index) },
+                ) {
+                    Column(Modifier.fillMaxSize()) {
+                        Box(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                                    .padding(5.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(wellBg),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            LemuroidGameImage(
+                                game = entry.mobileGame,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize().padding(2.dp),
+                            )
+                        }
+                        Text(
+                            text = entry.mobileGame.displayName(),
+                            color = if (isSelected) visuals.accent else visuals.textPrimary,
+                            fontSize = 10.sp,
+                            fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 7.dp, vertical = 4.dp),
+                        )
+                        Box(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .height(3.dp)
+                                    .background(if (isSelected) visuals.accent else Color.Transparent),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun MobileThemeBackdrop(theme: FrontendTheme) {
-    GeneratedThemeBackdrop(theme, Modifier.fillMaxSize())
+    when (theme) {
+        FrontendTheme.ZYPER_LIGHT ->
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color(0xFFF8F6F1), Color(0xFFF5F3EE), Color(0xFFEBE7DE)),
+                            ),
+                        ),
+            )
+        FrontendTheme.ZYPER_DARK ->
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color(0xFF0C0E14), Color(0xFF090A0D), Color(0xFF06070A)),
+                            ),
+                        ),
+            )
+        else -> GeneratedThemeBackdrop(theme, Modifier.fillMaxSize())
+    }
 }
 
 private fun mobileThemeAccent(theme: FrontendTheme): Color =
@@ -1758,6 +2100,8 @@ private fun mobileThemeAccent(theme: FrontendTheme): Color =
         FrontendTheme.RETRO_80_90 -> Color(0xFF00F0FF)
         FrontendTheme.ROCKSTAR -> Color(0xFFE7A252)
         FrontendTheme.THRASH_METAL -> Color(0xFFFF5252)
+        FrontendTheme.ZYPER_LIGHT -> Color(0xFF5B9908)
+        FrontendTheme.ZYPER_DARK -> Color(0xFFA3E635)
         FrontendTheme.THREE_D, FrontendTheme.DEFAULT -> Color(0xFF00E5FF)
     }
 

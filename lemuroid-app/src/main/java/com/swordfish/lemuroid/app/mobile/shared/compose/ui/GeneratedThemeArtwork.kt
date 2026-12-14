@@ -30,6 +30,8 @@ fun FrontendTheme.artworkResource(): Int =
         FrontendTheme.ROCKSTAR -> R.drawable.hard_rock_backstage
         FrontendTheme.THRASH_METAL -> R.drawable.theme_art_thrash
         FrontendTheme.THREE_D -> R.drawable.theme_art_showcase
+        FrontendTheme.ZYPER_LIGHT -> R.drawable.theme_art_zyper_light
+        FrontendTheme.ZYPER_DARK -> R.drawable.theme_art_zyper_dark
     }
 
 /** Static, decoded asynchronously via Coil at a bounded resolution; no per-frame bitmap work. */
@@ -50,11 +52,13 @@ fun Modifier.themeArtwork(theme: FrontendTheme): Modifier {
                 .build()
         }
     val painter = rememberAsyncImagePainter(model = request, contentScale = ContentScale.Crop)
-    return clipToBounds().background(Color(0xFF08090E)).paint(
+    val baseBg = if (theme.isLightTheme) Color(0xFFF5F3EE) else Color(0xFF08090E)
+    val artAlpha = if (theme.isLightTheme) 0.92f else 0.78f
+    return clipToBounds().background(baseBg).paint(
         painter = painter,
         sizeToIntrinsics = false,
         contentScale = ContentScale.Crop,
-        alpha = 0.78f,
+        alpha = artAlpha,
     )
 }
 
@@ -77,11 +81,13 @@ fun GeneratedThemeBackdrop(
                 .crossfade(false)
                 .build()
         }
+    val baseBg = if (theme.isLightTheme) Color(0xFFF5F3EE) else Color(0xFF08090E)
+    val artAlpha = if (theme.isLightTheme) 0.92f else 0.78f
     AsyncImage(
         model = request,
         contentDescription = null,
         contentScale = ContentScale.Crop,
-        alpha = 0.78f,
-        modifier = modifier.clipToBounds().background(Color(0xFF08090E)),
+        alpha = artAlpha,
+        modifier = modifier.clipToBounds().background(baseBg),
     )
 }

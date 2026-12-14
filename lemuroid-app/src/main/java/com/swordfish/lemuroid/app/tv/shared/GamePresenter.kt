@@ -191,9 +191,27 @@ private fun TVThemedGameCard(
     scale: Float,
     widthDp: androidx.compose.ui.unit.Dp,
 ) {
-    val accentColor = MaterialTheme.colorScheme.primary
+    val isZyper = theme == FrontendTheme.ZYPER_LIGHT || theme == FrontendTheme.ZYPER_DARK
+    val accentColor =
+        when (theme) {
+            FrontendTheme.ZYPER_LIGHT -> androidx.compose.ui.graphics.Color(0xFF5B9908)
+            FrontendTheme.ZYPER_DARK -> androidx.compose.ui.graphics.Color(0xFFA3E635)
+            else -> MaterialTheme.colorScheme.primary
+        }
     val borderWidth = if (focused) 2.5.dp else 0.dp
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(if (isZyper) 18.dp else 12.dp)
+    val subtitleBg =
+        when (theme) {
+            FrontendTheme.ZYPER_LIGHT -> androidx.compose.ui.graphics.Color(0xF5FFFFFF)
+            FrontendTheme.ZYPER_DARK -> androidx.compose.ui.graphics.Color(0xEB141820)
+            else -> MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
+        }
+    val unfocusedSubtitleColor =
+        when (theme) {
+            FrontendTheme.ZYPER_LIGHT -> androidx.compose.ui.graphics.Color(0xFF44403C)
+            FrontendTheme.ZYPER_DARK -> androidx.compose.ui.graphics.Color(0xFFCBD5E1)
+            else -> MaterialTheme.colorScheme.onSurfaceVariant
+        }
 
     Column(
         modifier =
@@ -236,14 +254,14 @@ private fun TVThemedGameCard(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.85f))
+                        .background(subtitleBg)
                         .padding(horizontal = 8.dp, vertical = 4.dp),
             ) {
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (focused) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (focused) accentColor else unfocusedSubtitleColor,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )

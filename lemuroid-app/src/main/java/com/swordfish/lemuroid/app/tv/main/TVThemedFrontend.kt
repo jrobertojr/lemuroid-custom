@@ -245,6 +245,8 @@ private fun themeAccentColor(theme: FrontendTheme): Color =
         FrontendTheme.RETRO_80_90 -> Color(0xFF00F0FF)
         FrontendTheme.ROCKSTAR -> Color(0xFFE7A252)
         FrontendTheme.THRASH_METAL -> Color(0xFFD84D5B)
+        FrontendTheme.ZYPER_LIGHT -> Color(0xFF5B9908)
+        FrontendTheme.ZYPER_DARK -> Color(0xFFA3E635)
         FrontendTheme.THREE_D, FrontendTheme.DEFAULT -> Color(0xFF00E5FF)
     }
 
@@ -780,6 +782,7 @@ private fun TVThemedFrontendContent(
                                     val columns = when (theme) {
                                         FrontendTheme.RETRO_80_90 -> RETRO_8090_GRID_COLUMNS
                                         FrontendTheme.THRASH_METAL -> THRASH_METAL_GRID_COLUMNS
+                                        FrontendTheme.ZYPER_LIGHT, FrontendTheme.ZYPER_DARK -> ZYPER_OS_GRID_COLUMNS
                                         FrontendTheme.LOCADORA -> 6
                                         else -> 0
                                     }
@@ -805,6 +808,7 @@ private fun TVThemedFrontendContent(
                                     val columns = when (theme) {
                                         FrontendTheme.RETRO_80_90 -> RETRO_8090_GRID_COLUMNS
                                         FrontendTheme.THRASH_METAL -> THRASH_METAL_GRID_COLUMNS
+                                        FrontendTheme.ZYPER_LIGHT, FrontendTheme.ZYPER_DARK -> ZYPER_OS_GRID_COLUMNS
                                         FrontendTheme.LOCADORA -> 6
                                         else -> 0
                                     }
@@ -823,6 +827,7 @@ private fun TVThemedFrontendContent(
                                     FrontendTheme.NETFLIX -> netflixRowIndex == 0
                                     FrontendTheme.RETRO_80_90 -> selectedGameIndex < RETRO_8090_GRID_COLUMNS
                                     FrontendTheme.THRASH_METAL -> selectedGameIndex < THRASH_METAL_GRID_COLUMNS
+                                    FrontendTheme.ZYPER_LIGHT, FrontendTheme.ZYPER_DARK -> selectedGameIndex < ZYPER_OS_GRID_COLUMNS
                                     FrontendTheme.LOCADORA -> selectedGameIndex < 6
                                     else -> true
                                 }
@@ -843,6 +848,7 @@ private fun TVThemedFrontendContent(
                                     FrontendTheme.RETRO_80_90 -> moveGridVertical(-1, RETRO_8090_GRID_COLUMNS)
                                     FrontendTheme.ROCKSTAR -> moveLinearIndex(-1)
                                     FrontendTheme.THRASH_METAL -> moveGridVertical(-1, THRASH_METAL_GRID_COLUMNS)
+                                    FrontendTheme.ZYPER_LIGHT, FrontendTheme.ZYPER_DARK -> moveGridVertical(-1, ZYPER_OS_GRID_COLUMNS)
                                     FrontendTheme.LOCADORA -> moveGridVertical(-1, 6)
                                     else -> moveLinearIndex(-1)
                                 }
@@ -868,6 +874,7 @@ private fun TVThemedFrontendContent(
                                     FrontendTheme.RETRO_80_90 -> moveGridVertical(+1, RETRO_8090_GRID_COLUMNS)
                                     FrontendTheme.ROCKSTAR -> moveLinearIndex(+1)
                                     FrontendTheme.THRASH_METAL -> moveGridVertical(+1, THRASH_METAL_GRID_COLUMNS)
+                                    FrontendTheme.ZYPER_LIGHT, FrontendTheme.ZYPER_DARK -> moveGridVertical(+1, ZYPER_OS_GRID_COLUMNS)
                                     FrontendTheme.LOCADORA -> moveGridVertical(+1, 6)
                                     else -> moveLinearIndex(+1)
                                 }
@@ -968,7 +975,12 @@ private fun TVThemedFrontendContent(
                         else -> false
                     }
                 },
-        color = Color.Black,
+        color =
+            if (theme == FrontendTheme.ZYPER_LIGHT || theme == FrontendTheme.ZYPER_DARK) {
+                com.swordfish.lemuroid.app.shared.hub.HubConfigManager.visualsFor(theme).surfaceBg
+            } else {
+                Color.Black
+            },
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             TVThemeAmbientBackground(theme = theme)
@@ -997,6 +1009,7 @@ private fun TVThemedFrontendContent(
                     TVEmptyState(
                         accentColor = themeAccentColor(theme),
                         focusAnchor = firstItemFocusRequester,
+                        isLight = theme.isLightTheme,
                         modifier = Modifier.weight(1f).fillMaxWidth(),
                     )
                 } else {
@@ -1131,6 +1144,31 @@ private fun TVThemedFrontendContent(
                                     modifier = Modifier.fillMaxSize(),
                                 )
 
+                            FrontendTheme.ZYPER_LIGHT,
+                            FrontendTheme.ZYPER_DARK,
+                            ->
+                                ZyperOSTVLayout(
+                                    theme = theme,
+                                    games = filteredEntries,
+                                    selectedIndex = safeGameIndex,
+                                    systemTitle = activeSystemTitle,
+                                    screenshots = screenshots,
+                                    screenshotIndex = screenshotIndex,
+                                    description = gameDescription,
+                                    onSelectIndex = { idx ->
+                                        returnToGameId = null
+                                        selectedGameIndex = idx
+                                        FrontendSoundEngine.playNavigate(context, theme)
+                                    },
+                                    onConfirmGame = onEntryConfirm,
+                                    onConfigureGame = { target ->
+                                        FrontendSoundEngine.playConfirm(context, theme)
+                                        returnToGameId = target.id
+                                        gameInteractor.onGamePreferences(target)
+                                    },
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+
                             FrontendTheme.THREE_D,
                             FrontendTheme.DEFAULT,
                             ->
@@ -1250,6 +1288,20 @@ private fun TVTopBar(
 ) {
     val motion = LocalFrontendMotion.current
     val accent = themeAccentColor(theme)
+    val visuals = remember(theme) { com.swordfish.lemuroid.app.shared.hub.HubConfigManager.visualsFor(theme) }
+    val isZyper = theme == FrontendTheme.ZYPER_LIGHT || theme == FrontendTheme.ZYPER_DARK
+    val barBg =
+        if (isZyper) {
+            if (visuals.isLight) Color(0xF5FFFFFF) else Color(0xF00E1016)
+        } else {
+            Color.Black.copy(alpha = 0.52f)
+        }
+    val dividerColor =
+        if (isZyper && visuals.isLight) {
+            Color(0x1A18181B)
+        } else {
+            accent.copy(alpha = 0.30f)
+        }
     val listState = rememberLazyListState()
     val selectedIndex =
         remember(availableFilters, selectedFilter) {
@@ -1276,13 +1328,13 @@ private fun TVTopBar(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .background(Color.Black.copy(alpha = 0.52f))
+                    .background(barBg)
                     .padding(horizontal = 24.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             com.swordfish.lemuroid.app.shared.hub.HubDashboardHeader(
-                visuals = com.swordfish.lemuroid.app.shared.hub.HubConfigManager.visualsFor(theme),
+                visuals = visuals,
                 title = "Jogar",
                 subtitle = "Sua coleção",
                 activeModule = com.swordfish.lemuroid.app.shared.hub.HubModule.PLAY,
@@ -1309,6 +1361,8 @@ private fun TVTopBar(
                         focusRequester = if (selectedFilter is TVFilter.All) selectedFilterFocusRequester else null,
                         libraryFocusRequester = libraryFocusRequester,
                         accentColor = accent,
+                        isZyper = isZyper,
+                        visuals = visuals,
                         onClick = { onSelectFilter(TVFilter.All) },
                     )
                 }
@@ -1319,6 +1373,8 @@ private fun TVTopBar(
                         focusRequester = if (selectedFilter is TVFilter.Recents) selectedFilterFocusRequester else null,
                         libraryFocusRequester = libraryFocusRequester,
                         accentColor = accent,
+                        isZyper = isZyper,
+                        visuals = visuals,
                         onClick = { onSelectFilter(TVFilter.Recents) },
                     )
                 }
@@ -1329,6 +1385,8 @@ private fun TVTopBar(
                         focusRequester = if (selectedFilter is TVFilter.Favorites) selectedFilterFocusRequester else null,
                         libraryFocusRequester = libraryFocusRequester,
                         accentColor = accent,
+                        isZyper = isZyper,
+                        visuals = visuals,
                         onClick = { onSelectFilter(TVFilter.Favorites) },
                     )
                 }
@@ -1341,6 +1399,8 @@ private fun TVTopBar(
                         focusRequester = if (selectedFilter == targetFilter) selectedFilterFocusRequester else null,
                         libraryFocusRequester = libraryFocusRequester,
                         accentColor = accent,
+                        isZyper = isZyper,
+                        visuals = visuals,
                         onClick = { onSelectFilter(targetFilter) },
                     )
                 }
@@ -1360,7 +1420,7 @@ private fun TVTopBar(
                 Modifier
                     .fillMaxWidth()
                     .height(1.dp)
-                    .background(accent.copy(alpha = 0.30f)),
+                    .background(dividerColor),
         )
     }
 }
@@ -1409,42 +1469,71 @@ private fun TVFilterPill(
     focusRequester: FocusRequester?,
     libraryFocusRequester: FocusRequester,
     accentColor: Color,
+    isZyper: Boolean = false,
+    visuals: com.swordfish.lemuroid.app.shared.hub.HubThemeVisuals? = null,
     onClick: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
+    val zyperLight = isZyper && visuals?.isLight == true
+    val unfocusedBg =
+        when {
+            zyperLight -> Color(0xFFEBE7DE)
+            isZyper -> Color(0xFF1A1F2B)
+            else -> Color.White.copy(alpha = 0.08f)
+        }
     val bgColor by animateColorAsState(
-        targetValue = if (selected || focused) accentColor else Color.White.copy(alpha = 0.08f),
+        targetValue = if (selected || focused) accentColor else unfocusedBg,
         label = "filter_pill_bg",
     )
-    val contentColor = if (selected || focused) Color.Black else Color.White.copy(alpha = 0.78f)
+    val contentColor =
+        if (selected || focused) {
+            if (isZyper && visuals != null) visuals.accentContrast else Color.Black
+        } else {
+            if (isZyper && visuals != null) visuals.textPrimary else Color.White.copy(alpha = 0.78f)
+        }
 
-    Surface(
-        modifier =
-            Modifier
-                .optionalFocusRequester(focusRequester)
-                .onFocusChanged { focused = it.isFocused }
-                .focusProperties { canFocus = false }
-                .tvConfirmKeyAction(onClick)
-                .clickable(onClick = onClick),
-        shape = RoundedCornerShape(50),
-        color = bgColor,
-        border =
-            if (focused) {
-                BorderStroke(3.dp, Color.White)
-            } else if (selected) {
-                BorderStroke(1.5.dp, Color.White.copy(alpha = 0.9f))
-            } else {
-                BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))
-            },
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
-        Text(
-            text = label,
-            color = contentColor,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp),
-            maxLines = 1,
-        )
+        Surface(
+            modifier =
+                Modifier
+                    .optionalFocusRequester(focusRequester)
+                    .onFocusChanged { focused = it.isFocused }
+                    .focusProperties { canFocus = false }
+                    .tvConfirmKeyAction(onClick)
+                    .clickable(onClick = onClick),
+            shape = RoundedCornerShape(50),
+            color = bgColor,
+            border =
+                if (focused) {
+                    BorderStroke(3.dp, if (zyperLight) Color(0xFF18181B) else Color.White)
+                } else if (selected) {
+                    BorderStroke(1.5.dp, if (isZyper) accentColor else Color.White.copy(alpha = 0.9f))
+                } else {
+                    BorderStroke(1.dp, if (zyperLight) Color(0x1F18181B) else Color.White.copy(alpha = 0.12f))
+                },
+        ) {
+            Text(
+                text = label,
+                color = contentColor,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp),
+                maxLines = 1,
+            )
+        }
+        if (isZyper) {
+            Box(
+                modifier =
+                    Modifier
+                        .width(24.dp)
+                        .height(2.5.dp)
+                        .clip(CircleShape)
+                        .background(if (selected) accentColor else Color.Transparent),
+            )
+        }
     }
 }
 
@@ -1459,11 +1548,29 @@ private fun TVConsoleFooterBar(
     onOpenSettings: () -> Unit,
 ) {
     val accent = themeAccentColor(theme)
+    val visuals = remember(theme) { com.swordfish.lemuroid.app.shared.hub.HubConfigManager.visualsFor(theme) }
+    val isZyper = theme == FrontendTheme.ZYPER_LIGHT || theme == FrontendTheme.ZYPER_DARK
+    val footerBg =
+        if (isZyper) {
+            if (visuals.isLight) Color(0xF5FFFFFF) else Color(0xF00B0D12)
+        } else {
+            Color(0xE006080E)
+        }
+    val dividerColor =
+        if (isZyper && visuals.isLight) {
+            Color(0x1A18181B)
+        } else {
+            accent.copy(alpha = 0.25f)
+        }
+    val primaryText = if (isZyper) visuals.textPrimary else Color.White
+    val secondaryText = if (isZyper) visuals.textSecondary else Color.White.copy(alpha = 0.88f)
+    val mutedText = if (isZyper) visuals.textMuted else Color.White.copy(alpha = 0.70f)
 
     Column(
         modifier =
             Modifier
                 .fillMaxWidth()
+                .background(if (isZyper) footerBg else Color.Transparent)
                 .focusProperties { canFocus = false },
     ) {
         Box(
@@ -1471,13 +1578,13 @@ private fun TVConsoleFooterBar(
                 Modifier
                     .fillMaxWidth()
                     .height(1.dp)
-                    .background(accent.copy(alpha = 0.25f)),
+                    .background(dividerColor),
         )
         Row(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .background(Color(0xE006080E))
+                    .background(footerBg)
                     .padding(horizontal = 20.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
@@ -1486,50 +1593,50 @@ private fun TVConsoleFooterBar(
                 com.swordfish.lemuroid.app.mobile.shared.compose.ui.GamepadHintPill(
                     glyph = com.swordfish.lemuroid.app.mobile.shared.compose.ui.GamepadGlyph.B,
                     label = "Consoles",
-                    textColor = Color.White.copy(alpha = 0.88f),
+                    textColor = secondaryText,
                 )
             }
             com.swordfish.lemuroid.app.mobile.shared.compose.ui.GamepadHintPill(
                 glyph = com.swordfish.lemuroid.app.mobile.shared.compose.ui.GamepadGlyph.L1_R1,
                 label = "Console",
-                textColor = Color.White.copy(alpha = 0.88f),
+                textColor = secondaryText,
             )
             com.swordfish.lemuroid.app.mobile.shared.compose.ui.GamepadHintPill(
                 glyph = com.swordfish.lemuroid.app.mobile.shared.compose.ui.GamepadGlyph.DPAD,
                 label = "Selecionar",
-                textColor = Color.White.copy(alpha = 0.88f),
+                textColor = secondaryText,
             )
             com.swordfish.lemuroid.app.mobile.shared.compose.ui.GamepadHintPill(
                 glyph = com.swordfish.lemuroid.app.mobile.shared.compose.ui.GamepadGlyph.A,
                 label = "Jogar",
-                textColor = Color.White,
+                textColor = primaryText,
             )
             com.swordfish.lemuroid.app.mobile.shared.compose.ui.GamepadHintPill(
                 glyph = com.swordfish.lemuroid.app.mobile.shared.compose.ui.GamepadGlyph.X,
                 label = "Núcleo / Modo",
-                textColor = Color.White,
+                textColor = primaryText,
             )
             com.swordfish.lemuroid.app.mobile.shared.compose.ui.GamepadHintPill(
                 glyph = com.swordfish.lemuroid.app.mobile.shared.compose.ui.GamepadGlyph.Y,
                 label = if (isFavorite) "★ Favorito" else "Favorito",
-                textColor = Color.White.copy(alpha = 0.88f),
+                textColor = secondaryText,
             )
             com.swordfish.lemuroid.app.mobile.shared.compose.ui.GamepadHintPill(
                 glyph = com.swordfish.lemuroid.app.mobile.shared.compose.ui.GamepadGlyph.SELECT,
                 label = "Reescanear",
-                textColor = Color.White.copy(alpha = 0.82f),
+                textColor = if (isZyper) visuals.textSecondary else Color.White.copy(alpha = 0.82f),
             )
             Box(Modifier.focusProperties { canFocus = false }.clickable(onClick = onOpenSettings)) {
                 com.swordfish.lemuroid.app.mobile.shared.compose.ui.GamepadHintPill(
                     glyph = com.swordfish.lemuroid.app.mobile.shared.compose.ui.GamepadGlyph.START,
                     label = "Opções",
-                    textColor = Color.White.copy(alpha = 0.82f),
+                    textColor = if (isZyper) visuals.textSecondary else Color.White.copy(alpha = 0.82f),
                 )
             }
         }
         Text(
             text = "Analógico direito ↑↓ · Rolar descrição",
-            color = Color.White.copy(alpha = 0.70f),
+            color = mutedText,
             fontSize = 10.sp,
             modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 3.dp),
         )
@@ -1542,6 +1649,7 @@ private fun TVLegendChip(
     label: String,
     accentColor: Color,
     highlight: Boolean = false,
+    isLight: Boolean = false,
 ) {
     Row(
         modifier = Modifier.focusProperties { canFocus = false },
@@ -1551,11 +1659,11 @@ private fun TVLegendChip(
         Surface(
             color = if (highlight) accentColor else accentColor.copy(alpha = 0.16f),
             shape = RoundedCornerShape(5.dp),
-            border = BorderStroke(1.dp, if (highlight) Color.White.copy(alpha = 0.85f) else accentColor.copy(alpha = 0.55f)),
+            border = BorderStroke(1.dp, if (highlight) (if (isLight) accentColor else Color.White.copy(alpha = 0.85f)) else accentColor.copy(alpha = 0.55f)),
         ) {
             Text(
                 text = keyBadge,
-                color = if (highlight) Color.Black else accentColor,
+                color = if (highlight) (if (isLight) Color.White else Color.Black) else accentColor,
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Black,
                 fontFamily = FontFamily.Monospace,
@@ -1564,7 +1672,7 @@ private fun TVLegendChip(
         }
         Text(
             text = label,
-            color = Color.White.copy(alpha = if (highlight) 0.96f else 0.78f),
+            color = if (isLight) Color(0xFF18181B).copy(alpha = if (highlight) 0.96f else 0.78f) else Color.White.copy(alpha = if (highlight) 0.96f else 0.78f),
             style = MaterialTheme.typography.labelMedium,
             fontWeight = if (highlight) FontWeight.Bold else FontWeight.Medium,
             maxLines = 1,
@@ -1579,8 +1687,11 @@ private fun TVLegendChip(
 private fun TVEmptyState(
     accentColor: Color,
     focusAnchor: FocusRequester,
+    isLight: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
+    val primaryColor = if (isLight) Color(0xFF18181B) else Color.White
+    val secondaryColor = if (isLight) Color(0xFF57534E) else Color.White.copy(alpha = 0.75f)
     Box(
         modifier =
             modifier
@@ -1597,18 +1708,18 @@ private fun TVEmptyState(
                 text = "Nenhum jogo encontrado nesta seção",
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
-                color = Color.White,
+                color = primaryColor,
             )
             Text(
                 text = "Pressione [L1 / R1] para trocar de console, [SELECT] para reescanear ou [START] para abrir as opções.",
                 style = MaterialTheme.typography.bodyLarge,
-                color = Color.White.copy(alpha = 0.75f),
+                color = secondaryColor,
             )
             Spacer(modifier = Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                TVLegendChip(keyBadge = "L1 / R1", label = "Trocar Console", accentColor = accentColor)
-                TVLegendChip(keyBadge = "SELECT", label = "Reescanear", accentColor = accentColor, highlight = true)
-                TVLegendChip(keyBadge = "START", label = "Opções", accentColor = accentColor)
+                TVLegendChip(keyBadge = "L1 / R1", label = "Trocar Console", accentColor = accentColor, isLight = isLight)
+                TVLegendChip(keyBadge = "SELECT", label = "Reescanear", accentColor = accentColor, highlight = true, isLight = isLight)
+                TVLegendChip(keyBadge = "START", label = "Opções", accentColor = accentColor, isLight = isLight)
             }
         }
     }
@@ -2998,6 +3109,10 @@ private fun TVGroupedGameSelectionDialog(
         runCatching { firstDiscFocus.requestFocus() }
     }
 
+    val isLight = theme.isLightTheme
+    val dialogContainer = if (isLight) Color(0xFFFFFFFF) else Color(0xFF141821)
+    val dialogInk = if (isLight) Color(0xFF18181B) else Color.White
+
     AlertDialog(
         modifier =
             Modifier.controllerKeyAction(
@@ -3005,9 +3120,9 @@ private fun TVGroupedGameSelectionDialog(
                 onAction = onDismiss,
             ),
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF141821),
-        titleContentColor = Color.White,
-        textContentColor = Color.White,
+        containerColor = dialogContainer,
+        titleContentColor = dialogInk,
+        textContentColor = dialogInk,
         title = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
@@ -3034,6 +3149,7 @@ private fun TVGroupedGameSelectionDialog(
                         label = group.itemLabel(disc),
                         icon = Icons.Default.PlayArrow,
                         accentColor = accentColor,
+                        isLight = isLight,
                         onFocused = { FrontendSoundEngine.playNavigate(context, theme) },
                         onClick = { onSelect(disc) },
                         modifier = Modifier.optionalFocusRequester(if (index == 0) firstDiscFocus else null)
@@ -3047,6 +3163,7 @@ private fun TVGroupedGameSelectionDialog(
                 label = stringResource(android.R.string.cancel),
                 icon = null,
                 accentColor = accentColor,
+                isLight = isLight,
                 onFocused = { FrontendSoundEngine.playNavigate(context, theme) },
                 onClick = onDismiss,
                 fillWidth = false,
@@ -3071,6 +3188,9 @@ private fun TVGameActionDialog(
     LaunchedEffect(Unit) {
         runCatching { firstActionFocus.requestFocus() }
     }
+    val isLight = theme.isLightTheme
+    val dialogContainer = if (isLight) Color(0xFFFFFFFF) else Color(0xFF141821)
+    val dialogInk = if (isLight) Color(0xFF18181B) else Color.White
 
     AlertDialog(
         modifier =
@@ -3079,9 +3199,9 @@ private fun TVGameActionDialog(
                 onAction = onDismiss,
             ),
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF141821),
-        titleContentColor = Color.White,
-        textContentColor = Color.White,
+        containerColor = dialogContainer,
+        titleContentColor = dialogInk,
+        textContentColor = dialogInk,
         title = {
             Text(
                 text = game.displayName(),
@@ -3102,6 +3222,7 @@ private fun TVGameActionDialog(
                     label = "Jogar / Continuar",
                     icon = Icons.Default.PlayArrow,
                     accentColor = accentColor,
+                    isLight = isLight,
                     onFocused = { FrontendSoundEngine.playNavigate(context, theme) },
                     onClick = onPlay,
                     modifier = Modifier.focusRequester(firstActionFocus),
@@ -3110,6 +3231,7 @@ private fun TVGameActionDialog(
                     label = "Núcleo e desempenho deste jogo",
                     icon = null,
                     accentColor = accentColor,
+                    isLight = isLight,
                     onFocused = { FrontendSoundEngine.playNavigate(context, theme) },
                     onClick = onConfigure,
                 )
@@ -3117,6 +3239,7 @@ private fun TVGameActionDialog(
                     label = "Reiniciar do Zero",
                     icon = Icons.Default.Refresh,
                     accentColor = accentColor,
+                    isLight = isLight,
                     onFocused = { FrontendSoundEngine.playNavigate(context, theme) },
                     onClick = onRestart,
                 )
@@ -3124,6 +3247,7 @@ private fun TVGameActionDialog(
                     label = if (game.isFavorite) "Remover dos Favoritos" else "Adicionar aos Favoritos",
                     icon = if (game.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                     accentColor = accentColor,
+                    isLight = isLight,
                     onFocused = { FrontendSoundEngine.playNavigate(context, theme) },
                     onClick = onToggleFavorite,
                 )
@@ -3134,6 +3258,7 @@ private fun TVGameActionDialog(
                 label = stringResource(android.R.string.cancel),
                 icon = null,
                 accentColor = accentColor,
+                isLight = isLight,
                 onFocused = { FrontendSoundEngine.playNavigate(context, theme) },
                 onClick = onDismiss,
                 fillWidth = false,
@@ -3151,13 +3276,26 @@ private fun TVDialogOptionRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     fillWidth: Boolean = true,
+    isLight: Boolean = false,
 ) {
     var isFocused by remember { mutableStateOf(false) }
     val bgColor by animateColorAsState(
-        targetValue = if (isFocused) accentColor else Color.White.copy(alpha = 0.08f),
+        targetValue =
+            if (isFocused) {
+                accentColor
+            } else if (isLight) {
+                Color(0xFFF1EEE8)
+            } else {
+                Color.White.copy(alpha = 0.08f)
+            },
         label = "dialog_opt_bg",
     )
-    val contentColor = if (isFocused) Color.Black else Color.White
+    val contentColor =
+        if (isFocused) {
+            if (isLight) Color.White else Color.Black
+        } else {
+            if (isLight) Color(0xFF18181B) else Color.White
+        }
 
     Surface(
         modifier =
@@ -3174,7 +3312,12 @@ private fun TVDialogOptionRow(
                 .clickable(onClick = onClick),
         shape = RoundedCornerShape(10.dp),
         color = bgColor,
-        border = if (isFocused) BorderStroke(2.dp, Color.White) else BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+        border =
+            if (isFocused) {
+                BorderStroke(2.dp, if (isLight) Color(0xFF18181B) else Color.White)
+            } else {
+                BorderStroke(1.dp, if (isLight) Color(0x2218181B) else Color.White.copy(alpha = 0.12f))
+            },
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),

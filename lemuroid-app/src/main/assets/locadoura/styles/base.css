@@ -24,6 +24,8 @@
   --radius-sm: 8px;
   --radius-md: 14px;
   --radius-lg: 20px;
+  --radius-card: 14px;
+  --radius-btn: 10px;
   --font-display: "Segoe UI", system-ui, -apple-system, sans-serif;
   --font-body: "Segoe UI", system-ui, -apple-system, sans-serif;
   --density-pad: 14px;
@@ -2256,3 +2258,234 @@ img {
 /* Background source discovery must not obscure the immediately usable catalog. */
 .catalog-source-status { color: var(--text-secondary); font-size: 0.78rem; margin-inline-start: 8px; }
 .catalog-source-status:empty { display: none; }
+
+/* ==========================================================================
+   LIGHT APPEARANCE (Zyper OS Claro & Light Themes)
+   ========================================================================== */
+html[data-appearance="light"] {
+  --bg-art-frame: rgba(24, 24, 27, 0.05);
+  --shadow-card: 0 4px 16px rgba(24, 24, 27, 0.08);
+  --shadow-focus: 0 0 0 2.5px var(--focus-ring), 0 10px 24px rgba(24, 24, 27, 0.14);
+}
+
+html[data-appearance="light"] .sidebar {
+  box-shadow: -10px 0 32px rgba(24, 24, 27, 0.14);
+}
+
+html[data-appearance="light"] .modal-dialog {
+  box-shadow: 0 20px 48px rgba(24, 24, 27, 0.18);
+}
+
+html[data-appearance="light"] .tv-hero-scrim {
+  background: linear-gradient(
+    90deg,
+    var(--bg-app) 14%,
+    rgba(245, 243, 238, 0.88) 58%,
+    rgba(245, 243, 238, 0.42) 100%
+  );
+}
+
+html[data-appearance="light"] .game-gallery-caption-bar {
+  background: rgba(255, 255, 255, 0.92);
+  color: var(--text-secondary);
+}
+
+html[data-appearance="light"] .lib-poster-badge {
+  background: rgba(255, 255, 255, 0.94);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+html[data-appearance="light"] .lib-poster-badge.is-mod {
+  border-color: #d97706;
+  color: #b45309;
+}
+
+html[data-appearance="light"] .badge-warn,
+html[data-appearance="light"] .sb-badge-soon {
+  background: rgba(217, 119, 6, 0.14);
+  color: #92400e;
+  border-color: rgba(217, 119, 6, 0.36);
+}
+
+html[data-appearance="light"] .badge-source {
+  background: rgba(13, 148, 136, 0.12);
+  color: #0f766e;
+  border-color: rgba(13, 148, 136, 0.35);
+}
+
+html[data-appearance="light"] .badge-arch-64,
+html[data-appearance="light"] .lib-poster-del {
+  background: rgba(220, 38, 38, 0.10);
+  color: #b91c1c;
+  border-color: rgba(220, 38, 38, 0.32);
+}
+
+html[data-appearance="light"] .dl-progress-track {
+  background: rgba(24, 24, 27, 0.10);
+}
+
+html[data-appearance="light"] .sb-theme-swatch span {
+  border-color: rgba(24, 24, 27, 0.22);
+}
+
+html[data-appearance="light"] .photo-lightbox {
+  background: rgba(245, 243, 238, 0.96);
+}
+
+html[data-appearance="light"] .mobile-game-card:hover,
+html[data-appearance="light"] .sb-row:hover,
+html[data-appearance="light"] .sb-theme-card:hover,
+html[data-appearance="light"] .modal-result-row:hover {
+  border-color: var(--accent);
+  background: var(--bg-elevated);
+}
+
+/* ==========================================================================
+   SYSTEM-WIDE THEME LAYOUT VARIATIONS (Shared & Mobile Chrome)
+   ========================================================================== */
+html[data-layout] .mobile-game-card,
+html[data-layout] .lib-poster-card,
+html[data-layout] .modal-dialog,
+html[data-layout] .sb-row,
+html[data-layout] .sb-folder-card,
+html[data-layout] .sb-theme-card {
+  border-radius: var(--radius-card, var(--radius-md));
+}
+
+html[data-layout] .mobile-dl-btn,
+html[data-layout] .sb-btn,
+html[data-layout] .sb-btn-secondary,
+html[data-layout] .icon-btn {
+  border-radius: var(--radius-btn, var(--radius-sm));
+}
+
+/* Zyper OS Claro & Escuro: crisp OS pill header, elevated rounded cards, lime bar accent */
+html[data-layout="zyper-light"] .mobile-header,
+html[data-layout="zyper-dark"] .mobile-header {
+  border-bottom: 2px solid var(--accent);
+}
+
+html[data-layout="zyper-light"] .console-pill,
+html[data-layout="zyper-dark"] .console-pill {
+  border-radius: 999px;
+  border-width: 1.5px;
+}
+
+html[data-layout="zyper-light"] .mobile-game-card {
+  border: 1.5px solid var(--border-color);
+  box-shadow: 0 4px 14px rgba(24, 24, 27, 0.07);
+}
+
+html[data-layout="zyper-dark"] .mobile-game-card {
+  border: 1.5px solid rgba(163, 230, 53, 0.22);
+}
+
+/* Locadora: 90s video store warm gold marquee trim */
+html[data-layout="locadora"] .mobile-header {
+  border-bottom: 2px solid #ffc107;
+}
+
+html[data-layout="locadora"] .console-pill {
+  border-radius: 10px;
+}
+
+html[data-layout="locadora"] .mobile-game-card {
+  border-left: 3px solid #ffc107;
+}
+
+/* CineArcade: widescreen crimson bar */
+html[data-layout="cinema"] .mobile-header {
+  border-bottom: 2px solid #e50914;
+}
+
+html[data-layout="cinema"] .console-pill {
+  border-radius: 8px;
+}
+
+html[data-layout="cinema"] .mobile-game-card {
+  border-bottom: 2px solid rgba(229, 9, 20, 0.45);
+}
+
+/* Sala de Consoles: soft dock pills and cyan rim */
+html[data-layout="console"] .mobile-header {
+  border-bottom: 2px solid rgba(56, 232, 255, 0.55);
+}
+
+html[data-layout="console"] .console-pill {
+  border-radius: 999px;
+}
+
+html[data-layout="console"] .mobile-game-card {
+  border: 1.5px solid rgba(56, 232, 255, 0.26);
+}
+
+/* TV de Tubo: warm amber phosphor bezel */
+html[data-layout="crt"] .mobile-header {
+  border-bottom: 2px solid #ffb74d;
+}
+
+html[data-layout="crt"] .console-pill {
+  border-radius: 6px;
+}
+
+html[data-layout="crt"] .mobile-game-card {
+  border: 2px solid rgba(255, 183, 77, 0.35);
+}
+
+/* Retrô 80/90 Synthwave: sharp neon dual-color glow */
+html[data-layout="synthwave"] .mobile-header {
+  border-bottom: 2px solid #ff2a85;
+  box-shadow: 0 2px 14px rgba(0, 240, 255, 0.24);
+}
+
+html[data-layout="synthwave"] .console-pill {
+  border-radius: 6px;
+  border-color: rgba(0, 240, 255, 0.42);
+}
+
+html[data-layout="synthwave"] .mobile-game-card {
+  border: 1.5px solid rgba(0, 240, 255, 0.35);
+  box-shadow: 0 4px 16px rgba(255, 42, 133, 0.18);
+}
+
+/* Lado B (Rockstar): vinyl sleeve gold trim */
+html[data-layout="rockstar"] .mobile-header {
+  border-bottom: 2px solid #f5b942;
+}
+
+html[data-layout="rockstar"] .console-pill {
+  border-radius: 10px;
+}
+
+html[data-layout="rockstar"] .mobile-game-card {
+  border-left: 3px solid #f5b942;
+}
+
+/* Thrash Metal: sharp 4px industrial steel borders */
+html[data-layout="thrash"] .mobile-header {
+  border-bottom: 3px solid #ff4d2d;
+}
+
+html[data-layout="thrash"] .console-pill {
+  border-radius: 4px;
+  border-width: 2px;
+}
+
+html[data-layout="thrash"] .mobile-game-card {
+  border-radius: 4px;
+  border: 2px solid rgba(255, 77, 45, 0.42);
+}
+
+/* Vitrine 3D (Showcase): gallery rounded surfaces */
+html[data-layout="showcase"] .mobile-header {
+  border-bottom: 1.5px solid rgba(96, 165, 250, 0.45);
+}
+
+html[data-layout="showcase"] .console-pill {
+  border-radius: 999px;
+}
+
+html[data-layout="showcase"] .mobile-game-card {
+  border: 1.5px solid rgba(96, 165, 250, 0.28);
+}

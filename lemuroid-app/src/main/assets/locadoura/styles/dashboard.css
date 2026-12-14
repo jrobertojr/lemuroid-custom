@@ -121,3 +121,271 @@ html[data-mode="tv"] button:disabled { opacity: .45; cursor: default; }
 .library-search-row { display: flex; gap: 10px; align-items: center; }
 .library-search-row input { flex: 1; min-width: 0; width: 100%; min-height: 48px; }
 .library-search-row button { flex-shrink: 0; min-height: 48px; }
+
+/* ==========================================================================
+   SYSTEM-WIDE THEME LAYOUT VARIATIONS (TV Dashboard)
+   Preserves 5-col (>=1000px) / 4-col / 3-col grid lock, paging & focus engine.
+   ========================================================================== */
+html[data-appearance="light"] #tv-view .tv-game-card {
+  background: var(--bg-card);
+  border-color: var(--border-color);
+}
+html[data-appearance="light"] #tv-view .tv-game-card.is-focused {
+  background: var(--bg-surface);
+}
+html[data-appearance="light"] #tv-view .tv-console-card.is-active {
+  background: var(--accent);
+  color: var(--accent-contrast);
+  border-color: var(--accent);
+}
+html[data-appearance="light"] #tv-view .tv-status-bar {
+  background: var(--bg-surface);
+}
+html[data-appearance="light"] #tv-view .tv-prompt-bar {
+  background: var(--bg-surface);
+  border-top: 1px solid var(--border-color);
+}
+
+/* Zyper OS Claro: bright crisp rounded cards, pill console rail, lime bottom focus bar */
+html[data-layout="zyper-light"] #tv-view .tv-status-bar {
+  border-bottom: 2px solid var(--accent);
+}
+html[data-layout="zyper-light"] #tv-view .tv-console-card {
+  border-radius: 999px;
+  border-color: var(--border-color);
+  background: var(--bg-surface);
+}
+html[data-layout="zyper-light"] #tv-view .tv-console-card.is-active {
+  background: var(--accent);
+  color: var(--accent-contrast);
+  border-color: var(--accent);
+}
+html[data-layout="zyper-light"] #tv-view .tv-game-card {
+  border-radius: var(--radius-card, 20px);
+  border: 1.5px solid var(--border-color);
+  background: var(--bg-card);
+}
+html[data-layout="zyper-light"] #tv-view .tv-game-card.is-focused {
+  border-color: var(--accent);
+  border-bottom: 4px solid var(--accent);
+  outline: 2.5px solid var(--accent);
+}
+html[data-layout="zyper-light"] #tv-view .tv-top-btn,
+html[data-layout="zyper-light"] #tv-view .tv-primary-btn {
+  border-radius: var(--radius-btn, 16px);
+}
+
+/* Zyper OS Escuro: dark obsidian OS surface, pill console rail, electric lime focus bar */
+html[data-layout="zyper-dark"] #tv-view .tv-status-bar {
+  border-bottom: 2px solid rgba(163, 230, 53, 0.55);
+}
+html[data-layout="zyper-dark"] #tv-view .tv-console-card {
+  border-radius: 999px;
+  border-color: rgba(255, 255, 255, 0.12);
+}
+html[data-layout="zyper-dark"] #tv-view .tv-console-card.is-active {
+  background: var(--accent);
+  color: var(--accent-contrast);
+  border-color: var(--accent);
+}
+html[data-layout="zyper-dark"] #tv-view .tv-game-card {
+  border-radius: var(--radius-card, 20px);
+  border: 1.5px solid rgba(163, 230, 53, 0.16);
+  background: var(--bg-surface);
+}
+html[data-layout="zyper-dark"] #tv-view .tv-game-card.is-focused {
+  background: var(--bg-card);
+  border-color: var(--accent);
+  border-bottom: 4px solid var(--accent);
+  outline: 2.5px solid var(--accent);
+}
+html[data-layout="zyper-dark"] #tv-view .tv-top-btn,
+html[data-layout="zyper-dark"] #tv-view .tv-primary-btn {
+  border-radius: var(--radius-btn, 16px);
+}
+
+/* Locadora: warm gold marquee header & VHS shelf trim */
+html[data-layout="locadora"] #tv-view .tv-status-bar {
+  border-bottom: 2px solid #ffc107;
+}
+html[data-layout="locadora"] #tv-view .tv-console-card {
+  border-radius: 10px;
+}
+html[data-layout="locadora"] #tv-view .tv-console-card.is-active {
+  border-color: #ffc107;
+  border-bottom: 3px solid #ffc107;
+}
+html[data-layout="locadora"] #tv-view .tv-game-card {
+  border-radius: 12px;
+  border: 1.5px solid rgba(255, 193, 7, 0.22);
+  background: var(--bg-surface);
+}
+html[data-layout="locadora"] #tv-view .tv-game-card.is-focused {
+  border-color: #ffc107;
+  outline: 2.5px solid #ffc107;
+}
+
+/* CineArcade: crimson cinema top chrome & sleek widescreen poster framing */
+html[data-layout="cinema"] #tv-view .tv-status-bar {
+  border-bottom: 2px solid #e50914;
+}
+html[data-layout="cinema"] #tv-view .tv-console-card {
+  border-radius: 6px;
+}
+html[data-layout="cinema"] #tv-view .tv-console-card.is-active {
+  background: #e50914;
+  color: #ffffff;
+  border-color: #e50914;
+}
+html[data-layout="cinema"] #tv-view .tv-game-card {
+  border-radius: 12px;
+  border: 1.5px solid rgba(255, 255, 255, 0.10);
+  background: var(--bg-surface);
+}
+html[data-layout="cinema"] #tv-view .tv-game-card.is-focused {
+  border-color: #e50914;
+  border-bottom: 3px solid #f59e0b;
+  outline: 2.5px solid #e50914;
+}
+
+/* Sala de Consoles: rounded cyan dock pills & gallery cards */
+html[data-layout="console"] #tv-view .tv-status-bar {
+  border-bottom: 2px solid rgba(56, 232, 255, 0.50);
+}
+html[data-layout="console"] #tv-view .tv-console-card {
+  border-radius: 999px;
+}
+html[data-layout="console"] #tv-view .tv-console-card.is-active {
+  border-color: #38e8ff;
+  color: #38e8ff;
+}
+html[data-layout="console"] #tv-view .tv-game-card {
+  border-radius: 20px;
+  border: 1.5px solid rgba(56, 232, 255, 0.20);
+  background: var(--bg-surface);
+}
+html[data-layout="console"] #tv-view .tv-game-card.is-focused {
+  border-color: #38e8ff;
+  outline: 2.5px solid #38e8ff;
+}
+
+/* TV de Tubo (CRT): amber phosphor frame & channel selector rail */
+html[data-layout="crt"] #tv-view .tv-status-bar {
+  border-bottom: 2px solid #ffb74d;
+}
+html[data-layout="crt"] #tv-view .tv-console-card {
+  border-radius: 6px;
+  border: 1.5px solid rgba(255, 183, 77, 0.20);
+}
+html[data-layout="crt"] #tv-view .tv-console-card.is-active {
+  border-color: #ffb74d;
+  color: #4cff6a;
+}
+html[data-layout="crt"] #tv-view .tv-game-card {
+  border-radius: 10px;
+  border: 2px solid rgba(255, 183, 77, 0.28);
+  background: var(--bg-surface);
+}
+html[data-layout="crt"] #tv-view .tv-game-card.is-focused {
+  border-color: #4cff6a;
+  outline: 2.5px solid #ffb74d;
+}
+
+/* Retrô 80/90 (Synthwave): sharp neon magenta + cyan laser trim */
+html[data-layout="synthwave"] #tv-view .tv-status-bar {
+  border-bottom: 2px solid #ff2a85;
+}
+html[data-layout="synthwave"] #tv-view .tv-console-card {
+  border-radius: 6px;
+  border-color: rgba(0, 240, 255, 0.26);
+}
+html[data-layout="synthwave"] #tv-view .tv-console-card.is-active {
+  background: #ff2a85;
+  color: #ffffff;
+  border-color: #00f0ff;
+}
+html[data-layout="synthwave"] #tv-view .tv-game-card {
+  border-radius: 8px;
+  border: 1.5px solid rgba(0, 240, 255, 0.28);
+  background: var(--bg-surface);
+}
+html[data-layout="synthwave"] #tv-view .tv-game-card.is-focused {
+  border-color: #00f0ff;
+  outline: 2.5px solid #ff2a85;
+}
+
+/* Lado B (Rockstar): warm vinyl gold & vermilion trim */
+html[data-layout="rockstar"] #tv-view .tv-status-bar {
+  border-bottom: 2px solid #f5b942;
+}
+html[data-layout="rockstar"] #tv-view .tv-console-card {
+  border-radius: 10px;
+}
+html[data-layout="rockstar"] #tv-view .tv-console-card.is-active {
+  border-color: #f5b942;
+  color: #f5b942;
+}
+html[data-layout="rockstar"] #tv-view .tv-game-card {
+  border-radius: 12px;
+  border: 1.5px solid rgba(245, 185, 66, 0.22);
+  background: var(--bg-surface);
+}
+html[data-layout="rockstar"] #tv-view .tv-game-card.is-focused {
+  border-color: #f5b942;
+  border-bottom: 3px solid #e05a47;
+  outline: 2.5px solid #f5b942;
+}
+
+/* Thrash Metal: sharp 4px industrial steel borders & ember focus */
+html[data-layout="thrash"] #tv-view .tv-status-bar {
+  border-bottom: 3px solid #ff4d2d;
+}
+html[data-layout="thrash"] #tv-view .tv-console-card {
+  border-radius: 4px;
+  border: 2px solid rgba(255, 77, 45, 0.24);
+}
+html[data-layout="thrash"] #tv-view .tv-console-card.is-active {
+  background: #ff4d2d;
+  color: #ffffff;
+  border-color: #ffb020;
+}
+html[data-layout="thrash"] #tv-view .tv-game-card {
+  border-radius: 4px;
+  border: 2px solid rgba(255, 77, 45, 0.30);
+  background: var(--bg-surface);
+}
+html[data-layout="thrash"] #tv-view .tv-game-card.is-focused {
+  border-color: #ffb020;
+  outline: 3px solid #ff4d2d;
+}
+html[data-layout="thrash"] #tv-view .tv-top-btn,
+html[data-layout="thrash"] #tv-view .tv-primary-btn {
+  border-radius: 4px;
+}
+
+/* Vitrine 3D (Showcase): smooth gallery cards & sky-blue accent */
+html[data-layout="showcase"] #tv-view .tv-status-bar {
+  border-bottom: 2px solid rgba(96, 165, 250, 0.45);
+}
+html[data-layout="showcase"] #tv-view .tv-console-card {
+  border-radius: 999px;
+}
+html[data-layout="showcase"] #tv-view .tv-console-card.is-active {
+  border-color: #60a5fa;
+  color: #60a5fa;
+}
+html[data-layout="showcase"] #tv-view .tv-game-card {
+  border-radius: 22px;
+  border: 1.5px solid rgba(96, 165, 250, 0.22);
+  background: var(--bg-surface);
+}
+html[data-layout="showcase"] #tv-view .tv-game-card.is-focused {
+  border-color: #60a5fa;
+  border-bottom: 3px solid #fbbf24;
+  outline: 2.5px solid #60a5fa;
+}
+
+/* Essencial: restrained clean cards */
+html[data-layout="essential"] #tv-view .tv-game-card {
+  border-radius: 14px;
+}

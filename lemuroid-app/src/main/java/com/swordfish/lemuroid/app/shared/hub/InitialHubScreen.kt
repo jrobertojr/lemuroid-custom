@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -87,7 +88,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -619,14 +619,28 @@ fun InitialHubScreen(
 
                         HubOverlayState.NONE -> {
                             val topBarItemCount = if (onRequestExit != null) 2 else 1
+                            val layout = visuals.hubLayout
+                            val isCinemaHero = !cardsAreVertical && layout == HubLayoutVariant.CINEMA_HERO
+                            val isSplitDeck =
+                                !cardsAreVertical &&
+                                    (layout == HubLayoutVariant.VINYL_STAGE || layout == HubLayoutVariant.ZYPER_OS)
                             when (code) {
                                 KeyEvent.KEYCODE_DPAD_UP -> {
                                     if (focusedRow == 1) {
-                                        if (cardsAreVertical && selectedCardIndex > 0) {
-                                            selectedCardIndex -= 1
-                                        } else {
-                                            focusedRow = 0
-                                            topBarFocusIndex = topBarFocusIndex.coerceIn(0, topBarItemCount - 1)
+                                        when {
+                                            cardsAreVertical && selectedCardIndex > 0 -> {
+                                                selectedCardIndex -= 1
+                                            }
+                                            isCinemaHero && selectedCardIndex > 0 -> {
+                                                selectedCardIndex = 0
+                                            }
+                                            isSplitDeck && selectedCardIndex == 2 -> {
+                                                selectedCardIndex = 1
+                                            }
+                                            else -> {
+                                                focusedRow = 0
+                                                topBarFocusIndex = topBarFocusIndex.coerceIn(0, topBarItemCount - 1)
+                                            }
                                         }
                                         FrontendSoundEngine.playNavigate(context, activeTheme)
                                     }
@@ -635,9 +649,20 @@ fun InitialHubScreen(
                                 KeyEvent.KEYCODE_DPAD_DOWN -> {
                                     if (focusedRow == 0) {
                                         focusedRow = 1
+                                        if (isCinemaHero) {
+                                            selectedCardIndex = 0
+                                        } else if (isSplitDeck && selectedCardIndex == 2) {
+                                            selectedCardIndex = 1
+                                        }
                                         FrontendSoundEngine.playNavigate(context, activeTheme)
                                     } else if (cardsAreVertical && selectedCardIndex < cards.lastIndex) {
                                         selectedCardIndex += 1
+                                        FrontendSoundEngine.playNavigate(context, activeTheme)
+                                    } else if (isCinemaHero && selectedCardIndex == 0) {
+                                        selectedCardIndex = 1
+                                        FrontendSoundEngine.playNavigate(context, activeTheme)
+                                    } else if (isSplitDeck && selectedCardIndex == 1) {
+                                        selectedCardIndex = 2
                                         FrontendSoundEngine.playNavigate(context, activeTheme)
                                     }
                                     true
@@ -645,6 +670,10 @@ fun InitialHubScreen(
                                 KeyEvent.KEYCODE_DPAD_LEFT -> {
                                     if (focusedRow == 0) {
                                         topBarFocusIndex = (topBarFocusIndex - 1).coerceAtLeast(0)
+                                    } else if (isCinemaHero) {
+                                        if (selectedCardIndex == 2) selectedCardIndex = 1
+                                    } else if (isSplitDeck) {
+                                        if (selectedCardIndex == 1 || selectedCardIndex == 2) selectedCardIndex = 0
                                     } else if (!cardsAreVertical) {
                                         selectedCardIndex = (selectedCardIndex - 1).coerceAtLeast(0)
                                     }
@@ -654,6 +683,10 @@ fun InitialHubScreen(
                                 KeyEvent.KEYCODE_DPAD_RIGHT -> {
                                     if (focusedRow == 0) {
                                         topBarFocusIndex = (topBarFocusIndex + 1).coerceAtMost(topBarItemCount - 1)
+                                    } else if (isCinemaHero) {
+                                        if (selectedCardIndex == 1) selectedCardIndex = 2
+                                    } else if (isSplitDeck) {
+                                        if (selectedCardIndex == 0) selectedCardIndex = 1
                                     } else if (!cardsAreVertical) {
                                         selectedCardIndex = (selectedCardIndex + 1).coerceAtMost(cards.lastIndex)
                                     }
@@ -735,11 +768,16 @@ fun InitialHubScreen(
             modifier = Modifier.fillMaxSize(),
         )
 
-        // Cinematic themed scrim
+        // Cinematic themed scrim (respects Light Mode for Zyper OS Claro)
         val hubScrimBrush =
             remember(visuals) {
                 Brush.verticalGradient(
-                    colors = listOf(visuals.scrimTop, Color(0x88090C12), visuals.scrimBottom),
+                    colors =
+                        listOf(
+                            visuals.scrimTop,
+                            visuals.surfaceBg.copy(alpha = if (visuals.isLight) 0.78f else 0.56f),
+                            visuals.scrimBottom,
+                        ),
                 )
             }
         Box(
@@ -759,33 +797,94 @@ fun InitialHubScreen(
         ) {
             val isLandscape = maxWidth >= maxHeight
             SideEffect { cardsAreVertical = !isLandscape }
+            val isZyperOs = visuals.hubLayout == HubLayoutVariant.ZYPER_OS
 
             Column(
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.SpaceBetween,
             ) {
-                // CLEAN CONSOLE-OS TOP BAR: Brand on left, single Configurações button on right
+                // CLEAN CONSOLE-OS TOP BAR: Brand on left, optional Zyper OS status pill, Configurações + Sair on right
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    HubDashboardHeader(
-                        visuals = visuals,
-                        title = "Sua central de jogos",
-                        subtitle = "$totalGames jogos • $totalSystems sistemas • ${visuals.displayName}",
-                        activeModule = null,
-                        modifier = Modifier.weight(1f),
-                    )
+                    if (isZyperOs && isLandscape) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Surface(
+                                color = visuals.accent,
+                                shape = RoundedCornerShape(50),
+                            ) {
+                                Text(
+                                    text = "ZYPER OS",
+                                    color = visuals.accentContrast,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Black,
+                                    letterSpacing = 1.4.sp,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                )
+                            }
+                            Surface(
+                                color = visuals.cardSurface,
+                                shape = RoundedCornerShape(50),
+                                border = BorderStroke(1.dp, visuals.cardBorder),
+                            ) {
+                                Text(
+                                    text = "$totalGames jogos  •  $totalSystems sistemas  •  ${visuals.displayName}",
+                                    color = visuals.textSecondary,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp),
+                                )
+                            }
+                        }
+                    } else {
+                        HubDashboardHeader(
+                            visuals = visuals,
+                            title = "Sua central de jogos",
+                            subtitle = "$totalGames jogos • $totalSystems sistemas • ${visuals.displayName}",
+                            activeModule = null,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
 
                     // Top-right actions: Configurações (Temas & Pastas inside) + Sair
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        val cfgShape = RoundedCornerShape(10.dp)
+                        val cfgShape =
+                            if (isZyperOs) {
+                                RoundedCornerShape(50)
+                            } else {
+                                RoundedCornerShape(visuals.cornerRadiusDp.coerceIn(4, 14).dp)
+                            }
                         val isCfgFocused =
                             overlayState == HubOverlayState.NONE && focusedRow == 0 && topBarFocusIndex == 0
+                        val cfgBg =
+                            if (isCfgFocused) {
+                                visuals.accent.copy(alpha = if (visuals.isLight) 0.22f else 0.28f)
+                            } else {
+                                visuals.cardSurface
+                            }
+                        val cfgBorder =
+                            if (isCfgFocused) {
+                                if (visuals.isLight) visuals.accent else Color.White
+                            } else {
+                                visuals.cardBorder
+                            }
+                        val cfgIconTint =
+                            if (isCfgFocused) {
+                                if (visuals.isLight) visuals.accent else Color.White
+                            } else {
+                                visuals.accent
+                            }
                         Row(
                             modifier =
                                 Modifier
@@ -795,12 +894,10 @@ fun InitialHubScreen(
                                         scaleY = s
                                     }
                                     .clip(cfgShape)
-                                    .background(
-                                        if (isCfgFocused) visuals.accent.copy(alpha = 0.28f) else Color(0xCC101520),
-                                    )
+                                    .background(cfgBg)
                                     .border(
                                         width = if (isCfgFocused) 2.4.dp else 1.2.dp,
-                                        color = if (isCfgFocused) Color.White else visuals.accent.copy(alpha = 0.55f),
+                                        color = cfgBorder,
                                         shape = cfgShape,
                                     )
                                     .clickable {
@@ -817,7 +914,7 @@ fun InitialHubScreen(
                                 Icon(
                                     imageVector = Icons.Default.Settings,
                                     contentDescription = "Configurações",
-                                    tint = if (isCfgFocused) Color.White else visuals.accent,
+                                    tint = cfgIconTint,
                                     modifier = Modifier.size(17.dp),
                                 )
                                 if (availableRelease?.canDownload == true) {
@@ -827,14 +924,14 @@ fun InitialHubScreen(
                                                 .size(7.dp)
                                                 .clip(CircleShape)
                                                 .background(visuals.accent)
-                                                .border(1.dp, Color(0xFF101520), CircleShape),
+                                                .border(1.dp, visuals.cardSurface, CircleShape),
                                     )
                                 }
                             }
                             if (isLandscape) {
                                 Text(
                                     text = "Configurações",
-                                    color = Color.White,
+                                    color = visuals.textPrimary,
                                     fontSize = 12.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
@@ -845,6 +942,27 @@ fun InitialHubScreen(
                         if (onRequestExit != null) {
                             val isExitFocused =
                                 overlayState == HubOverlayState.NONE && focusedRow == 0 && topBarFocusIndex == 1
+                            val exitBg =
+                                when {
+                                    visuals.isLight && isExitFocused -> Color(0xFFFEE2E2)
+                                    visuals.isLight -> Color(0xF2FEF2F2)
+                                    isExitFocused -> Color(0xE65C1920)
+                                    else -> Color(0xCC241014)
+                                }
+                            val exitBorder =
+                                when {
+                                    visuals.isLight && isExitFocused -> Color(0xFFDC2626)
+                                    visuals.isLight -> Color(0x88DC2626)
+                                    isExitFocused -> Color.White
+                                    else -> Color(0x99FF5252)
+                                }
+                            val exitIconTint =
+                                when {
+                                    visuals.isLight -> Color(0xFFB91C1C)
+                                    isExitFocused -> Color.White
+                                    else -> Color(0xFFFF6B6B)
+                                }
+                            val exitTextColor = if (visuals.isLight) Color(0xFF991B1B) else Color.White
                             Row(
                                 modifier =
                                     Modifier
@@ -854,12 +972,10 @@ fun InitialHubScreen(
                                             scaleY = s
                                         }
                                         .clip(cfgShape)
-                                        .background(
-                                            if (isExitFocused) Color(0xE65C1920) else Color(0xCC241014),
-                                        )
+                                        .background(exitBg)
                                         .border(
                                             width = if (isExitFocused) 2.4.dp else 1.2.dp,
-                                            color = if (isExitFocused) Color.White else Color(0x99FF5252),
+                                            color = exitBorder,
                                             shape = cfgShape,
                                         )
                                         .clickable {
@@ -874,12 +990,12 @@ fun InitialHubScreen(
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.ExitToApp,
                                     contentDescription = "Sair",
-                                    tint = if (isExitFocused) Color.White else Color(0xFFFF6B6B),
+                                    tint = exitIconTint,
                                     modifier = Modifier.size(17.dp),
                                 )
                                 Text(
                                     text = "Sair",
-                                    color = Color.White,
+                                    color = exitTextColor,
                                     fontSize = 12.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
@@ -891,30 +1007,152 @@ fun InitialHubScreen(
 
                 // CENTER: 3 HERO CONSOLE CARDS (JOGAR · LOCADORA · MULTIPLAYER)
                 if (isLandscape) {
-                    Row(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .weight(1f)
-                                .padding(vertical = 24.dp),
-                        horizontalArrangement = Arrangement.spacedBy(20.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        cards.forEachIndexed { idx, spec ->
-                            HubSystemCard(
-                                spec = spec,
-                                visuals = visuals,
-                                isSelected = overlayState == HubOverlayState.NONE && focusedRow == 1 && idx == selectedCardIndex,
-                                onClick = {
-                                    focusedRow = 1
-                                    selectedCardIndex = idx
-                                    openModule(spec.module)
-                                },
+                    when (visuals.hubLayout) {
+                        HubLayoutVariant.CINEMA_HERO -> {
+                            Column(
                                 modifier =
                                     Modifier
+                                        .fillMaxWidth()
                                         .weight(1f)
-                                        .fillMaxHeight(0.84f),
-                            )
+                                        .padding(vertical = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(14.dp),
+                            ) {
+                                HubSystemCard(
+                                    spec = cards[0],
+                                    cardIndex = 0,
+                                    visuals = visuals,
+                                    isSelected = overlayState == HubOverlayState.NONE && focusedRow == 1 && selectedCardIndex == 0,
+                                    onClick = {
+                                        focusedRow = 1
+                                        selectedCardIndex = 0
+                                        openModule(cards[0].module)
+                                    },
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .weight(1.15f),
+                                )
+                                Row(
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .weight(0.85f),
+                                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                ) {
+                                    for (idx in 1..2) {
+                                        val spec = cards[idx]
+                                        HubSystemCard(
+                                            spec = spec,
+                                            cardIndex = idx,
+                                            visuals = visuals,
+                                            isSelected = overlayState == HubOverlayState.NONE && focusedRow == 1 && idx == selectedCardIndex,
+                                            isCompact = true,
+                                            onClick = {
+                                                focusedRow = 1
+                                                selectedCardIndex = idx
+                                                openModule(spec.module)
+                                            },
+                                            modifier =
+                                                Modifier
+                                                    .weight(1f)
+                                                    .fillMaxHeight(),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        HubLayoutVariant.VINYL_STAGE,
+                        HubLayoutVariant.ZYPER_OS,
+                        -> {
+                            Row(
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .weight(1f)
+                                        .padding(vertical = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(18.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                HubSystemCard(
+                                    spec = cards[0],
+                                    cardIndex = 0,
+                                    visuals = visuals,
+                                    isSelected = overlayState == HubOverlayState.NONE && focusedRow == 1 && selectedCardIndex == 0,
+                                    onClick = {
+                                        focusedRow = 1
+                                        selectedCardIndex = 0
+                                        openModule(cards[0].module)
+                                    },
+                                    modifier =
+                                        Modifier
+                                            .weight(1.35f)
+                                            .fillMaxHeight(0.88f),
+                                )
+                                Column(
+                                    modifier =
+                                        Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight(0.88f),
+                                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                                ) {
+                                    for (idx in 1..2) {
+                                        val spec = cards[idx]
+                                        HubSystemCard(
+                                            spec = spec,
+                                            cardIndex = idx,
+                                            visuals = visuals,
+                                            isSelected = overlayState == HubOverlayState.NONE && focusedRow == 1 && idx == selectedCardIndex,
+                                            isCompact = true,
+                                            onClick = {
+                                                focusedRow = 1
+                                                selectedCardIndex = idx
+                                                openModule(spec.module)
+                                            },
+                                            modifier =
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .weight(1f),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        else -> {
+                            val heightFraction =
+                                when (visuals.hubLayout) {
+                                    HubLayoutVariant.SHELF_VERTICAL -> 0.90f
+                                    HubLayoutVariant.CONSOLE_DOCK, HubLayoutVariant.SHOWCASE_3D -> 0.80f
+                                    else -> 0.84f
+                                }
+                            Row(
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .weight(1f)
+                                        .padding(vertical = 20.dp),
+                                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                cards.forEachIndexed { idx, spec ->
+                                    HubSystemCard(
+                                        spec = spec,
+                                        cardIndex = idx,
+                                        visuals = visuals,
+                                        isSelected = overlayState == HubOverlayState.NONE && focusedRow == 1 && idx == selectedCardIndex,
+                                        onClick = {
+                                            focusedRow = 1
+                                            selectedCardIndex = idx
+                                            openModule(spec.module)
+                                        },
+                                        modifier =
+                                            Modifier
+                                                .weight(1f)
+                                                .fillMaxHeight(heightFraction),
+                                    )
+                                }
+                            }
                         }
                     }
                 } else {
@@ -929,8 +1167,10 @@ fun InitialHubScreen(
                         cards.forEachIndexed { idx, spec ->
                             HubSystemCard(
                                 spec = spec,
+                                cardIndex = idx,
                                 visuals = visuals,
                                 isSelected = overlayState == HubOverlayState.NONE && focusedRow == 1 && idx == selectedCardIndex,
+                                isCompact = true,
                                 onClick = {
                                     focusedRow = 1
                                     selectedCardIndex = idx
@@ -959,6 +1199,7 @@ fun InitialHubScreen(
                                     GamepadGlyph.SELECT to "Sincronizar",
                                     GamepadGlyph.START to "Configurações",
                                 ),
+                            textColor = visuals.textPrimary,
                             containerColor = visuals.cardSurface,
                             borderColor = visuals.cardBorder,
                         )
@@ -974,7 +1215,7 @@ fun InitialHubScreen(
                 ?: syncCompletedNotice
                 ?: "Sincronizando biblioteca (Jogar, Locadora e Multiplayer)..."
         if (activeFloatingProgress || syncCompletedNotice != null) {
-            val toastShape = RoundedCornerShape(14.dp)
+            val toastShape = RoundedCornerShape(visuals.cornerRadiusDp.coerceIn(8, 18).dp)
             Column(
                 modifier =
                     Modifier
@@ -983,7 +1224,7 @@ fun InitialHubScreen(
                         .padding(top = 14.dp, start = 20.dp, end = 20.dp)
                         .fillMaxWidth(if (isTvMode) 0.56f else 0.90f)
                         .clip(toastShape)
-                        .background(Color(0xEB0D1320))
+                        .background(if (visuals.isLight) visuals.cardSurface else Color(0xEB0D1320))
                         .border(1.4.dp, visuals.accent.copy(alpha = 0.85f), toastShape)
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -1001,7 +1242,7 @@ fun InitialHubScreen(
                     }
                     Text(
                         text = floatingMessage,
-                        color = Color.White,
+                        color = visuals.textPrimary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 2,
@@ -1013,13 +1254,13 @@ fun InitialHubScreen(
                         LinearProgressIndicator(
                             progress = { updateProgressPct / 100f },
                             color = visuals.accent,
-                            trackColor = Color.White.copy(alpha = 0.16f),
+                            trackColor = visuals.textPrimary.copy(alpha = 0.16f),
                             modifier = Modifier.fillMaxWidth().height(3.5.dp).clip(RoundedCornerShape(4.dp)),
                         )
                     } else {
                         LinearProgressIndicator(
                             color = visuals.accent,
-                            trackColor = Color.White.copy(alpha = 0.16f),
+                            trackColor = visuals.textPrimary.copy(alpha = 0.16f),
                             modifier = Modifier.fillMaxWidth().height(3.5.dp).clip(RoundedCornerShape(4.dp)),
                         )
                     }
@@ -1086,44 +1327,93 @@ fun InitialHubScreen(
 @Composable
 private fun HubSystemCard(
     spec: HubCardSpec,
+    cardIndex: Int,
     visuals: HubThemeVisuals,
     isSelected: Boolean,
+    isCompact: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val borderColor = if (isSelected) visuals.accent else Color.White.copy(alpha = 0.14f)
-    val shape = remember { RoundedCornerShape(12.dp) }
+    val layout = visuals.hubLayout
+    val shape = remember(visuals.cornerRadiusDp) { RoundedCornerShape(visuals.cornerRadiusDp.dp) }
+    val unselectedBorderColor =
+        if (visuals.isLight) visuals.textPrimary.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.14f)
+    val borderColor = if (isSelected) visuals.accent else unselectedBorderColor
     val bgBrush =
         remember(visuals, isSelected) {
-            Brush.verticalGradient(
-                colors =
-                    if (isSelected) {
-                        listOf(
-                            visuals.accent.copy(alpha = 0.26f),
-                            visuals.cardSurface,
-                            Color(0xEE0B0E14),
-                        )
-                    } else {
-                        listOf(visuals.cardSurface.copy(alpha = 0.78f), Color(0xDD0B0E14))
-                    },
-            )
+            if (visuals.isLight) {
+                Brush.verticalGradient(
+                    colors =
+                        if (isSelected) {
+                            listOf(visuals.cardSurface, visuals.surfaceBg)
+                        } else {
+                            listOf(visuals.cardSurface, visuals.cardSurface)
+                        },
+                )
+            } else {
+                Brush.verticalGradient(
+                    colors =
+                        if (isSelected) {
+                            listOf(
+                                visuals.accent.copy(alpha = 0.24f),
+                                visuals.cardSurface,
+                                visuals.surfaceBg.copy(alpha = 0.96f),
+                            )
+                        } else {
+                            listOf(visuals.cardSurface.copy(alpha = 0.84f), visuals.surfaceBg.copy(alpha = 0.92f))
+                        },
+                )
+            }
         }
     val overlayScrim =
-        remember {
-            Brush.verticalGradient(
-                0f to Color(0x22090D16),
-                0.45f to Color.Transparent,
-                0.68f to Color(0xDF0B101B),
-                1f to Color(0xFF0B101B),
-            )
+        remember(visuals, isCompact) {
+            if (visuals.isLight) {
+                Brush.verticalGradient(
+                    0f to Color.Transparent,
+                    (if (isCompact) 0.28f else 0.42f) to visuals.cardSurface.copy(alpha = 0.62f),
+                    (if (isCompact) 0.52f else 0.64f) to visuals.cardSurface.copy(alpha = 0.94f),
+                    1f to visuals.cardSurface,
+                )
+            } else {
+                Brush.verticalGradient(
+                    0f to visuals.surfaceBg.copy(alpha = 0.18f),
+                    (if (isCompact) 0.30f else 0.45f) to Color.Transparent,
+                    (if (isCompact) 0.56f else 0.68f) to visuals.surfaceBg.copy(alpha = 0.88f),
+                    1f to visuals.surfaceBg.copy(alpha = 0.98f),
+                )
+            }
+        }
+
+    val synthBorderBrush =
+        remember(visuals.accent, visuals.secondaryAccent) {
+            Brush.linearGradient(colors = listOf(visuals.accent, visuals.secondaryAccent))
+        }
+    val dockTopGlowBrush =
+        remember(visuals.accent, visuals.secondaryAccent) {
+            Brush.horizontalGradient(colors = listOf(visuals.accent, visuals.secondaryAccent))
+        }
+    val borderModifier =
+        if (layout == HubLayoutVariant.SYNTH_GRID && isSelected) {
+            Modifier.border(width = 2.5.dp, brush = synthBorderBrush, shape = shape)
+        } else {
+            Modifier.border(width = if (isSelected) 2.5.dp else 1.dp, color = borderColor, shape = shape)
+        }
+    val liftModifier =
+        if (layout == HubLayoutVariant.ZYPER_OS) {
+            Modifier.graphicsLayer {
+                translationY = if (isSelected) -4.dp.toPx() else 0f
+            }
+        } else {
+            Modifier
         }
 
     Box(
         modifier =
             modifier
+                .then(liftModifier)
                 .clip(shape)
                 .background(bgBrush)
-                .border(width = if (isSelected) 2.5.dp else 1.dp, color = borderColor, shape = shape)
+                .then(borderModifier)
                 .clickable(onClick = onClick),
     ) {
         val artwork = when (spec.module) {
@@ -1134,16 +1424,126 @@ private fun HubSystemCard(
         Image(
             bitmap = ImageBitmap.imageResource(artwork),
             contentDescription = null,
-            contentScale = ContentScale.FillWidth,
+            contentScale = if (layout == HubLayoutVariant.CINEMA_HERO && cardIndex == 0) ContentScale.Crop else ContentScale.FillWidth,
             filterQuality = FilterQuality.None,
             alignment = Alignment.TopCenter,
-            modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter),
+            modifier =
+                if (layout == HubLayoutVariant.CINEMA_HERO && cardIndex == 0) {
+                    Modifier.matchParentSize()
+                } else {
+                    Modifier.fillMaxWidth().align(Alignment.TopCenter)
+                },
         )
         Box(
             Modifier.matchParentSize().background(overlayScrim),
         )
+
+        // Layout-specific structural chrome (lightweight static strips, zero frame loops)
+        when (layout) {
+            HubLayoutVariant.SHELF_VERTICAL -> {
+                Box(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .align(Alignment.TopCenter)
+                            .background(if (isSelected) visuals.accent else visuals.secondaryAccent.copy(alpha = 0.65f)),
+                )
+                Box(
+                    modifier =
+                        Modifier
+                            .fillMaxHeight()
+                            .width(5.dp)
+                            .align(Alignment.CenterStart)
+                            .background(if (isSelected) visuals.accent else visuals.accent.copy(alpha = 0.35f)),
+                )
+            }
+            HubLayoutVariant.CONSOLE_DOCK,
+            HubLayoutVariant.SHOWCASE_3D,
+            -> {
+                Box(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .height(if (isSelected) 3.5.dp else 2.dp)
+                            .align(Alignment.TopCenter)
+                            .background(
+                                if (isSelected) dockTopGlowBrush else Brush.horizontalGradient(listOf(visuals.accent.copy(alpha = 0.35f), visuals.secondaryAccent.copy(alpha = 0.25f))),
+                            ),
+                )
+            }
+            HubLayoutVariant.STEEL_RACK -> {
+                Box(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .align(Alignment.TopCenter)
+                            .background(if (isSelected) visuals.accent else visuals.accent.copy(alpha = 0.45f)),
+                )
+                Box(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .align(Alignment.BottomCenter)
+                            .background(if (isSelected) visuals.accent else visuals.secondaryAccent.copy(alpha = 0.35f)),
+                )
+            }
+            HubLayoutVariant.ZYPER_OS -> {
+                if (isSelected) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .align(Alignment.BottomCenter)
+                                .background(visuals.accent),
+                    )
+                    Box(
+                        modifier =
+                            Modifier
+                                .fillMaxHeight()
+                                .width(4.dp)
+                                .align(Alignment.CenterStart)
+                                .background(visuals.accent),
+                    )
+                }
+            }
+            HubLayoutVariant.VINYL_STAGE,
+            HubLayoutVariant.CINEMA_HERO,
+            -> {
+                if (isSelected) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .height(3.5.dp)
+                                .align(Alignment.BottomCenter)
+                                .background(visuals.accent),
+                    )
+                }
+            }
+            else -> Unit
+        }
+
+        val cardPadding = if (isCompact) 14.dp else 18.dp
+        val startExtraPadding =
+            when (layout) {
+                HubLayoutVariant.SHELF_VERTICAL -> 6.dp
+                HubLayoutVariant.ZYPER_OS -> if (isSelected) 4.dp else 0.dp
+                else -> 0.dp
+            }
         Column(
-            modifier = Modifier.fillMaxSize().padding(18.dp),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(
+                        start = cardPadding + startExtraPadding,
+                        end = cardPadding,
+                        top = cardPadding,
+                        bottom = cardPadding,
+                    ),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
             Row(
@@ -1151,32 +1551,82 @@ private fun HubSystemCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(
-                    modifier =
-                        Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(
-                                if (isSelected) visuals.accent else visuals.accent.copy(alpha = 0.18f),
-                            ),
-                    contentAlignment = Alignment.Center,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Icon(
-                        imageVector = spec.icon,
-                        contentDescription = spec.title,
-                        tint = if (isSelected) Color(0xFF0A0D12) else visuals.accent,
-                        modifier = Modifier.size(22.dp),
-                    )
+                    Box(
+                        modifier =
+                            Modifier
+                                .size(if (isCompact) 32.dp else 36.dp)
+                                .clip(RoundedCornerShape(visuals.cornerRadiusDp.coerceIn(4, 16).dp))
+                                .background(
+                                    if (isSelected) visuals.accent else visuals.accent.copy(alpha = if (visuals.isLight) 0.14f else 0.18f),
+                                ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = spec.icon,
+                            contentDescription = spec.title,
+                            tint = if (isSelected) visuals.accentContrast else visuals.accent,
+                            modifier = Modifier.size(if (isCompact) 19.dp else 22.dp),
+                        )
+                    }
+                    when (layout) {
+                        HubLayoutVariant.CRT_CHANNEL -> {
+                            Surface(
+                                color = visuals.surfaceBg.copy(alpha = 0.85f),
+                                shape = RoundedCornerShape(4.dp),
+                                border = BorderStroke(1.dp, visuals.accent.copy(alpha = 0.7f)),
+                            ) {
+                                Text(
+                                    text = "CH-0${cardIndex + 1}",
+                                    color = if (isSelected) visuals.secondaryAccent else visuals.accent,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Black,
+                                    letterSpacing = 1.sp,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                )
+                            }
+                        }
+                        HubLayoutVariant.CINEMA_HERO -> {
+                            if (cardIndex == 0) {
+                                Surface(
+                                    color = visuals.accent,
+                                    shape = RoundedCornerShape(4.dp),
+                                ) {
+                                    Text(
+                                        text = "EM DESTAQUE",
+                                        color = visuals.accentContrast,
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Black,
+                                        letterSpacing = 1.sp,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                    )
+                                }
+                            }
+                        }
+                        HubLayoutVariant.VINYL_STAGE -> {
+                            Text(
+                                text = "FAIXA 0${cardIndex + 1}",
+                                color = visuals.accent.copy(alpha = 0.9f),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Black,
+                                letterSpacing = 1.2.sp,
+                            )
+                        }
+                        else -> Unit
+                    }
                 }
 
                 Surface(
-                    color = Color.White.copy(alpha = 0.08f),
+                    color = if (visuals.isLight) visuals.surfaceBg.copy(alpha = 0.92f) else Color.White.copy(alpha = 0.08f),
                     shape = RoundedCornerShape(50),
                     border = BorderStroke(1.dp, borderColor.copy(alpha = 0.45f)),
                 ) {
                     Text(
                         text = spec.badge,
-                        color = if (isSelected) visuals.accent else Color(0xFFC5D0E0),
+                        color = if (isSelected) visuals.accent else visuals.textSecondary,
                         fontSize = 10.5.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
@@ -1186,21 +1636,21 @@ private fun HubSystemCard(
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(if (isCompact) 4.dp else 8.dp)) {
                 Text(
                     text = spec.title,
-                    color = Color.White,
-                    fontSize = 22.sp,
+                    color = visuals.textPrimary,
+                    fontSize = if (isCompact) 18.sp else 22.sp,
                     fontWeight = FontWeight.Black,
                     letterSpacing = 1.2.sp,
                     maxLines = 1,
                 )
                 Text(
                     text = spec.subtitle,
-                    color = Color(0xFFCBD5E1),
-                    fontSize = 12.5.sp,
-                    lineHeight = 17.sp,
-                    maxLines = 2,
+                    color = visuals.textSecondary,
+                    fontSize = if (isCompact) 11.5.sp else 12.5.sp,
+                    lineHeight = if (isCompact) 15.sp else 17.sp,
+                    maxLines = if (isCompact) 1 else 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 if (isSelected) {
@@ -1253,11 +1703,17 @@ private fun HubSettingsMenuOverlay(
             Triple(Icons.Default.CloudDownload, "Atualização do Sistema", updateSubtitle),
         )
 
+    val panelShape = RoundedCornerShape(visuals.cornerRadiusDp.coerceIn(8, 22).dp)
+    val panelBg = if (visuals.isLight) visuals.surfaceBg else Color(0xF5111622)
+    val itemBg = if (visuals.isLight) visuals.cardSurface else Color(0xFF1A2232)
+    val backdropColor = if (visuals.isLight) Color(0x8818181B) else Color(0xD905070C)
+    val subtleBorder = visuals.textPrimary.copy(alpha = 0.12f)
+
     Box(
         modifier =
             Modifier
                 .fillMaxSize()
-                .background(Color(0xD905070C))
+                .background(backdropColor)
                 .clickable(onClick = onDismiss),
         contentAlignment = Alignment.Center,
     ) {
@@ -1266,9 +1722,9 @@ private fun HubSettingsMenuOverlay(
                 Modifier
                     .fillMaxWidth(0.74f)
                     .padding(vertical = 12.dp)
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(Color(0xF5111622))
-                    .border(1.5.dp, visuals.accent.copy(alpha = 0.65f), RoundedCornerShape(20.dp))
+                    .clip(panelShape)
+                    .background(panelBg)
+                    .border(1.5.dp, visuals.accent.copy(alpha = 0.65f), panelShape)
                     .clickable(enabled = false, onClick = {})
                     .verticalScroll(rememberScrollState())
                     .padding(22.dp),
@@ -1281,7 +1737,7 @@ private fun HubSettingsMenuOverlay(
             ) {
                 Text(
                     text = "CONFIGURAÇÕES",
-                    color = Color.White,
+                    color = visuals.textPrimary,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Black,
                     letterSpacing = 1.2.sp,
@@ -1305,17 +1761,23 @@ private fun HubSettingsMenuOverlay(
                 LaunchedEffect(isFocused) {
                     if (isFocused) bringIntoView.bringIntoView()
                 }
-                val shape = RoundedCornerShape(14.dp)
+                val shape = RoundedCornerShape(visuals.cornerRadiusDp.coerceIn(6, 16).dp)
                 Row(
                     modifier =
                         Modifier
                             .fillMaxWidth()
                             .bringIntoViewRequester(bringIntoView)
                             .clip(shape)
-                            .background(if (isFocused) visuals.accent.copy(alpha = 0.22f) else Color(0xFF1A2232))
+                            .background(
+                                if (isFocused) {
+                                    visuals.accent.copy(alpha = if (visuals.isLight) 0.16f else 0.22f)
+                                } else {
+                                    itemBg
+                                },
+                            )
                             .border(
                                 width = if (isFocused) 2.dp else 1.dp,
-                                color = if (isFocused) visuals.accent else Color.White.copy(alpha = 0.12f),
+                                color = if (isFocused) visuals.accent else subtleBorder,
                                 shape = shape,
                             )
                             .clickable { onSelectOption(idx) }
@@ -1326,19 +1788,19 @@ private fun HubSettingsMenuOverlay(
                     Icon(
                         imageVector = icon,
                         contentDescription = title,
-                        tint = if (isFocused) visuals.accent else Color(0xFFCBD5E1),
+                        tint = if (isFocused) visuals.accent else visuals.textSecondary,
                         modifier = Modifier.size(24.dp),
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = title,
-                            color = Color.White,
+                            color = visuals.textPrimary,
                             fontSize = 14.5.sp,
                             fontWeight = FontWeight.ExtraBold,
                         )
                         Text(
                             text = subtitle,
-                            color = Color(0xFF94A3B8),
+                            color = visuals.textMuted,
                             fontSize = 11.5.sp,
                             maxLines = 3,
                             overflow = TextOverflow.Ellipsis,
@@ -1347,7 +1809,7 @@ private fun HubSettingsMenuOverlay(
                     Icon(
                         imageVector = Icons.Default.ChevronRight,
                         contentDescription = null,
-                        tint = if (isFocused) visuals.accent else Color(0xFF64748B),
+                        tint = if (isFocused) visuals.accent else visuals.textMuted,
                         modifier = Modifier.size(22.dp),
                     )
                 }
@@ -1367,17 +1829,21 @@ private fun HubThemePickerOverlay(
     val themes = FrontendTheme.entries
     val gridState = rememberLazyGridState()
     val currentVisuals = HubConfigManager.visualsFor(activeTheme)
+    val panelShape = RoundedCornerShape(currentVisuals.cornerRadiusDp.coerceIn(8, 22).dp)
+    val panelBg = if (currentVisuals.isLight) currentVisuals.surfaceBg else Color(0xF5111622)
+    val tileBg = if (currentVisuals.isLight) currentVisuals.cardSurface else Color(0xFF1A2232)
+    val backdropColor = if (currentVisuals.isLight) Color(0x8818181B) else Color(0xD905070C)
 
     BoxWithConstraints(
         modifier =
             Modifier
                 .fillMaxSize()
-                .background(Color(0xD905070C))
+                .background(backdropColor)
                 .clickable(onClick = onDismiss),
         contentAlignment = Alignment.Center,
     ) {
         val columns = if (maxWidth < 520.dp) 1 else 3
-        val gridMaxHeight = maxHeight * 0.58f
+        val gridMaxHeight = maxHeight * 0.64f
         SideEffect { onColumnsChanged(columns) }
         LaunchedEffect(focusedIndex, columns) {
             val index = focusedIndex.coerceIn(0, themes.lastIndex)
@@ -1393,9 +1859,9 @@ private fun HubThemePickerOverlay(
             modifier =
                 Modifier
                     .fillMaxWidth(0.86f)
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(Color(0xF5111622))
-                    .border(1.5.dp, currentVisuals.accent.copy(alpha = 0.65f), RoundedCornerShape(20.dp))
+                    .clip(panelShape)
+                    .background(panelBg)
+                    .border(1.5.dp, currentVisuals.accent.copy(alpha = 0.65f), panelShape)
                     .clickable(enabled = false, onClick = {})
                     .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -1407,15 +1873,15 @@ private fun HubThemePickerOverlay(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "TEMA DO SISTEMA (3-EM-1)",
-                        color = Color.White,
+                        text = "TEMA DO SISTEMA (${themes.size} TEMAS)",
+                        color = currentVisuals.textPrimary,
                         fontSize = 17.sp,
                         fontWeight = FontWeight.Black,
                         letterSpacing = 1.sp,
                     )
                     Text(
                         text = "Aplica automaticamente na Tela Inicial, Jogar, Locadora e Multiplayer",
-                        color = Color(0xFF94A3B8),
+                        color = currentVisuals.textMuted,
                         fontSize = 11.5.sp,
                     )
                 }
@@ -1448,28 +1914,31 @@ private fun HubThemePickerOverlay(
                     val tv = HubConfigManager.visualsFor(theme)
                     val isFocused = idx == focusedIndex
                     val isCurrent = theme == activeTheme
-                    val tileShape = RoundedCornerShape(12.dp)
+                    val tileShape = RoundedCornerShape(tv.cornerRadiusDp.coerceIn(4, 16).dp)
                     Row(
                         modifier =
                             Modifier
                                 .fillMaxWidth()
                                 .clip(tileShape)
                                 .background(
-                                    if (isFocused) tv.accent.copy(alpha = 0.22f)
-                                    else Color(0xFF1A2232),
+                                    if (isFocused) {
+                                        tv.accent.copy(alpha = if (currentVisuals.isLight) 0.16f else 0.22f)
+                                    } else {
+                                        tileBg
+                                    },
                                 )
                                 .border(
                                     width = if (isFocused) 2.dp else 1.dp,
                                     color =
                                         when {
                                             isFocused -> tv.accent
-                                            isCurrent -> Color.White.copy(alpha = 0.55f)
-                                            else -> Color.White.copy(alpha = 0.12f)
+                                            isCurrent -> currentVisuals.textPrimary.copy(alpha = 0.55f)
+                                            else -> currentVisuals.textPrimary.copy(alpha = 0.12f)
                                         },
                                     shape = tileShape,
                                 )
                                 .clickable { onSelect(theme) }
-                                .padding(horizontal = 12.dp, vertical = 12.dp),
+                                .padding(horizontal = 12.dp, vertical = 11.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
@@ -1478,13 +1947,22 @@ private fun HubThemePickerOverlay(
                                 Modifier
                                     .size(22.dp)
                                     .clip(CircleShape)
-                                    .background(tv.accent)
-                                    .border(2.dp, tv.secondaryAccent, CircleShape),
-                        )
+                                    .background(tv.surfaceBg)
+                                    .border(2.5.dp, tv.accent, CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(tv.secondaryAccent),
+                            )
+                        }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = tv.displayName,
-                                color = Color.White,
+                                color = currentVisuals.textPrimary,
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 maxLines = 1,
@@ -1492,7 +1970,7 @@ private fun HubThemePickerOverlay(
                             )
                             Text(
                                 text = if (isCurrent) "Ativo" else tv.subtitle,
-                                color = if (isCurrent) tv.accent else Color(0xFF94A3B8),
+                                color = if (isCurrent) tv.accent else currentVisuals.textMuted,
                                 fontSize = 10.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -1515,8 +1993,8 @@ private fun HubUpdatePromptOverlay(
     onConfirmUpdate: () -> Unit,
     onDeclineUpdate: () -> Unit,
 ) {
-    val dialogShape = RoundedCornerShape(20.dp)
-    val buttonShape = RoundedCornerShape(14.dp)
+    val dialogShape = RoundedCornerShape(visuals.cornerRadiusDp.coerceIn(8, 22).dp)
+    val buttonShape = RoundedCornerShape(visuals.cornerRadiusDp.coerceIn(6, 14).dp)
     val sizeLabel = remember(release.assetSizeBytes) { formatUpdateApkSize(release.assetSizeBytes) }
     val versionLine =
         buildString {
@@ -1527,14 +2005,17 @@ private fun HubUpdatePromptOverlay(
         }
 
     val backdropInteraction = remember { MutableInteractionSource() }
-    val focusedConfirmTextColor =
-        if (visuals.accent.luminance() >= 0.42f) Color(0xFF090D14) else Color.White
+    val focusedConfirmTextColor = visuals.accentContrast
+    val panelBg = if (visuals.isLight) visuals.surfaceBg else Color(0xF7111622)
+    val cardBg = if (visuals.isLight) visuals.cardSurface else Color(0xFF1A2232)
+    val notesBg = if (visuals.isLight) visuals.cardSurface else Color(0xFF0C111C)
+    val focusBorder = if (visuals.isLight) visuals.textPrimary else Color.White
 
     Box(
         modifier =
             Modifier
                 .fillMaxSize()
-                .background(Color(0xDD05070C))
+                .background(if (visuals.isLight) Color(0x8818181B) else Color(0xDD05070C))
                 .clickable(
                     interactionSource = backdropInteraction,
                     indication = null,
@@ -1549,7 +2030,7 @@ private fun HubUpdatePromptOverlay(
                     .widthIn(max = 560.dp)
                     .padding(vertical = 16.dp)
                     .clip(dialogShape)
-                    .background(Color(0xF7111622))
+                    .background(panelBg)
                     .border(1.6.dp, visuals.accent.copy(alpha = 0.78f), dialogShape)
                     .verticalScroll(rememberScrollState())
                     .padding(22.dp),
@@ -1585,7 +2066,7 @@ private fun HubUpdatePromptOverlay(
                     )
                     Text(
                         text = "Nova atualização disponível",
-                        color = Color.White,
+                        color = visuals.textPrimary,
                         fontSize = 19.sp,
                         fontWeight = FontWeight.Black,
                         maxLines = 2,
@@ -1595,14 +2076,14 @@ private fun HubUpdatePromptOverlay(
             }
 
             Surface(
-                color = Color(0xFF1A2232),
+                color = cardBg,
                 shape = RoundedCornerShape(10.dp),
                 border = BorderStroke(1.dp, visuals.accent.copy(alpha = 0.35f)),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
                     text = versionLine,
-                    color = Color(0xFFE2E8F0),
+                    color = visuals.textPrimary,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -1611,7 +2092,7 @@ private fun HubUpdatePromptOverlay(
 
             Text(
                 text = "Há uma nova atualização disponível para o VideoGame. Deseja atualizar agora?",
-                color = Color(0xFFF1F5F9),
+                color = visuals.textPrimary,
                 fontSize = 14.5.sp,
                 lineHeight = 20.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -1623,8 +2104,8 @@ private fun HubUpdatePromptOverlay(
                         Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0xFF0C111C))
-                            .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
+                            .background(notesBg)
+                            .border(1.dp, visuals.textPrimary.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
@@ -1636,7 +2117,7 @@ private fun HubUpdatePromptOverlay(
                     )
                     Text(
                         text = release.notes,
-                        color = Color(0xFFCBD5E1),
+                        color = visuals.textSecondary,
                         fontSize = 12.sp,
                         lineHeight = 17.sp,
                         maxLines = 4,
@@ -1661,11 +2142,11 @@ private fun HubUpdatePromptOverlay(
                             }
                             .clip(buttonShape)
                             .background(
-                                if (yesFocused) visuals.accent else visuals.accent.copy(alpha = 0.24f),
+                                if (yesFocused) visuals.accent else visuals.accent.copy(alpha = 0.20f),
                             )
                             .border(
                                 width = if (yesFocused) 2.2.dp else 1.2.dp,
-                                color = if (yesFocused) Color.White else visuals.accent.copy(alpha = 0.7f),
+                                color = if (yesFocused) focusBorder else visuals.accent.copy(alpha = 0.7f),
                                 shape = buttonShape,
                             )
                             .clickable(onClick = onConfirmUpdate)
@@ -1675,7 +2156,7 @@ private fun HubUpdatePromptOverlay(
                 ) {
                     Text(
                         text = "Sim, atualizar",
-                        color = if (yesFocused) focusedConfirmTextColor else Color.White,
+                        color = if (yesFocused) focusedConfirmTextColor else visuals.textPrimary,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Black,
                         maxLines = 1,
@@ -1694,11 +2175,16 @@ private fun HubUpdatePromptOverlay(
                             }
                             .clip(buttonShape)
                             .background(
-                                if (noFocused) Color(0xFF283449) else Color(0xFF1A2232),
+                                when {
+                                    visuals.isLight && noFocused -> visuals.accent.copy(alpha = 0.14f)
+                                    visuals.isLight -> visuals.cardSurface
+                                    noFocused -> Color(0xFF283449)
+                                    else -> Color(0xFF1A2232)
+                                },
                             )
                             .border(
                                 width = if (noFocused) 2.2.dp else 1.2.dp,
-                                color = if (noFocused) Color.White else Color.White.copy(alpha = 0.18f),
+                                color = if (noFocused) focusBorder else visuals.textPrimary.copy(alpha = 0.18f),
                                 shape = buttonShape,
                             )
                             .clickable(onClick = onDeclineUpdate)
@@ -1708,7 +2194,7 @@ private fun HubUpdatePromptOverlay(
                 ) {
                     Text(
                         text = "Não",
-                        color = Color.White,
+                        color = visuals.textPrimary,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.ExtraBold,
                         maxLines = 1,
@@ -1728,7 +2214,8 @@ private fun HubUpdatePromptOverlay(
                                 GamepadGlyph.A to "Confirmar",
                                 GamepadGlyph.B to "Não",
                             ),
-                        containerColor = Color(0xFF161E2E),
+                        textColor = visuals.textPrimary,
+                        containerColor = visuals.cardSurface,
                         borderColor = visuals.cardBorder,
                     )
                 }

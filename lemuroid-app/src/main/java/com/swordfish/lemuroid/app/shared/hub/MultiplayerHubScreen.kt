@@ -1282,7 +1282,13 @@ fun MultiplayerHubScreen(
     ) {
         val scrimBrush =
             remember(visuals) {
-                Brush.verticalGradient(listOf(visuals.scrimTop, Color(0xC2090C14), visuals.scrimBottom))
+                Brush.verticalGradient(
+                    listOf(
+                        visuals.scrimTop,
+                        visuals.surfaceBg.copy(alpha = if (visuals.isLight) 0.80f else 0.76f),
+                        visuals.scrimBottom,
+                    ),
+                )
             }
         GeneratedThemeBackdrop(theme = activeTheme, modifier = Modifier.fillMaxSize())
         Box(
@@ -1701,7 +1707,7 @@ private fun MultiplayerTvConsoleLayout(
             ) {
                 Text(
                     text = "MULTIPLAYER",
-                    color = Color.White,
+                    color = visuals.textPrimary,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Black,
                     letterSpacing = 1.6.sp,
@@ -1728,7 +1734,7 @@ private fun MultiplayerTvConsoleLayout(
 
             // Player Identity Pill (controlled via START shortcut or touch; never steals D-Pad focus)
             Surface(
-                color = Color(0xCC111827),
+                color = visuals.cardSurface,
                 shape = RoundedCornerShape(50),
                 border = BorderStroke(1.dp, visuals.accent.copy(alpha = 0.65f)),
                 modifier = Modifier.focusProperties { canFocus = false }.clickable(onClick = onOpenNicknameModal),
@@ -1747,7 +1753,7 @@ private fun MultiplayerTvConsoleLayout(
                     )
                     Text(
                         text = playerDisplayName,
-                        color = Color.White,
+                        color = visuals.textPrimary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.ExtraBold,
                         maxLines = 1,
@@ -1767,9 +1773,9 @@ private fun MultiplayerTvConsoleLayout(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Surface(
-                color = Color(0xCC0D1320),
+                color = visuals.cardSurface,
                 shape = RoundedCornerShape(50),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                border = BorderStroke(1.dp, visuals.cardBorder),
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -1792,12 +1798,12 @@ private fun MultiplayerTvConsoleLayout(
                                 Icon(
                                     imageVector = tab.icon,
                                     contentDescription = null,
-                                    tint = if (selected) Color(0xFF0A0D12) else Color(0xFFCBD5E1),
+                                    tint = if (selected) visuals.accentContrast else visuals.textSecondary,
                                     modifier = Modifier.size(15.dp),
                                 )
                                 Text(
                                     text = tab.label.uppercase(Locale.ROOT),
-                                    color = if (selected) Color(0xFF0A0D12) else Color(0xFFE2E8F0),
+                                    color = if (selected) visuals.accentContrast else visuals.textPrimary,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Black,
                                     letterSpacing = 0.8.sp,
@@ -1999,7 +2005,7 @@ private fun MultiplayerTvConsoleLayout(
                                         } else {
                                             "Nenhum jogo local encontrado. Baixe jogos na Locadora."
                                         },
-                                    color = Color(0xFFCBD5E1),
+                                    color = visuals.textSecondary,
                                     fontSize = 14.sp,
                                 )
                             }
@@ -2109,15 +2115,15 @@ private fun MultiplayerTvConsoleLayout(
             }
 
             // RIGHT COLUMN: Hero Inspector Card (100% non-focusable)
+            val inspectorShape = RoundedCornerShape(visuals.cornerRadiusDp.coerceIn(4, 22).dp)
             Column(
                 modifier =
                     Modifier
                         .weight(0.42f)
                         .fillMaxHeight()
-
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(inspectorShape)
                         .background(visuals.cardSurface)
-                        .border(1.5.dp, visuals.cardBorder, RoundedCornerShape(14.dp))
+                        .border(1.5.dp, visuals.cardBorder, inspectorShape)
                         .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -2148,15 +2154,15 @@ private fun MultiplayerTvConsoleLayout(
                                 )
                                 Text(
                                     room.gameName,
-                                    color = Color.White,
+                                    color = visuals.textPrimary,
                                     fontSize = 18.sp,
                                     fontWeight = FontWeight.Black,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
-                                InspectorKeyValueRow("Anfitrião", room.hostName)
-                                InspectorKeyValueRow("Núcleo", room.coreName.ifBlank { "Auto" })
-                                InspectorKeyValueRow("Região", room.country.uppercase(Locale.ROOT))
+                                InspectorKeyValueRow("Anfitrião", room.hostName, visuals = visuals)
+                                InspectorKeyValueRow("Núcleo", room.coreName.ifBlank { "Auto" }, visuals = visuals)
+                                InspectorKeyValueRow("Região", room.country.uppercase(Locale.ROOT), visuals = visuals)
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -2164,7 +2170,7 @@ private fun MultiplayerTvConsoleLayout(
                                 ) {
                                     Text(
                                         text = "Acesso estimado",
-                                        color = Color(0xFF94A3B8),
+                                        color = visuals.textMuted,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.SemiBold,
                                     )
@@ -2178,18 +2184,19 @@ private fun MultiplayerTvConsoleLayout(
                                 InspectorKeyValueRow(
                                     label = "Estado da ROM",
                                     value = if (hasExact) "Candidata na biblioteca (CRC não verificado)" else "Precisa baixar",
-                                    valueColor = if (hasExact) Color(0xFF34D399) else visuals.secondaryAccent,
+                                    visuals = visuals,
+                                    valueColor = if (hasExact) (if (visuals.isLight) Color(0xFF15803D) else Color(0xFF34D399)) else visuals.secondaryAccent,
                                 )
                                 if (effectivePing != null && effectivePing > 150) {
                                     Surface(
-                                        color = Color(0x337F1D1D),
+                                        color = if (visuals.isLight) Color(0xFFFEE2E2) else Color(0x337F1D1D),
                                         shape = RoundedCornerShape(10.dp),
-                                        border = BorderStroke(1.dp, Color(0xFFF87171).copy(alpha = 0.65f)),
+                                        border = BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.65f)),
                                         modifier = Modifier.fillMaxWidth(),
                                     ) {
                                         Text(
                                             text = "Acesso estimado alto. Este valor não mede jitter nem a latência completa entre jogadores.",
-                                            color = Color(0xFFFCA5A5),
+                                            color = if (visuals.isLight) Color(0xFF991B1B) else Color(0xFFFCA5A5),
                                             fontSize = 11.5.sp,
                                             lineHeight = 16.sp,
                                             modifier = Modifier.padding(10.dp),
@@ -2207,14 +2214,14 @@ private fun MultiplayerTvConsoleLayout(
                                         } else {
                                             "Você ainda não possui esta ROM. Pressione A para baixar do catálogo para a pasta global."
                                         },
-                                    color = Color(0xFFCBD5E1),
+                                    color = visuals.textSecondary,
                                     fontSize = 12.sp,
                                     lineHeight = 17.sp,
                                 )
                             }
                             ConsolePrimaryActionButton(
                                 label = if (hasExact) "ENTRAR NA SALA" else "BAIXAR VERSÃO",
-                                accent = visuals.accent,
+                                visuals = visuals,
                                 onClick = { onConfirmRoom(room) },
                             )
                         }
@@ -2250,25 +2257,26 @@ private fun MultiplayerTvConsoleLayout(
                                 )
                                 Text(
                                     game.title,
-                                    color = Color.White,
+                                    color = visuals.textPrimary,
                                     fontSize = 18.sp,
                                     fontWeight = FontWeight.Black,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
-                                InspectorKeyValueRow("Console", game.systemId.uppercase(Locale.ROOT))
-                                InspectorKeyValueRow("Arquivo", game.fileName)
-                                InspectorKeyValueRow("Servidor", activeServer.displayName, visuals.secondaryAccent)
-                                InspectorKeyValueRow("Opções", optionsSummary)
+                                InspectorKeyValueRow("Console", game.systemId.uppercase(Locale.ROOT), visuals = visuals)
+                                InspectorKeyValueRow("Arquivo", game.fileName, visuals = visuals)
+                                InspectorKeyValueRow("Servidor", activeServer.displayName, visuals = visuals, valueColor = visuals.secondaryAccent)
+                                InspectorKeyValueRow("Opções", optionsSummary, visuals = visuals)
                                 InspectorKeyValueRow(
                                     label = "Netplay",
                                     value = if (noSavestate) "SEM SAVESTATE" else "SUPORTE A VERIFICAR",
-                                    valueColor = if (noSavestate) Color(0xFFFBBF24) else Color(0xFF34D399),
+                                    visuals = visuals,
+                                    valueColor = if (noSavestate) (if (visuals.isLight) Color(0xFFB45309) else Color(0xFFFBBF24)) else (if (visuals.isLight) Color(0xFF15803D) else Color(0xFF34D399)),
                                 )
                                 if (noSavestate) {
                                     Text(
                                         text = "Este sistema não sincroniza savestate em Netplay.",
-                                        color = Color(0xFFFCD34D),
+                                        color = if (visuals.isLight) Color(0xFFB45309) else Color(0xFFFCD34D),
                                         fontSize = 11.5.sp,
                                         lineHeight = 16.sp,
                                     )
@@ -2276,7 +2284,7 @@ private fun MultiplayerTvConsoleLayout(
                             }
                             ConsolePrimaryActionButton(
                                 label = if (activeServer == MultiplayerServerPreset.DIRECT_IP && directHost.isNotBlank()) "CONECTAR COM ESTA ROM" else "CRIAR SALA (HOST P1)",
-                                accent = visuals.accent,
+                                visuals = visuals,
                                 onClick = { onConfirmCreate(game) },
                             )
                         }
@@ -2297,11 +2305,11 @@ private fun MultiplayerTvConsoleLayout(
                             )
                             Text(
                                 preset.displayName,
-                                color = Color.White,
+                                color = visuals.textPrimary,
                                 fontSize = 19.sp,
                                 fontWeight = FontWeight.Black,
                             )
-                            Text(preset.subtitle, color = Color(0xFFCBD5E1), fontSize = 12.5.sp, lineHeight = 18.sp)
+                            Text(preset.subtitle, color = visuals.textSecondary, fontSize = 12.5.sp, lineHeight = 18.sp)
                             if (preset.relayHost.isNotBlank()) {
                                 val (presetPingText, presetPingColor) =
                                     formatPingBadge(
@@ -2315,7 +2323,7 @@ private fun MultiplayerTvConsoleLayout(
                                 ) {
                                     Text(
                                         text = "Acesso TCP estimado",
-                                        color = Color(0xFF94A3B8),
+                                        color = visuals.textMuted,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.SemiBold,
                                     )
@@ -2335,7 +2343,7 @@ private fun MultiplayerTvConsoleLayout(
                                         "Vazio (hospedar na porta $directPort)"
                                     }
                                 Surface(
-                                    color = Color(0x990F172A),
+                                    color = visuals.surfaceBg.copy(alpha = 0.85f),
                                     shape = RoundedCornerShape(10.dp),
                                     border = BorderStroke(1.dp, visuals.accent.copy(alpha = 0.55f)),
                                     modifier = Modifier.fillMaxWidth(),
@@ -2352,7 +2360,7 @@ private fun MultiplayerTvConsoleLayout(
                                         )
                                         Text(
                                             text = savedAddr,
-                                            color = Color.White,
+                                            color = visuals.textPrimary,
                                             fontSize = 14.sp,
                                             fontWeight = FontWeight.Bold,
                                         )
@@ -2366,7 +2374,7 @@ private fun MultiplayerTvConsoleLayout(
                                         } else {
                                             "Pressione Y a qualquer momento para restaurar o servidor padrão."
                                         },
-                                    color = Color(0xFF94A3B8),
+                                    color = visuals.textMuted,
                                     fontSize = 12.sp,
                                     lineHeight = 17.sp,
                                 )
@@ -2374,7 +2382,7 @@ private fun MultiplayerTvConsoleLayout(
                         }
                         ConsolePrimaryActionButton(
                             label = if (preset == activeServer) "SERVIDOR ATIVO" else "USAR ESTE SERVIDOR",
-                            accent = visuals.accent,
+                            visuals = visuals,
                             onClick = { onActivateServer(preset) },
                         )
                     }
@@ -2396,6 +2404,7 @@ private fun MultiplayerTvConsoleLayout(
             )
             GamepadHintBar(
                 hints = hints,
+                textColor = visuals.textPrimary,
                 containerColor = visuals.cardSurface,
                 borderColor = visuals.cardBorder,
             )
@@ -2413,9 +2422,9 @@ private fun ConsoleShortcutChip(
 ) {
     // Pure console shortcut indicator (clickable on touch, never steals D-Pad / Left Analog focus)
     Surface(
-        color = if (highlighted) visuals.accent.copy(alpha = 0.22f) else Color(0xCC111827),
+        color = if (highlighted) visuals.accent.copy(alpha = if (visuals.isLight) 0.16f else 0.22f) else visuals.cardSurface,
         shape = RoundedCornerShape(50),
-        border = BorderStroke(1.dp, if (highlighted) visuals.accent else Color.White.copy(alpha = 0.2f)),
+        border = BorderStroke(1.dp, if (highlighted) visuals.accent else visuals.cardBorder),
         modifier = Modifier.focusProperties { canFocus = false }.clickable(onClick = onClick),
     ) {
         Row(
@@ -2426,7 +2435,7 @@ private fun ConsoleShortcutChip(
             GamepadButtonIcon(glyph = glyph, size = 13.dp)
             Text(
                 text = label,
-                color = if (highlighted) visuals.accent else Color.White,
+                color = if (highlighted) visuals.accent else visuals.textPrimary,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
@@ -2440,7 +2449,8 @@ private fun ConsoleShortcutChip(
 private fun InspectorKeyValueRow(
     label: String,
     value: String,
-    valueColor: Color = Color.White,
+    visuals: HubThemeVisuals,
+    valueColor: Color = visuals.textPrimary,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -2449,7 +2459,7 @@ private fun InspectorKeyValueRow(
     ) {
         Text(
             text = label,
-            color = Color(0xFF94A3B8),
+            color = visuals.textMuted,
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
         )
@@ -2558,7 +2568,7 @@ private fun MultiplayerMobileTouchLayout(
         }
 
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ModalActionButton("Ações", false, accent = visuals.accent, onClick = onOpenActions)
+            ModalActionButton("Ações", false, accent = visuals.accent, visuals = visuals, onClick = onOpenActions)
         }
 
         Column(
@@ -2574,7 +2584,7 @@ private fun MultiplayerMobileTouchLayout(
                     MultiplayerTab.ROOMS -> "1. Escolha uma sala · 2. Confira os detalhes · 3. Entre"
                     MultiplayerTab.CREATE -> if (activeServer == MultiplayerServerPreset.DIRECT_IP) "Escolha a ROM local para a conexão por IP" else "Escolha um jogo local para hospedar uma sala"
                     MultiplayerTab.SERVER_SETTINGS -> "Escolha o diretório de salas ou conecte por IP"
-                }, color = Color(0xFFCBD5E1), fontSize = 11.sp,
+                }, color = visuals.textSecondary, fontSize = 11.sp,
             )
             when (activeTab) {
                 MultiplayerTab.ROOMS -> {
@@ -2591,8 +2601,8 @@ private fun MultiplayerMobileTouchLayout(
                             modifier = Modifier.weight(1f),
                         )
                         Surface(
-                            color = Color(0xCC111827),
-                            shape = RoundedCornerShape(12.dp),
+                            color = visuals.cardSurface,
+                            shape = RoundedCornerShape(visuals.cornerRadiusDp.coerceIn(6, 14).dp),
                             border = BorderStroke(1.dp, visuals.secondaryAccent.copy(alpha = 0.7f)),
                             modifier = Modifier.multiplayerGamepadActivation { if (!isLoadingRooms) onRefreshRooms() }.clickable(enabled = !isLoadingRooms, onClick = onRefreshRooms),
                         ) {
@@ -2609,7 +2619,7 @@ private fun MultiplayerMobileTouchLayout(
                                 )
                                 Text(
                                     text = "Atualizar",
-                                    color = Color.White,
+                                    color = visuals.textPrimary,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
                                 )
@@ -2666,7 +2676,7 @@ private fun MultiplayerMobileTouchLayout(
                                 val badges = remember(room, hasExact, visuals) { roomBadgesFor(room, hasExact, visuals) }
                                 MobileTouchCard(
                                     icon = if (hasExact) Icons.Default.CheckCircle else Icons.Default.CloudDownload,
-                                    iconTint = if (hasExact) Color(0xFF34D399) else visuals.secondaryAccent,
+                                    iconTint = if (hasExact) (if (visuals.isLight) Color(0xFF15803D) else Color(0xFF34D399)) else visuals.secondaryAccent,
                                     title = room.gameName,
                                     subtitle = "Host: ${room.hostName} • ${room.coreName}",
                                     badges = badges,
@@ -2675,14 +2685,15 @@ private fun MultiplayerMobileTouchLayout(
                                     actionLabel = if (expandedRoomId == room.id) "Ocultar" else "Detalhes",
                                     accent = if (hasExact) visuals.accent else visuals.secondaryAccent,
                                     surface = visuals.cardSurface,
+                                    visuals = visuals,
                                     onClick = { onInspectRoom(); expandedRoomId = if (expandedRoomId == room.id) null else room.id },
                                 )
                                 if (expandedRoomId == room.id) {
-                                    Surface(color = Color(0xDD101827), shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, visuals.accent)) {
+                                    Surface(color = visuals.cardSurface, shape = RoundedCornerShape(visuals.cornerRadiusDp.coerceIn(6, 16).dp), border = BorderStroke(1.dp, visuals.accent)) {
                                         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            Text(room.gameName, color = Color.White, fontWeight = FontWeight.Bold)
-                                            Text("Anfitrião: ${room.hostName}\nNúcleo: ${room.coreName} ${room.coreVersion}\n${if (hasExact) "ROM candidata na biblioteca; compatibilidade conferida ao conectar." else "A ROM da sala precisa estar na biblioteca."}", color = Color(0xFFCBD5E1), fontSize = 12.sp)
-                                            ModalActionButton(if (hasExact) "Entrar nesta sala" else "Ver ROM para baixar", true, accent = visuals.accent, onClick = { onConfirmRoom(room) })
+                                            Text(room.gameName, color = visuals.textPrimary, fontWeight = FontWeight.Bold)
+                                            Text("Anfitrião: ${room.hostName}\nNúcleo: ${room.coreName} ${room.coreVersion}\n${if (hasExact) "ROM candidata na biblioteca; compatibilidade conferida ao conectar." else "A ROM da sala precisa estar na biblioteca."}", color = visuals.textSecondary, fontSize = 12.sp)
+                                            ModalActionButton(if (hasExact) "Entrar nesta sala" else "Ver ROM para baixar", true, accent = visuals.accent, visuals = visuals, onClick = { onConfirmRoom(room) })
                                         }
                                     }
                                 }
@@ -2709,9 +2720,9 @@ private fun MultiplayerMobileTouchLayout(
                         ).forEach { (proto, label) ->
                             val selected = proto == activeCreateProto
                             Surface(
-                                color = if (selected) visuals.accent else Color(0xCC111827),
+                                color = if (selected) visuals.accent else visuals.cardSurface,
                                 shape = RoundedCornerShape(50),
-                                border = BorderStroke(1.dp, if (selected) visuals.accent else Color.White.copy(alpha = 0.2f)),
+                                border = BorderStroke(1.dp, if (selected) visuals.accent else visuals.cardBorder),
                                 modifier = Modifier.weight(1f).clickable { onSelectCreateProtocol(proto) },
                             ) {
                                 Box(
@@ -2720,7 +2731,7 @@ private fun MultiplayerMobileTouchLayout(
                                 ) {
                                     Text(
                                         text = label,
-                                        color = if (selected) Color(0xFF0A0D12) else Color.White,
+                                        color = if (selected) visuals.accentContrast else visuals.textPrimary,
                                         fontSize = 11.5.sp,
                                         fontWeight = FontWeight.Black,
                                     )
@@ -2741,8 +2752,8 @@ private fun MultiplayerMobileTouchLayout(
                             modifier = Modifier.weight(1f),
                         )
                         Surface(
-                            color = Color(0xCC111827),
-                            shape = RoundedCornerShape(12.dp),
+                            color = visuals.cardSurface,
+                            shape = RoundedCornerShape(visuals.cornerRadiusDp.coerceIn(6, 14).dp),
                             border = BorderStroke(1.dp, visuals.accent.copy(alpha = 0.7f)),
                             modifier = Modifier.multiplayerGamepadActivation(onOpenCreateOptions).clickable(onClick = onOpenCreateOptions),
                         ) {
@@ -2764,7 +2775,7 @@ private fun MultiplayerMobileTouchLayout(
                                         } else {
                                             "Opções"
                                         },
-                                    color = Color.White,
+                                    color = visuals.textPrimary,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
                                 )
@@ -2790,7 +2801,7 @@ private fun MultiplayerMobileTouchLayout(
                                     } else {
                                         "Nenhum jogo na pasta global. Baixe jogos na Locadora."
                                     },
-                                color = Color(0xFFCBD5E1),
+                                color = visuals.textSecondary,
                                 fontSize = 13.sp,
                             )
                         }
@@ -2812,6 +2823,7 @@ private fun MultiplayerMobileTouchLayout(
                                     actionLabel = if (activeServer == MultiplayerServerPreset.DIRECT_IP) "Selecionar ROM" else "Criar sala",
                                     accent = visuals.accent,
                                     surface = visuals.cardSurface,
+                                    visuals = visuals,
                                     onClick = { onConfirmCreate(game) },
                                 )
                             }
@@ -2853,11 +2865,11 @@ private fun MultiplayerMobileTouchLayout(
                                         isMeasuringPresetPings && preset.id !in presetPings,
                                     )
                                 } else {
-                                    null to Color(0xFF94A3B8)
+                                    null to visuals.textMuted
                                 }
                             MobileTouchCard(
                                 icon = Icons.Default.Dns,
-                                iconTint = if (isSelected) visuals.accent else Color(0xFF94A3B8),
+                                iconTint = if (isSelected) visuals.accent else visuals.textMuted,
                                 title = preset.displayName,
                                 subtitle = preset.subtitle,
                                 badges = emptyList(),
@@ -2867,17 +2879,18 @@ private fun MultiplayerMobileTouchLayout(
                                 accent = visuals.accent,
                                 surface =
                                     if (isSelected) {
-                                        visuals.accent.copy(alpha = 0.22f)
+                                        visuals.accent.copy(alpha = if (visuals.isLight) 0.14f else 0.22f)
                                     } else {
                                         visuals.cardSurface
                                     },
+                                visuals = visuals,
                                 onClick = { onActivateServer(preset) },
                             )
                         }
 
                         Surface(
-                            color = visuals.secondaryAccent.copy(alpha = 0.22f),
-                            shape = RoundedCornerShape(14.dp),
+                            color = visuals.secondaryAccent.copy(alpha = if (visuals.isLight) 0.14f else 0.22f),
+                            shape = RoundedCornerShape(visuals.cornerRadiusDp.coerceIn(6, 16).dp),
                             border = BorderStroke(1.2.dp, visuals.secondaryAccent),
                             modifier =
                                 Modifier.fillMaxWidth().padding(
@@ -2898,7 +2911,7 @@ private fun MultiplayerMobileTouchLayout(
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     "Restaurar Servidor Padrão",
-                                    color = Color.White,
+                                    color = visuals.textPrimary,
                                     fontWeight = FontWeight.ExtraBold,
                                     fontSize = 13.sp,
                                 )
@@ -2914,8 +2927,8 @@ private fun MultiplayerMobileTouchLayout(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .background(Color(0xEE0A0E16))
-                    .border(width = 0.5.dp, color = Color.White.copy(alpha = 0.12f))
+                    .background(if (visuals.isLight) visuals.cardSurface else Color(0xEE0A0E16))
+                    .border(width = 0.5.dp, color = visuals.cardBorder)
                     .padding(horizontal = 8.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
         ) {
@@ -2935,12 +2948,12 @@ private fun MultiplayerMobileTouchLayout(
                     Icon(
                         imageVector = tab.icon,
                         contentDescription = tab.label,
-                        tint = if (selected) visuals.accent else Color(0xFF94A3B8),
+                        tint = if (selected) visuals.accent else visuals.textMuted,
                         modifier = Modifier.size(21.dp),
                     )
                     Text(
                         text = tab.label,
-                        color = if (selected) visuals.accent else Color(0xFF94A3B8),
+                        color = if (selected) visuals.accent else visuals.textMuted,
                         fontSize = 11.sp,
                         fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
                     )
@@ -2987,7 +3000,7 @@ private fun NicknamePill(
     onClick: () -> Unit,
 ) {
     Surface(
-        color = Color(0xCC111827),
+        color = visuals.cardSurface,
         shape = RoundedCornerShape(50),
         border = BorderStroke(1.dp, visuals.accent.copy(alpha = 0.65f)),
         modifier = Modifier.multiplayerGamepadActivation(onClick).clickable(onClick = onClick),
@@ -3005,7 +3018,7 @@ private fun NicknamePill(
             )
             Text(
                 text = nickname,
-                color = Color.White,
+                color = visuals.textPrimary,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
@@ -3107,14 +3120,14 @@ private fun FilterChipPill(
     onClick: () -> Unit,
 ) {
     Surface(
-        color = if (selected) visuals.accent else Color(0xBB111827),
+        color = if (selected) visuals.accent else visuals.cardSurface,
         shape = RoundedCornerShape(50),
-        border = BorderStroke(1.dp, if (selected) Color.White else Color.White.copy(alpha = 0.2f)),
+        border = BorderStroke(1.dp, if (selected) (if (visuals.isLight) visuals.accent else Color.White) else visuals.cardBorder),
         modifier = Modifier.multiplayerGamepadActivation(onClick).clickable(onClick = onClick),
     ) {
         Text(
             text = label,
-            color = if (selected) Color(0xFF0A0D12) else Color(0xFFE2E8F0),
+            color = if (selected) visuals.accentContrast else visuals.textPrimary,
             fontSize = 10.5.sp,
             fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -3133,7 +3146,7 @@ private fun CompactSearchField(
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
-        placeholder = { Text(placeholder, fontSize = 12.sp, color = Color(0xFF94A3B8)) },
+        placeholder = { Text(placeholder, fontSize = 12.sp, color = visuals.textMuted) },
         leadingIcon = {
             Icon(
                 imageVector = Icons.Default.Search,
@@ -3151,12 +3164,12 @@ private fun CompactSearchField(
 @Composable
 private fun multiplayerTextFieldColors(visuals: HubThemeVisuals) =
     OutlinedTextFieldDefaults.colors(
-        focusedTextColor = Color.White,
-        unfocusedTextColor = Color.White,
+        focusedTextColor = visuals.textPrimary,
+        unfocusedTextColor = visuals.textPrimary,
         focusedBorderColor = visuals.accent,
-        unfocusedBorderColor = Color.White.copy(alpha = 0.25f),
+        unfocusedBorderColor = visuals.cardBorder,
         focusedLabelColor = visuals.accent,
-        unfocusedLabelColor = Color(0xFF94A3B8),
+        unfocusedLabelColor = visuals.textMuted,
     )
 
 @Composable
@@ -3172,18 +3185,21 @@ private fun ConsoleListRow(
     onFocused: () -> Unit = {},
     onClick: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(visuals.cornerRadiusDp.coerceIn(4, 14).dp)
+    val focusOutline = if (visuals.isLight) visuals.accent else Color.White
     Row(
         modifier =
             modifier
                 .fillMaxWidth()
                 .onFocusChanged { if (it.isFocused) onFocused() }
-                .multiplayerFocusOutline(Color.White)
+                .multiplayerFocusOutline(focusOutline)
                 .clip(shape)
-                .background(if (isSelected) visuals.accent.copy(alpha = 0.24f) else visuals.cardSurface)
+                .background(
+                    if (isSelected) visuals.accent.copy(alpha = if (visuals.isLight) 0.16f else 0.24f) else visuals.cardSurface,
+                )
                 .border(
                     width = if (isSelected) 2.dp else 1.dp,
-                    color = if (isSelected) visuals.accent else Color.White.copy(alpha = 0.12f),
+                    color = if (isSelected) visuals.accent else visuals.cardBorder,
                     shape = shape,
                 )
                 .multiplayerGamepadActivation(onClick).clickable(onClick = onClick)
@@ -3202,7 +3218,7 @@ private fun ConsoleListRow(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 title,
-                color = Color.White,
+                color = visuals.textPrimary,
                 fontSize = 14.5.sp,
                 fontWeight = FontWeight.ExtraBold,
                 maxLines = 1,
@@ -3210,7 +3226,7 @@ private fun ConsoleListRow(
             )
             Text(
                 subtitle,
-                color = Color(0xFFB4C2D6),
+                color = visuals.textSecondary,
                 fontSize = 11.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -3267,16 +3283,17 @@ private fun MobileTouchCard(
     actionLabel: String,
     accent: Color,
     surface: Color,
+    visuals: HubThemeVisuals,
     onClick: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(visuals.cornerRadiusDp.coerceIn(4, 18).dp)
     Row(
         modifier =
             Modifier
                 .fillMaxWidth()
                 .clip(shape)
                 .background(surface)
-                .border(1.dp, Color.White.copy(alpha = 0.14f), shape)
+                .border(1.dp, visuals.cardBorder, shape)
                 .multiplayerGamepadActivation(onClick).clickable(onClick = onClick)
                 .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -3289,7 +3306,7 @@ private fun MobileTouchCard(
         ) {
             Text(
                 title,
-                color = Color.White,
+                color = visuals.textPrimary,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.ExtraBold,
                 maxLines = 1,
@@ -3297,7 +3314,7 @@ private fun MobileTouchCard(
             )
             Text(
                 subtitle,
-                color = Color(0xFFB4C2D6),
+                color = visuals.textSecondary,
                 fontSize = 11.5.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -3340,13 +3357,13 @@ private fun MobileTouchCard(
             }
         }
         Surface(
-            color = accent.copy(alpha = 0.22f),
-            shape = RoundedCornerShape(10.dp),
+            color = accent.copy(alpha = if (visuals.isLight) 0.16f else 0.22f),
+            shape = RoundedCornerShape(visuals.cornerRadiusDp.coerceIn(4, 12).dp),
             border = BorderStroke(1.dp, accent),
         ) {
             Text(
                 text = actionLabel,
-                color = Color.White,
+                color = if (visuals.isLight) visuals.textPrimary else Color.White,
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.ExtraBold,
                 modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
@@ -3358,7 +3375,7 @@ private fun MobileTouchCard(
 @Composable
 private fun ConsolePrimaryActionButton(
     label: String,
-    accent: Color,
+    visuals: HubThemeVisuals,
     onClick: () -> Unit,
 ) {
     // Triggered by pressing A on the selected list item (or touch); never steals D-Pad / Left Analog focus
@@ -3368,8 +3385,8 @@ private fun ConsolePrimaryActionButton(
                 .fillMaxWidth()
                 .heightIn(min = if (LocalMultiplayerConsole.current) 32.dp else 48.dp)
                 .focusProperties { canFocus = false }
-                .clip(RoundedCornerShape(10.dp))
-                .background(accent)
+                .clip(RoundedCornerShape(visuals.cornerRadiusDp.coerceIn(4, 14).dp))
+                .background(visuals.accent)
                 .clickable(onClick = onClick)
                 .padding(horizontal = 14.dp),
         horizontalArrangement = Arrangement.Center,
@@ -3379,7 +3396,7 @@ private fun ConsolePrimaryActionButton(
         Spacer(modifier = Modifier.width(8.dp))
         Text(
             label,
-            color = Color(0xFF0A0D12),
+            color = visuals.accentContrast,
             fontSize = 12.5.sp,
             fontWeight = FontWeight.Black,
             letterSpacing = 0.8.sp,
@@ -3395,7 +3412,7 @@ private fun InspectorEmptyContent(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(title.uppercase(Locale.ROOT), color = visuals.accent, fontSize = 12.sp, fontWeight = FontWeight.Black)
-        Text(body, color = Color(0xFFCBD5E1), fontSize = 13.sp, lineHeight = 18.sp)
+        Text(body, color = visuals.textSecondary, fontSize = 13.sp, lineHeight = 18.sp)
     }
 }
 
@@ -3414,14 +3431,14 @@ private fun EmptyRoomsNotice(
     ) {
         Text(
             text = roomError ?: "Nenhuma sala ativa encontrada em ${activeServer.displayName}.",
-            color = Color(0xFFCBD5E1),
+            color = visuals.textSecondary,
             fontSize = 13.5.sp,
             fontWeight = FontWeight.SemiBold,
         )
         Spacer(modifier = Modifier.height(12.dp))
         Surface(
-            color = visuals.accent.copy(alpha = 0.22f),
-            shape = RoundedCornerShape(12.dp),
+            color = visuals.accent.copy(alpha = if (visuals.isLight) 0.16f else 0.22f),
+            shape = RoundedCornerShape(visuals.cornerRadiusDp.coerceIn(6, 14).dp),
             border = BorderStroke(1.dp, visuals.accent),
             modifier =
                 if (focusableButton) {
@@ -3436,7 +3453,7 @@ private fun EmptyRoomsNotice(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Icon(Icons.Default.Refresh, null, tint = visuals.accent, modifier = Modifier.size(16.dp))
-                Text("Atualizar Salas", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                Text("Atualizar Salas", color = visuals.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
             }
         }
     }
@@ -3449,16 +3466,18 @@ private fun MultiplayerStatusAndProgress(
     visuals: HubThemeVisuals,
     onDismissNotice: () -> Unit,
 ) {
+    val bannerBg = if (visuals.isLight) visuals.cardSurface else Color(0xEB0D1320)
+    val bannerShape = RoundedCornerShape(visuals.cornerRadiusDp.coerceIn(6, 16).dp)
     if (!statusBanner.isNullOrBlank()) {
         Surface(
-            color = Color(0xEB0D1320),
-            shape = RoundedCornerShape(14.dp),
+            color = bannerBg,
+            shape = bannerShape,
             border = BorderStroke(1.3.dp, visuals.accent.copy(alpha = 0.85f)),
             modifier = Modifier.fillMaxWidth().clickable(onClick = onDismissNotice),
         ) {
             Text(
                 text = "$statusBanner  ·  Toque para fechar / Menu → Limpar aviso",
-                color = Color.White,
+                color = visuals.textPrimary,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
@@ -3471,16 +3490,16 @@ private fun MultiplayerStatusAndProgress(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xDD111827))
-                    .border(1.5.dp, visuals.accent, RoundedCornerShape(12.dp))
+                    .clip(bannerShape)
+                    .background(bannerBg)
+                    .border(1.5.dp, visuals.accent, bannerShape)
                     .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(
                     text = "${prog.status} ${prog.filename}",
-                    color = Color.White,
+                    color = visuals.textPrimary,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
@@ -3498,13 +3517,13 @@ private fun MultiplayerStatusAndProgress(
                 LinearProgressIndicator(
                     progress = { prog.percent / 100f },
                     color = visuals.accent,
-                    trackColor = Color.White.copy(alpha = 0.14f),
+                    trackColor = visuals.textPrimary.copy(alpha = 0.14f),
                     modifier = Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(4.dp)),
                 )
             } else {
                 LinearProgressIndicator(
                     color = visuals.accent,
-                    trackColor = Color.White.copy(alpha = 0.14f),
+                    trackColor = visuals.textPrimary.copy(alpha = 0.14f),
                     modifier = Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(4.dp)),
                 )
             }
@@ -3581,20 +3600,25 @@ private fun MultiplayerNavigationMenu(
     onDismiss: () -> Unit,
 ) {
     val first = remember { FocusRequester() }
+    val dialogShape = RoundedCornerShape(visuals.cornerRadiusDp.coerceIn(6, 20).dp)
     LaunchedEffect(Unit) { first.requestFocus() }
     Dialog(onDismissRequest = onDismiss) {
-        Surface(color = Color(0xFF101827), shape = RoundedCornerShape(18.dp)) {
+        Surface(
+            color = if (visuals.isLight) visuals.surfaceBg else Color(0xFF101827),
+            shape = dialogShape,
+            border = BorderStroke(1.2.dp, visuals.cardBorder),
+        ) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp).modalDismissKeyHandler(onDismiss), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Multiplayer · Navegar", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
-                ModalActionButton("Ver salas", true, accent = visuals.accent, focusRequester = first, onClick = onRooms)
-                ModalActionButton("Criar uma sala", false, accent = visuals.accent, onClick = onCreate)
-            ModalActionButton("Trocar servidor", false, accent = visuals.accent, onClick = onServers)
-                ModalActionButton("Conectar por IP", false, accent = visuals.accent, onClick = onDirect)
-                ModalActionButton("Alterar apelido", false, accent = visuals.accent, onClick = onNickname)
+                Text("Multiplayer · Navegar", color = visuals.textPrimary, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                ModalActionButton("Ver salas", true, accent = visuals.accent, visuals = visuals, focusRequester = first, onClick = onRooms)
+                ModalActionButton("Criar uma sala", false, accent = visuals.accent, visuals = visuals, onClick = onCreate)
+                ModalActionButton("Trocar servidor", false, accent = visuals.accent, visuals = visuals, onClick = onServers)
+                ModalActionButton("Conectar por IP", false, accent = visuals.accent, visuals = visuals, onClick = onDirect)
+                ModalActionButton("Alterar apelido", false, accent = visuals.accent, visuals = visuals, onClick = onNickname)
                 extraActions.forEach { (label, action) ->
-                    ModalActionButton(label, false, accent = visuals.accent, onClick = action)
+                    ModalActionButton(label, false, accent = visuals.accent, visuals = visuals, onClick = action)
                 }
-                ModalActionButton("Fechar", false, accent = visuals.accent, onClick = onDismiss)
+                ModalActionButton("Fechar", false, accent = visuals.accent, visuals = visuals, onClick = onDismiss)
             }
         }
     }
@@ -3606,43 +3630,47 @@ internal fun ModalActionButton(
     primary: Boolean,
     enabled: Boolean = true,
     accent: Color,
+    visuals: HubThemeVisuals? = null,
     focusRequester: FocusRequester? = null,
     onClick: () -> Unit,
 ) {
     val compact = LocalMultiplayerConsole.current
+    val isLight = visuals?.isLight == true
+    val secondaryText = visuals?.textSecondary ?: Color(0xFFCBD5E1)
     if (compact && listOf("FECHAR", "CANCELAR").any { label.equals(it, ignoreCase = true) }) {
-        Text("B  Voltar", color = Color(0xFFCBD5E1), fontSize = 11.sp,
+        Text("B  Voltar", color = secondaryText, fontSize = 11.sp,
             modifier = Modifier.then(if (focusRequester != null) Modifier.focusRequester(focusRequester).focusable() else Modifier).padding(4.dp))
         return
     }
     var focused by remember { mutableStateOf(false) }
     val press = remember { BackKeyPressTracker() }
+    val btnShape = RoundedCornerShape((visuals?.cornerRadiusDp?.coerceIn(4, 12) ?: 10).dp)
     val bgColor =
         when {
-            !enabled -> Color(0xFF334155)
+            !enabled -> if (isLight) Color(0xFFE7E5E4) else Color(0xFF334155)
             primary -> accent
-            focused -> Color(0xFF334155)
-            else -> Color(0xFF1E293B)
+            focused -> if (isLight) accent.copy(alpha = 0.16f) else Color(0xFF334155)
+            else -> if (isLight) visuals?.cardSurface ?: Color.White else Color(0xFF1E293B)
         }
     val textColor =
         when {
-            !enabled -> Color(0xFF94A3B8)
-            primary -> Color(0xFF0A0D12)
-            else -> Color.White
+            !enabled -> visuals?.textMuted ?: Color(0xFF94A3B8)
+            primary -> visuals?.accentContrast ?: Color(0xFF0A0D12)
+            else -> visuals?.textPrimary ?: Color.White
         }
     val borderColor =
         when {
-            focused -> Color.White
+            focused -> if (isLight) accent else Color.White
             primary && enabled -> accent
-            else -> Color.White.copy(alpha = 0.25f)
+            else -> visuals?.cardBorder ?: Color.White.copy(alpha = 0.25f)
         }
-    var mod = Modifier.heightIn(min = if (compact) 30.dp else 48.dp).clip(RoundedCornerShape(10.dp))
+    var mod = Modifier.heightIn(min = if (compact) 30.dp else 48.dp).clip(btnShape)
     if (focusRequester != null) {
         mod = mod.focusRequester(focusRequester)
     }
     Surface(
         color = bgColor,
-        shape = RoundedCornerShape(10.dp),
+        shape = btnShape,
         border = BorderStroke(if (focused) 2.dp else 1.dp, borderColor),
         modifier =
             mod
@@ -3714,14 +3742,16 @@ private fun MultiplayerPasswordModal(
                     .modalDismissKeyHandler(onDismiss),
             contentAlignment = Alignment.Center,
         ) {
+            val modalShape = RoundedCornerShape(visuals.cornerRadiusDp.coerceIn(6, 18).dp)
+            val modalBg = if (visuals.isLight) visuals.surfaceBg else Color(0xF5111827)
             Column(
                 modifier =
                     Modifier
                         .fillMaxWidth()
                         .widthIn(max = 520.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Color(0xF5111827))
-                        .border(1.5.dp, visuals.accent, RoundedCornerShape(14.dp))
+                        .clip(modalShape)
+                        .background(modalBg)
+                        .border(1.5.dp, visuals.accent, modalShape)
                         .verticalScroll(rememberScrollState())
                         .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -3734,7 +3764,7 @@ private fun MultiplayerPasswordModal(
                 )
                 Text(
                     text = "${room.gameName} • Anfitrião: ${room.hostName}",
-                    color = Color.White,
+                    color = visuals.textPrimary,
                     fontSize = 13.sp,
                 )
                 OutlinedTextField(
@@ -3768,6 +3798,7 @@ private fun MultiplayerPasswordModal(
                         label = "CANCELAR",
                         primary = false,
                         accent = visuals.accent,
+                        visuals = visuals,
                         onClick = onDismiss,
                     )
                     Spacer(modifier = Modifier.width(8.dp))
@@ -3776,6 +3807,7 @@ private fun MultiplayerPasswordModal(
                         primary = true,
                         enabled = password.isNotBlank(),
                         accent = visuals.accent,
+                        visuals = visuals,
                         focusRequester = confirmFocus,
                         onClick = { onConfirmPassword(password) },
                     )
@@ -3814,14 +3846,16 @@ private fun MultiplayerDirectIpModal(
                     .modalDismissKeyHandler(onDismiss),
             contentAlignment = Alignment.Center,
         ) {
+            val modalShape = RoundedCornerShape(visuals.cornerRadiusDp.coerceIn(6, 18).dp)
+            val modalBg = if (visuals.isLight) visuals.surfaceBg else Color(0xF5111827)
             Column(
                 modifier =
                     Modifier
                         .fillMaxWidth()
                         .widthIn(max = 520.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Color(0xF5111827))
-                        .border(1.5.dp, visuals.accent, RoundedCornerShape(14.dp))
+                        .clip(modalShape)
+                        .background(modalBg)
+                        .border(1.5.dp, visuals.accent, modalShape)
                         .verticalScroll(rememberScrollState())
                         .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -3834,7 +3868,7 @@ private fun MultiplayerDirectIpModal(
                 )
                 Text(
                     text = "Informe o endereço IP/Host do amigo ou deixe vazio para hospedar como Host:",
-                    color = Color(0xFFCBD5E1),
+                    color = visuals.textSecondary,
                     fontSize = 12.5.sp,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -3892,6 +3926,7 @@ private fun MultiplayerDirectIpModal(
                         label = "CANCELAR",
                         primary = false,
                         accent = visuals.accent,
+                        visuals = visuals,
                         onClick = onDismiss,
                     )
                     Spacer(modifier = Modifier.width(8.dp))
@@ -3900,6 +3935,7 @@ private fun MultiplayerDirectIpModal(
                         enabled = validPort != null,
                         primary = true,
                         accent = visuals.accent,
+                        visuals = visuals,
                         focusRequester = saveFocus,
                         onClick = { validPort?.let { onSave(hostText.trim(), it) } },
                     )
@@ -3935,14 +3971,16 @@ private fun MultiplayerNicknameModal(
                     .modalDismissKeyHandler(onDismiss),
             contentAlignment = Alignment.Center,
         ) {
+            val modalShape = RoundedCornerShape(visuals.cornerRadiusDp.coerceIn(6, 18).dp)
+            val modalBg = if (visuals.isLight) visuals.surfaceBg else Color(0xF5111827)
             Column(
                 modifier =
                     Modifier
                         .fillMaxWidth()
                         .widthIn(max = 520.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Color(0xF5111827))
-                        .border(1.5.dp, visuals.accent, RoundedCornerShape(14.dp))
+                        .clip(modalShape)
+                        .background(modalBg)
+                        .border(1.5.dp, visuals.accent, modalShape)
                         .verticalScroll(rememberScrollState())
                         .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -3955,7 +3993,7 @@ private fun MultiplayerNicknameModal(
                 )
                 Text(
                     text = "Nome exibido ao criar ou entrar em salas multiplayer:",
-                    color = Color(0xFFCBD5E1),
+                    color = visuals.textSecondary,
                     fontSize = 12.5.sp,
                 )
                 OutlinedTextField(
@@ -3989,6 +4027,7 @@ private fun MultiplayerNicknameModal(
                         label = "CANCELAR",
                         primary = false,
                         accent = visuals.accent,
+                        visuals = visuals,
                         onClick = onDismiss,
                     )
                     Spacer(modifier = Modifier.width(8.dp))
@@ -3996,6 +4035,7 @@ private fun MultiplayerNicknameModal(
                         label = "SALVAR (START)",
                         primary = true,
                         accent = visuals.accent,
+                        visuals = visuals,
                         focusRequester = saveFocus,
                         onClick = { onSave(nickname.trim()) },
                     )
@@ -4035,14 +4075,17 @@ private fun MultiplayerCreateOptionsModal(
                     .modalDismissKeyHandler(onDismiss),
             contentAlignment = Alignment.Center,
         ) {
+            val modalShape = RoundedCornerShape(visuals.cornerRadiusDp.coerceIn(6, 18).dp)
+            val modalBg = if (visuals.isLight) visuals.surfaceBg else Color(0xF5111827)
+            val focusOutline = if (visuals.isLight) visuals.accent else Color.White
             Column(
                 modifier =
                     Modifier
                         .fillMaxWidth()
                         .widthIn(max = 520.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Color(0xF5111827))
-                        .border(1.5.dp, visuals.accent, RoundedCornerShape(14.dp))
+                        .clip(modalShape)
+                        .background(modalBg)
+                        .border(1.5.dp, visuals.accent, modalShape)
                         .verticalScroll(rememberScrollState())
                         .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -4066,7 +4109,7 @@ private fun MultiplayerCreateOptionsModal(
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
                             text = "MÁXIMO DE JOGADORES (RETROARCH / LAN)",
-                            color = Color(0xFFCBD5E1),
+                            color = visuals.textSecondary,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                         )
@@ -4076,6 +4119,7 @@ private fun MultiplayerCreateOptionsModal(
                                     label = "$count JOGADORES",
                                     primary = maxPlayers == count,
                                     accent = visuals.accent,
+                                    visuals = visuals,
                                     onClick = { maxPlayers = count },
                                 )
                             }
@@ -4085,12 +4129,12 @@ private fun MultiplayerCreateOptionsModal(
                 if (showPpssppBuiltinToggle) {
                     var toggleFocused by remember { mutableStateOf(false) }
                     Surface(
-                        color = Color(0x661E293B),
+                        color = visuals.cardSurface,
                         shape = RoundedCornerShape(10.dp),
                         border =
                             BorderStroke(
                                 width = if (toggleFocused) 2.dp else 1.dp,
-                                color = if (toggleFocused) Color.White else Color.White.copy(alpha = 0.2f),
+                                color = if (toggleFocused) focusOutline else visuals.cardBorder,
                             ),
                         modifier =
                             Modifier
@@ -4121,13 +4165,13 @@ private fun MultiplayerCreateOptionsModal(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = "Servidor PPSSPP interno",
-                                    color = Color.White,
+                                    color = visuals.textPrimary,
                                     fontSize = 12.5.sp,
                                     fontWeight = FontWeight.Bold,
                                 )
                                 Text(
                                     text = "Hospedar servidor PRO Ad-Hoc neste dispositivo",
-                                    color = Color(0xFF94A3B8),
+                                    color = visuals.textMuted,
                                     fontSize = 11.sp,
                                 )
                             }
@@ -4136,7 +4180,7 @@ private fun MultiplayerCreateOptionsModal(
                                 onCheckedChange = { ppssppBuiltin = it },
                                 colors =
                                     SwitchDefaults.colors(
-                                        checkedThumbColor = Color(0xFF0A0D12),
+                                        checkedThumbColor = visuals.accentContrast,
                                         checkedTrackColor = visuals.accent,
                                     ),
                             )
@@ -4152,6 +4196,7 @@ private fun MultiplayerCreateOptionsModal(
                         label = "CANCELAR",
                         primary = false,
                         accent = visuals.accent,
+                        visuals = visuals,
                         onClick = onDismiss,
                     )
                     Spacer(modifier = Modifier.width(8.dp))
@@ -4159,6 +4204,7 @@ private fun MultiplayerCreateOptionsModal(
                         label = "APLICAR",
                         primary = true,
                         accent = visuals.accent,
+                        visuals = visuals,
                         focusRequester = primaryFocus,
                         onClick = { onSave(password, maxPlayers, ppssppBuiltin) },
                     )
@@ -4203,14 +4249,23 @@ private fun MultiplayerVersionConfirmModal(
                     .modalDismissKeyHandler(onDismiss),
             contentAlignment = Alignment.Center,
         ) {
+            val modalShape = RoundedCornerShape(visuals.cornerRadiusDp.coerceIn(6, 18).dp)
+            val modalBg = if (visuals.isLight) visuals.surfaceBg else Color(0xF5111827)
+            val errTitleColor = if (visuals.isLight) Color(0xFFB91C1C) else Color(0xFFFCA5A5)
+            val warnBg = if (visuals.isLight) Color(0xFFFEF3C7) else Color(0x4478350F)
+            val warnTextColor = if (visuals.isLight) Color(0xFF92400E) else Color(0xFFFDE68A)
+            val okBg = if (visuals.isLight) Color(0xFFDCFCE7) else Color(0x33065F46)
+            val okTextColor = if (visuals.isLight) Color(0xFF166534) else Color(0xFFA7F3D0)
+            val errBoxBg = if (visuals.isLight) Color(0xFFFEE2E2) else Color(0x447F1D1D)
+            val errBoxTextColor = if (visuals.isLight) Color(0xFF991B1B) else Color(0xFFFECACA)
             Column(
                 modifier =
                     Modifier
                         .fillMaxWidth()
                         .widthIn(max = 540.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xF5111827))
-                        .border(1.5.dp, if (isCrcMismatch) Color(0xFFEF4444) else visuals.accent, RoundedCornerShape(12.dp))
+                        .clip(modalShape)
+                        .background(modalBg)
+                        .border(1.5.dp, if (isCrcMismatch) Color(0xFFEF4444) else visuals.accent, modalShape)
                         .verticalScroll(rememberScrollState())
                         .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -4221,20 +4276,20 @@ private fun MultiplayerVersionConfirmModal(
                         !localMismatchNotice.isNullOrBlank() -> "OUTRA VERSÃO DA ROM NECESSÁRIA"
                         else -> "JOGO NÃO LOCALIZADO NA BIBLIOTECA"
                     },
-                    color = if (isCrcMismatch) Color(0xFFFCA5A5) else visuals.accent,
+                    color = if (isCrcMismatch) errTitleColor else visuals.accent,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Black,
                 )
                 Text(
                     text = "O anfitrião (${room.hostName}) anuncia «${room.romVersionName}» ($systemLabel).",
-                    color = Color.White,
+                    color = visuals.textPrimary,
                     fontSize = 13.sp,
                     lineHeight = 18.sp,
                 )
                 if (!localMismatchNotice.isNullOrBlank()) {
                     Text(
                         text = localMismatchNotice,
-                        color = Color(0xFFFDE68A),
+                        color = warnTextColor,
                         fontSize = 12.sp,
                         lineHeight = 17.sp,
                     )
@@ -4251,13 +4306,13 @@ private fun MultiplayerVersionConfirmModal(
                         )
                         Text(
                             "Verificando versão exata (CRC) no catálogo da Locadora...",
-                            color = Color(0xFF94A3B8),
+                            color = visuals.textMuted,
                             fontSize = 12.sp,
                         )
                     }
                 } else if (catalogMatch != null && isCrcMismatch) {
                     Surface(
-                        color = Color(0x447F1D1D),
+                        color = errBoxBg,
                         shape = RoundedCornerShape(10.dp),
                         border = BorderStroke(1.dp, Color(0xFFEF4444)),
                         modifier = Modifier.fillMaxWidth(),
@@ -4270,7 +4325,7 @@ private fun MultiplayerVersionConfirmModal(
                             Icon(
                                 imageVector = Icons.Default.Warning,
                                 contentDescription = null,
-                                tint = Color(0xFFFCA5A5),
+                                tint = errTitleColor,
                                 modifier = Modifier.size(20.dp),
                             )
                             Text(
@@ -4278,7 +4333,7 @@ private fun MultiplayerVersionConfirmModal(
                                     "O catálogo integrado só possui outra versão/revisão («${catalogMatch.filename}», " +
                                         "CRC ${catalogMatch.verifiedCrcHex}), mas esta sala exige CRC ${catalogMatch.expectedRoomCrcHex}. " +
                                         "O download foi bloqueado para evitar baixar um arquivo incompatível.",
-                                color = Color(0xFFFECACA),
+                                color = errBoxTextColor,
                                 fontSize = 12.sp,
                                 lineHeight = 17.sp,
                             )
@@ -4289,6 +4344,7 @@ private fun MultiplayerVersionConfirmModal(
                             label = "FECHAR",
                             primary = true,
                             accent = visuals.accent,
+                            visuals = visuals,
                             focusRequester = primaryActionFocus,
                             onClick = onDismiss,
                         )
@@ -4296,7 +4352,7 @@ private fun MultiplayerVersionConfirmModal(
                 } else if (catalogMatch != null) {
                     if (isCrcExact) {
                         Surface(
-                            color = Color(0x33065F46),
+                            color = okBg,
                             shape = RoundedCornerShape(10.dp),
                             border = BorderStroke(1.dp, Color(0xFF10B981)),
                             modifier = Modifier.fillMaxWidth(),
@@ -4308,7 +4364,7 @@ private fun MultiplayerVersionConfirmModal(
                                     } else {
                                         "✓ Versão exata confirmada (CRC ${catalogMatch.verifiedCrcHex}) — compatível com a sala!"
                                     },
-                                color = Color(0xFFA7F3D0),
+                                color = okTextColor,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.padding(10.dp),
@@ -4316,7 +4372,7 @@ private fun MultiplayerVersionConfirmModal(
                         }
                     } else if (catalogMatch.expectedRoomCrcHex.isNotBlank()) {
                         Surface(
-                            color = Color(0x4478350F),
+                            color = warnBg,
                             shape = RoundedCornerShape(10.dp),
                             border = BorderStroke(1.dp, Color(0xFFF59E0B)),
                             modifier = Modifier.fillMaxWidth(),
@@ -4325,7 +4381,7 @@ private fun MultiplayerVersionConfirmModal(
                                 text =
                                     "Não foi possível confirmar o CRC (${catalogMatch.expectedRoomCrcHex}) no servidor antes do download. " +
                                         "A versão encontrada pode divergir da sala.",
-                                color = Color(0xFFFDE68A),
+                                color = warnTextColor,
                                 fontSize = 11.5.sp,
                                 lineHeight = 16.sp,
                                 modifier = Modifier.padding(10.dp),
@@ -4342,13 +4398,13 @@ private fun MultiplayerVersionConfirmModal(
                                     "Versão localizada no catálogo integrado: «${catalogMatch.filename}». " +
                                     "Deseja baixar para a pasta global ($folderName)?"
                             },
-                        color = Color(0xFFCBD5E1),
+                        color = visuals.textSecondary,
                         fontSize = 12.5.sp,
                     )
                     val warning = catalogMatch.romsetWarning
                     if (!warning.isNullOrBlank()) {
                         Surface(
-                            color = Color(0x4478350F),
+                            color = warnBg,
                             shape = RoundedCornerShape(10.dp),
                             border = BorderStroke(1.dp, Color(0xFFF59E0B)),
                             modifier = Modifier.fillMaxWidth(),
@@ -4361,12 +4417,12 @@ private fun MultiplayerVersionConfirmModal(
                                 Icon(
                                     imageVector = Icons.Default.Warning,
                                     contentDescription = null,
-                                    tint = Color(0xFFFBBF24),
+                                    tint = if (visuals.isLight) Color(0xFFB45309) else Color(0xFFFBBF24),
                                     modifier = Modifier.size(18.dp),
                                 )
                                 Text(
                                     text = warning,
-                                    color = Color(0xFFFDE68A),
+                                    color = warnTextColor,
                                     fontSize = 11.5.sp,
                                     lineHeight = 16.sp,
                                 )
@@ -4382,6 +4438,7 @@ private fun MultiplayerVersionConfirmModal(
                             label = "CANCELAR",
                             primary = false,
                             accent = visuals.accent,
+                            visuals = visuals,
                             onClick = onDismiss,
                         )
                         Spacer(modifier = Modifier.width(8.dp))
@@ -4389,6 +4446,7 @@ private fun MultiplayerVersionConfirmModal(
                             label = if (catalogMatch.isDirectFromHost) "BAIXAR DO HOST" else "BAIXAR VERSÃO",
                             primary = true,
                             accent = visuals.accent,
+                            visuals = visuals,
                             focusRequester = primaryActionFocus,
                             onClick = { onConfirmDownload(catalogMatch) },
                         )
@@ -4398,7 +4456,7 @@ private fun MultiplayerVersionConfirmModal(
                         text =
                             "Não foi localizado um arquivo com este nome no catálogo offline. " +
                                 "Você pode buscá-lo manualmente na Locadora.",
-                        color = Color(0xFFFCA5A5),
+                        color = errTitleColor,
                         fontSize = 12.sp,
                     )
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -4406,6 +4464,7 @@ private fun MultiplayerVersionConfirmModal(
                             label = "FECHAR",
                             primary = false,
                             accent = visuals.accent,
+                            visuals = visuals,
                             focusRequester = primaryActionFocus,
                             onClick = onDismiss,
                         )

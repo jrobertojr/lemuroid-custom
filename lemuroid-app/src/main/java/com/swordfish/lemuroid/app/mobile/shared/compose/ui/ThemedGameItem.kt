@@ -151,6 +151,16 @@ fun ThemedGameGridItem(
                 modifier = clickModifier,
             )
 
+        FrontendTheme.ZYPER_LIGHT,
+        FrontendTheme.ZYPER_DARK,
+        ->
+            ZyperOSGameItem(
+                game = game,
+                isLight = theme.isLightTheme,
+                onFavoriteToggle = onFavoriteToggle,
+                modifier = clickModifier,
+            )
+
         FrontendTheme.DEFAULT,
         FrontendTheme.THREE_D,
         ->
@@ -1408,6 +1418,91 @@ private fun DrawScope.drawCornerRivets() {
             radius = radius * 0.38f,
             center = Offset(center.x - radius * 0.3f, center.y - radius * 0.3f),
         )
+    }
+}
+
+@Composable
+private fun ZyperOSGameItem(
+    game: Game,
+    isLight: Boolean,
+    onFavoriteToggle: ((Boolean) -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val cardShape = RoundedCornerShape(18.dp)
+    val accentColor = if (isLight) Color(0xFF5B9908) else Color(0xFFA3E635)
+    val cardBg = if (isLight) Color(0xFFFFFFFF) else Color(0xFF141820)
+    val wellBg = if (isLight) Color(0xFFF5F3EE) else Color(0xFF0A0C12)
+    val borderColor = if (isLight) Color(0x1F18181B) else Color.White.copy(alpha = 0.12f)
+    val titleColor = if (isLight) Color(0xFF18181B) else Color(0xFFF8FAFC)
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = cardShape,
+        color = cardBg,
+        border = BorderStroke(1.dp, borderColor),
+        shadowElevation = if (isLight) 3.dp else 6.dp,
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(wellBg),
+            ) {
+                LemuroidGameImage(
+                    game = game,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                Surface(
+                    color = if (isLight) Color(0xEBFFFFFF) else Color(0xD9090A0D),
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(1.dp, accentColor.copy(alpha = 0.70f)),
+                    modifier =
+                        Modifier
+                            .align(Alignment.TopStart)
+                            .padding(6.dp),
+                ) {
+                    Text(
+                        text = game.systemId.uppercase(),
+                        color = accentColor,
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = 0.6.sp,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+
+                if (onFavoriteToggle != null) {
+                    CompactFavoriteOverlay(
+                        isFavorite = game.isFavorite,
+                        onToggle = onFavoriteToggle,
+                        activeColor = accentColor,
+                    )
+                }
+            }
+
+            Text(
+                text = game.displayName(),
+                color = titleColor,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+            )
+
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .background(accentColor.copy(alpha = if (isLight) 0.75f else 0.85f)),
+            )
+        }
     }
 }
 

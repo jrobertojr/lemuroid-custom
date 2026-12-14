@@ -243,15 +243,22 @@ fun MultiplayerChatScreen(
         onProceedToGame(room)
     }
 
+    val panelShape = RoundedCornerShape(visuals.cornerRadiusDp.coerceIn(6, 20).dp)
+    val itemShape = RoundedCornerShape(visuals.cornerRadiusDp.coerceIn(4, 14).dp)
+    val subtleBorder = visuals.textPrimary.copy(alpha = 0.14f)
+    val focusOutline = if (visuals.isLight) visuals.accent else Color.White
+    val bgBrush =
+        remember(visuals) {
+            Brush.verticalGradient(
+                listOf(visuals.surfaceBg, visuals.scrimTop, visuals.scrimBottom),
+            )
+        }
+
     Box(
         modifier =
             Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color(0xF0080C16), Color(0xF50B1120), Color(0xF8060911)),
-                    ),
-                )
+                .background(bgBrush)
                 .focusRequester(rootFocusRequester)
                 .onFocusChanged { rootFocused = it.isFocused }
                 .focusable()
@@ -360,15 +367,16 @@ fun MultiplayerChatScreen(
                     ) {
                         if (!useConsoleLayout) {
                             Surface(
-                                color = Color(0xCC1E293B),
+                                color = visuals.cardSurface,
                                 shape = CircleShape,
-                                modifier = Modifier.size(36.dp).chatAction { chatClient.close(); onBack() },
+                                border = BorderStroke(1.dp, visuals.cardBorder),
+                                modifier = Modifier.size(36.dp).chatAction(focusColor = focusOutline) { chatClient.close(); onBack() },
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         imageVector = Icons.Default.ArrowBack,
                                         contentDescription = "Voltar",
-                                        tint = Color.White,
+                                        tint = visuals.textPrimary,
                                         modifier = Modifier.size(18.dp),
                                     )
                                 }
@@ -383,7 +391,7 @@ fun MultiplayerChatScreen(
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
                                 text = "CHAT DO SERVIDOR · ${target.serverLabel.ifBlank { target.host }}",
-                                color = Color.White,
+                                color = visuals.textPrimary,
                                 fontSize = if (useConsoleLayout) 18.sp else 15.sp,
                                 fontWeight = FontWeight.Black,
                                 maxLines = 1,
@@ -407,7 +415,7 @@ fun MultiplayerChatScreen(
                                         } else {
                                             statusText
                                         },
-                                    color = Color(0xFFCBD5E1),
+                                    color = visuals.textSecondary,
                                     fontSize = 11.5.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -417,14 +425,14 @@ fun MultiplayerChatScreen(
                     }
 
                     if (connectionUnconfirmed || statusText.startsWith("Chat offline")) {
-                        ModalActionButton("Reconectar", false, accent = visuals.accent, onClick = { reconnectNonce++ })
+                        ModalActionButton("Reconectar", false, accent = visuals.accent, visuals = visuals, onClick = { reconnectNonce++ })
                     }
 
                     if (target.roomToJoin != null && onProceedToGame != null) {
                         Surface(
                             color = visuals.accent,
                             shape = RoundedCornerShape(50),
-                            modifier = Modifier.chatAction { launchRoomFromChat() },
+                            modifier = Modifier.chatAction(focusColor = focusOutline) { launchRoomFromChat() },
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
@@ -437,13 +445,13 @@ fun MultiplayerChatScreen(
                                     Icon(
                                         imageVector = Icons.Default.PlayArrow,
                                         contentDescription = null,
-                                        tint = Color(0xFF0A0D12),
+                                        tint = visuals.accentContrast,
                                         modifier = Modifier.size(16.dp),
                                     )
                                 }
                                 Text(
                                     text = "ENTRAR PARA JOGAR",
-                                    color = Color(0xFF0A0D12),
+                                    color = visuals.accentContrast,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Black,
                                 )
@@ -460,9 +468,9 @@ fun MultiplayerChatScreen(
                     ) {
                         // Left: Live Chat Feed (68%)
                         Surface(
-                            color = Color(0xCC0D1424),
-                            shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                            color = visuals.cardSurface,
+                            shape = panelShape,
+                            border = BorderStroke(1.dp, subtleBorder),
                             modifier = Modifier.weight(0.68f).fillMaxHeight(),
                         ) {
                             ChatMessageFeed(
@@ -478,8 +486,8 @@ fun MultiplayerChatScreen(
 
                         // Right: Quick Console Phrases (32% — D-Pad Up/Down + A to send)
                         Surface(
-                            color = Color(0xCC0F172A),
-                            shape = RoundedCornerShape(16.dp),
+                            color = visuals.cardSurface,
+                            shape = panelShape,
                             border = BorderStroke(1.dp, visuals.accent.copy(alpha = 0.45f)),
                             modifier = Modifier.weight(0.32f).fillMaxHeight(),
                         ) {
@@ -510,22 +518,22 @@ fun MultiplayerChatScreen(
                                         Surface(
                                             color =
                                                 if (selected) {
-                                                    visuals.accent.copy(alpha = 0.24f)
+                                                    visuals.accent.copy(alpha = if (visuals.isLight) 0.16f else 0.24f)
                                                 } else {
-                                                    Color(0x991E293B)
+                                                    visuals.surfaceBg.copy(alpha = 0.85f)
                                                 },
-                                            shape = RoundedCornerShape(10.dp),
+                                            shape = itemShape,
                                             border =
                                                 BorderStroke(
                                                     width = if (selected) 1.5.dp else 1.dp,
-                                                    color = if (selected) visuals.accent else Color.White.copy(alpha = 0.1f),
+                                                    color = if (selected) visuals.accent else subtleBorder,
                                                 ),
                                             modifier =
                                                 Modifier
                                                     .fillMaxWidth()
                                                     .then(if (selected) Modifier.focusRequester(phraseFocusRequester) else Modifier)
                                                     .onFocusChanged { if (it.isFocused) selectedPhraseIndex = idx }
-                                                    .chatAction {
+                                                    .chatAction(focusColor = focusOutline) {
                                                         selectedPhraseIndex = idx
                                                         sendQuickPhrase(idx)
                                                     },
@@ -537,7 +545,7 @@ fun MultiplayerChatScreen(
                                             ) {
                                                 Text(
                                                     text = phrase,
-                                                    color = if (selected) Color.White else Color(0xFFCBD5E1),
+                                                    color = if (selected) visuals.textPrimary else visuals.textSecondary,
                                                     fontSize = 13.sp,
                                                     fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
                                                     maxLines = 1,
@@ -558,9 +566,9 @@ fun MultiplayerChatScreen(
 
                     // FOOTER: Console Shortcut Bar
                     Surface(
-                        color = Color(0xD90B111E),
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                        color = visuals.cardSurface,
+                        shape = panelShape,
+                        border = BorderStroke(1.dp, subtleBorder),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Row(
@@ -570,26 +578,26 @@ fun MultiplayerChatScreen(
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 GamepadButtonIcon(glyph = GamepadGlyph.A, size = 18.dp)
-                                Text("Selecionar", color = Color(0xFFE2E8F0), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Text("Selecionar", color = visuals.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
-                            ChatShortcutHint(GamepadGlyph.X, "Digitar") { showComposeModal = true }
-                            ChatShortcutHint(GamepadGlyph.Y, "Reconectar") { reconnectNonce++ }
+                            ChatShortcutHint(GamepadGlyph.X, "Digitar", visuals.textPrimary) { showComposeModal = true }
+                            ChatShortcutHint(GamepadGlyph.Y, "Reconectar", visuals.textPrimary) { reconnectNonce++ }
                             if (target.roomToJoin != null && onProceedToGame != null) {
-                                ChatShortcutHint(GamepadGlyph.START, "Jogar") { launchRoomFromChat() }
+                                ChatShortcutHint(GamepadGlyph.START, "Jogar", visuals.textPrimary) { launchRoomFromChat() }
                             }
                             Spacer(Modifier.weight(1f))
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 GamepadButtonIcon(glyph = GamepadGlyph.B, size = 14.dp)
-                                Text("Voltar", color = Color.White, fontSize = 11.sp)
+                                Text("Voltar", color = visuals.textPrimary, fontSize = 11.sp)
                             }
                         }
                     }
                 } else {
                     // MOBILE TOUCH LAYOUT
                     Surface(
-                        color = Color(0xCC0D1424),
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                        color = visuals.cardSurface,
+                        shape = panelShape,
+                        border = BorderStroke(1.dp, subtleBorder),
                         modifier = Modifier.weight(1f).fillMaxWidth(),
                     ) {
                         ChatMessageFeed(
@@ -610,17 +618,17 @@ fun MultiplayerChatScreen(
                     ) {
                         itemsIndexed(CONSOLE_QUICK_PHRASES, key = { idx, _ -> "quick_phrase_mobile_$idx" }) { idx, phrase ->
                             Surface(
-                                color = Color(0xCC1E293B),
+                                color = visuals.cardSurface,
                                 shape = RoundedCornerShape(50),
                                 border = BorderStroke(1.dp, visuals.accent.copy(alpha = 0.4f)),
                                 modifier = Modifier
                                     .then(if (idx == selectedPhraseIndex) Modifier.focusRequester(phraseFocusRequester) else Modifier)
                                     .onFocusChanged { if (it.isFocused) selectedPhraseIndex = idx }
-                                    .chatAction { sendQuickPhrase(idx) },
+                                    .chatAction(focusColor = focusOutline) { sendQuickPhrase(idx) },
                             ) {
                                 Text(
                                     text = phrase,
-                                    color = Color.White,
+                                    color = visuals.textPrimary,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
@@ -637,7 +645,7 @@ fun MultiplayerChatScreen(
                         OutlinedTextField(
                             value = mobileDraft,
                             onValueChange = { mobileDraft = it.take(120) },
-                            placeholder = { Text("Digite sua mensagem...", color = Color(0xFF94A3B8), fontSize = 13.sp) },
+                            placeholder = { Text("Digite sua mensagem...", color = visuals.textMuted, fontSize = 13.sp) },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                             keyboardActions =
@@ -651,20 +659,20 @@ fun MultiplayerChatScreen(
                                 ),
                             colors =
                                 OutlinedTextFieldDefaults.colors(
-                                    focusedTextColor = Color.White,
-                                    unfocusedTextColor = Color.White,
+                                    focusedTextColor = visuals.textPrimary,
+                                    unfocusedTextColor = visuals.textPrimary,
                                     focusedBorderColor = visuals.accent,
-                                    unfocusedBorderColor = Color.White.copy(alpha = 0.25f),
+                                    unfocusedBorderColor = visuals.textPrimary.copy(alpha = 0.25f),
                                 ),
                             modifier = Modifier.weight(1f),
                         )
                         Surface(
                             color = visuals.accent,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = itemShape,
                             modifier =
                                 Modifier
                                     .size(48.dp)
-                                    .chatAction(enabled = mobileDraft.isNotBlank()) {
+                                    .chatAction(enabled = mobileDraft.isNotBlank(), focusColor = focusOutline) {
                                         if (mobileDraft.isNotBlank()) {
                                             chatClient.sendGlobalChat(mobileDraft)
                                             mobileDraft = ""
@@ -675,21 +683,22 @@ fun MultiplayerChatScreen(
                                 Icon(
                                     imageVector = Icons.Default.Send,
                                     contentDescription = "Enviar",
-                                    tint = Color(0xFF0A0D12),
+                                    tint = visuals.accentContrast,
                                     modifier = Modifier.size(20.dp),
                                 )
                             }
                         }
                         Surface(
-                            color = Color(0xCC1E293B),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.size(48.dp).chatAction { reconnectNonce++ },
+                            color = visuals.cardSurface,
+                            shape = itemShape,
+                            border = BorderStroke(1.dp, visuals.cardBorder),
+                            modifier = Modifier.size(48.dp).chatAction(focusColor = focusOutline) { reconnectNonce++ },
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Default.Refresh,
                                     contentDescription = "Reconectar",
-                                    tint = Color.White,
+                                    tint = visuals.textPrimary,
                                     modifier = Modifier.size(20.dp),
                                 )
                             }
@@ -727,7 +736,7 @@ private fun ChatMessageFeed(
         Box(modifier = modifier, contentAlignment = Alignment.Center) {
             Text(
                 text = "Aguardando mensagens do servidor...",
-                color = Color(0xFF94A3B8),
+                color = visuals.textMuted,
                 fontSize = 13.sp,
             )
         }
@@ -737,13 +746,15 @@ private fun ChatMessageFeed(
     var focused by remember { mutableStateOf(false) }
     var scrollJob by remember { mutableStateOf<Job?>(null) }
     val step = with(LocalDensity.current) { 96.dp.toPx() }
+    val focusOutline = if (visuals.isLight) visuals.accent else Color.White
+    val systemMsgColor = if (visuals.isLight) Color(0xFFB45309) else Color(0xFFFBBF24)
     Column(
         modifier = modifier
             .onFocusChanged {
                 focused = it.isFocused
                 if (!it.isFocused) scrollJob?.cancel()
             }
-            .border(if (focused) 2.dp else 0.dp, if (focused) Color.White else Color.Transparent, RoundedCornerShape(10.dp))
+            .border(if (focused) 2.dp else 0.dp, if (focused) focusOutline else Color.Transparent, RoundedCornerShape(10.dp))
             .padding(6.dp)
             .focusProperties { left = actionsFocusRequester; right = actionsFocusRequester }
             .onPreviewKeyEvent { event ->
@@ -761,7 +772,7 @@ private fun ChatMessageFeed(
             }.focusable(),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Text("HISTÓRICO · ↑/↓ rolar · ←/→ ações", color = if (focused) Color.White else Color(0xFF94A3B8), fontSize = 11.sp)
+        Text("HISTÓRICO · ↑/↓ rolar · ←/→ ações", color = if (focused) visuals.textPrimary else visuals.textMuted, fontSize = 11.sp)
         LazyColumn(
             state = listState,
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -772,7 +783,7 @@ private fun ChatMessageFeed(
                 if (msg.isSystem) {
                     Text(
                         text = "[$timeStr] ${msg.text}",
-                        color = Color(0xFFFBBF24),
+                        color = systemMsgColor,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
                     )
@@ -784,19 +795,19 @@ private fun ChatMessageFeed(
                     ) {
                         Text(
                             text = timeStr,
-                            color = Color(0xFF64748B),
+                            color = visuals.textMuted,
                             fontSize = 11.sp,
                             modifier = Modifier.padding(top = 2.dp),
                         )
                         Text(
                             text = "${msg.sender}:",
-                            color = if (msg.isSelf) visuals.accent else Color(0xFF38BDF8),
+                            color = if (msg.isSelf) visuals.accent else visuals.secondaryAccent,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Black,
                         )
                         Text(
                             text = msg.text,
-                            color = Color.White,
+                            color = visuals.textPrimary,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Normal,
                             modifier = Modifier.weight(1f),
@@ -812,6 +823,7 @@ private fun ChatMessageFeed(
 private fun ChatShortcutHint(
     glyph: GamepadGlyph,
     label: String,
+    textColor: Color = Color(0xFFE2E8F0),
     onClick: () -> Unit,
 ) {
     Row(
@@ -822,7 +834,7 @@ private fun ChatShortcutHint(
         GamepadButtonIcon(glyph = glyph, size = 18.dp)
         Text(
             text = label,
-            color = Color(0xFFE2E8F0),
+            color = textColor,
             fontSize = 12.sp,
             fontWeight = FontWeight.Bold,
         )
@@ -838,6 +850,8 @@ private fun ChatComposeDialog(
     var draft by remember { mutableStateOf("") }
     val dismissPress = remember { BackKeyPressTracker() }
     val fieldFocus = remember { FocusRequester() }
+    val focusOutline = if (visuals.isLight) visuals.accent else Color.White
+    val dialogShape = RoundedCornerShape(visuals.cornerRadiusDp.coerceIn(6, 20).dp)
     LaunchedEffect(Unit) {
         runCatching { fieldFocus.requestFocus() }
     }
@@ -855,8 +869,8 @@ private fun ChatComposeDialog(
             contentAlignment = Alignment.Center,
         ) {
             Surface(
-                color = Color(0xF50F172A),
-                shape = RoundedCornerShape(18.dp),
+                color = if (visuals.isLight) visuals.surfaceBg else Color(0xF50F172A),
+                shape = dialogShape,
                 border = BorderStroke(1.5.dp, visuals.accent.copy(alpha = 0.7f)),
                 modifier =
                     Modifier
@@ -885,7 +899,7 @@ private fun ChatComposeDialog(
                 OutlinedTextField(
                     value = draft,
                     onValueChange = { draft = it.take(120) },
-                    placeholder = { Text("Escreva sua mensagem...", color = Color(0xFF94A3B8)) },
+                    placeholder = { Text("Escreva sua mensagem...", color = visuals.textMuted) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions =
@@ -896,10 +910,10 @@ private fun ChatComposeDialog(
                         ),
                     colors =
                         OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White,
+                            focusedTextColor = visuals.textPrimary,
+                            unfocusedTextColor = visuals.textPrimary,
                             focusedBorderColor = visuals.accent,
-                            unfocusedBorderColor = Color.White.copy(alpha = 0.3f),
+                            unfocusedBorderColor = visuals.textPrimary.copy(alpha = 0.3f),
                         ),
                     modifier = Modifier.fillMaxWidth().focusRequester(fieldFocus),
                 )
@@ -908,19 +922,19 @@ private fun ChatComposeDialog(
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    ModalActionButton("CANCELAR", false, accent = visuals.accent, onClick = onDismiss)
+                    ModalActionButton("CANCELAR", false, accent = visuals.accent, visuals = visuals, onClick = onDismiss)
                     Spacer(Modifier.width(10.dp))
                     Surface(
                         color = visuals.accent,
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(visuals.cornerRadiusDp.coerceIn(4, 12).dp),
                         modifier =
-                            Modifier.chatAction(enabled = draft.isNotBlank()) {
+                            Modifier.chatAction(enabled = draft.isNotBlank(), focusColor = focusOutline) {
                                 if (draft.isNotBlank()) onSend(draft)
                             },
                     ) {
                         Text(
                             text = "ENVIAR",
-                            color = Color(0xFF0A0D12),
+                            color = visuals.accentContrast,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Black,
                             modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
@@ -936,13 +950,17 @@ private fun ChatComposeDialog(
 
 /** Native focus, touch and gamepad all activate the same visible action. */
 @Composable
-private fun Modifier.chatAction(enabled: Boolean = true, onClick: () -> Unit): Modifier {
+private fun Modifier.chatAction(
+    enabled: Boolean = true,
+    focusColor: Color = Color.White,
+    onClick: () -> Unit,
+): Modifier {
     var focused by remember { mutableStateOf(false) }
     val press = remember { BackKeyPressTracker() }
     return onFocusChanged {
         focused = it.isFocused
         if (!it.isFocused) press.reset()
-    }.border(if (focused) 2.dp else 0.dp, if (focused) Color.White else Color.Transparent, RoundedCornerShape(10.dp))
+    }.border(if (focused) 2.dp else 0.dp, if (focused) focusColor else Color.Transparent, RoundedCornerShape(10.dp))
         .onPreviewKeyEvent { event ->
             val code = event.nativeKeyEvent.keyCode
             if (!enabled || code !in setOf(KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER,

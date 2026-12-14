@@ -106,15 +106,6 @@ private val ROOM_LOBBY_QUICK_PHRASES =
         "Boa partida!",
     )
 
-private val LOBBY_BG_TOP = Color(0xF5080C16)
-private val LOBBY_BG_MID = Color(0xF80B1120)
-private val LOBBY_BG_BOTTOM = Color(0xFA060911)
-private val LOBBY_SURFACE = Color(0xCC0F172A)
-private val LOBBY_SURFACE_ELEVATED = Color(0xE6162033)
-private val LOBBY_BORDER = Color(0x33FFFFFF)
-private val LOBBY_TEXT_PRIMARY = Color(0xFFF8FAFC)
-private val LOBBY_TEXT_SECONDARY = Color(0xFF94A3B8)
-
 /**
  * Console-first Pre-Game Waiting Room for Kaillera (Host & Guest).
  *
@@ -315,15 +306,24 @@ fun KailleraRoomLobbyScreen(
             if (sessionConfig.hostIp.isNotBlank()) "$h:${sessionConfig.port}" else h
         }
 
+    val panelShape = RoundedCornerShape(visuals.cornerRadiusDp.coerceIn(6, 20).dp)
+    val itemShape = RoundedCornerShape(visuals.cornerRadiusDp.coerceIn(4, 14).dp)
+    val lobbySurface = visuals.cardSurface
+    val lobbyElevated = if (visuals.isLight) visuals.surfaceBg else visuals.cardSurface
+    val lobbyBorder = visuals.cardBorder
+    val lobbyTextPrimary = visuals.textPrimary
+    val lobbyTextSecondary = visuals.textSecondary
+    val focusOutline = if (visuals.isLight) visuals.accent else Color.White
+    val bgBrush =
+        remember(visuals) {
+            Brush.verticalGradient(colors = listOf(visuals.surfaceBg, visuals.scrimTop, visuals.scrimBottom))
+        }
+
     BoxWithConstraints(
         modifier =
             Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(LOBBY_BG_TOP, LOBBY_BG_MID, LOBBY_BG_BOTTOM),
-                    ),
-                )
+                .background(bgBrush)
                 .displayCutoutPadding()
                 .navigationBarsPadding()
                 .focusRequester(rootFocusRequester)
@@ -375,13 +375,13 @@ fun KailleraRoomLobbyScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(if (unconfirmed) "Sem confirmação recente · Ações para reconectar" else "Ações · Menu ou segure OK",
-                    color = if (unconfirmed) Color(0xFFFBBF24) else visuals.accent, fontSize = 12.sp,
-                    modifier = Modifier.lobbyAction(enabled = true) { showLobbyActions = true }.padding(4.dp))
+                    color = if (unconfirmed) (if (visuals.isLight) Color(0xFFB45309) else Color(0xFFFBBF24)) else visuals.accent, fontSize = 12.sp,
+                    modifier = Modifier.lobbyAction(enabled = true, focusColor = focusOutline) { showLobbyActions = true }.padding(4.dp))
                 // Header
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = LOBBY_SURFACE_ELEVATED,
-                    border = BorderStroke(1.dp, LOBBY_BORDER),
+                    shape = panelShape,
+                    color = lobbySurface,
+                    border = BorderStroke(1.dp, lobbyBorder),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
@@ -395,7 +395,7 @@ fun KailleraRoomLobbyScreen(
                             ) {
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
-                                    color = visuals.accent.copy(alpha = 0.22f),
+                                    color = visuals.accent.copy(alpha = 0.18f),
                                     border = BorderStroke(1.dp, visuals.accent.copy(alpha = 0.55f)),
                                 ) {
                                     Text(
@@ -408,7 +408,7 @@ fun KailleraRoomLobbyScreen(
                                 }
                                 Text(
                                     text = game.title,
-                                    color = LOBBY_TEXT_PRIMARY,
+                                    color = lobbyTextPrimary,
                                     fontSize = 20.sp,
                                     fontWeight = FontWeight.Black,
                                     maxLines = 1,
@@ -418,7 +418,7 @@ fun KailleraRoomLobbyScreen(
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
                                 text = "$hostLabel  •  $statusText",
-                                color = if (failureReason != null) Color(0xFFFF6B6B) else LOBBY_TEXT_SECONDARY,
+                                color = if (failureReason != null) Color(0xFFDC2626) else lobbyTextSecondary,
                                 fontSize = 13.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -426,31 +426,39 @@ fun KailleraRoomLobbyScreen(
                         }
 
                         // Status / Start pill
+                        val startPillIsHighlight = sessionConfig.isHost && roomReady && roomPlayers.size >= 2
+                        val startPillIsFailure = failureReason != null
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = itemShape,
                             color =
                                 when {
-                                    failureReason != null -> Color(0xFF4A1818)
-                                    sessionConfig.isHost && roomReady && roomPlayers.size >= 2 -> Color(0xFF174E2B)
-                                    sessionConfig.isHost && roomReady -> visuals.accent.copy(alpha = 0.24f)
-                                    else -> LOBBY_SURFACE
+                                    startPillIsFailure -> if (visuals.isLight) Color(0xFFFEE2E2) else Color(0xFF4A1818)
+                                    startPillIsHighlight -> if (visuals.isLight) Color(0xFF15803D) else Color(0xFF174E2B)
+                                    sessionConfig.isHost && roomReady -> visuals.accent.copy(alpha = if (visuals.isLight) 0.18f else 0.24f)
+                                    else -> lobbyElevated
                                 },
                             border =
                                 BorderStroke(
                                     1.2.dp,
                                     when {
-                                        failureReason != null -> Color(0xFFFF6B6B)
-                                        sessionConfig.isHost && roomReady && roomPlayers.size >= 2 -> Color(0xFF4ADE80)
+                                        startPillIsFailure -> Color(0xFFEF4444)
+                                        startPillIsHighlight -> Color(0xFF4ADE80)
                                         else -> visuals.accent.copy(alpha = 0.5f)
                                     },
                                 ),
                             modifier =
                                 if (sessionConfig.isHost && roomReady && failureReason == null) {
-                                    Modifier.lobbyAction(enabled = true) { triggerHostStart() }
+                                    Modifier.lobbyAction(enabled = true, focusColor = focusOutline) { triggerHostStart() }
                                 } else {
                                     Modifier
                                 },
                         ) {
+                            val startPillTextColor =
+                                when {
+                                    startPillIsFailure && visuals.isLight -> Color(0xFF991B1B)
+                                    startPillIsHighlight -> Color.White
+                                    else -> lobbyTextPrimary
+                                }
                             Row(
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -467,7 +475,7 @@ fun KailleraRoomLobbyScreen(
                                                 roomReady -> "INICIAR AGORA (${roomPlayers.size})"
                                                 else -> "CONECTANDO..."
                                             },
-                                        color = LOBBY_TEXT_PRIMARY,
+                                        color = startPillTextColor,
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Black,
                                     )
@@ -479,7 +487,7 @@ fun KailleraRoomLobbyScreen(
                                                 roomReady -> "AGUARDANDO HOST INICIAR (${roomPlayers.size})"
                                                 else -> "CONECTANDO..."
                                             },
-                                        color = LOBBY_TEXT_PRIMARY,
+                                        color = startPillTextColor,
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Bold,
                                     )
@@ -497,9 +505,9 @@ fun KailleraRoomLobbyScreen(
                     // Column 1: Players in room
                     Surface(
                         modifier = Modifier.weight(0.30f).fillMaxHeight(),
-                        shape = RoundedCornerShape(16.dp),
-                        color = LOBBY_SURFACE,
-                        border = BorderStroke(1.dp, LOBBY_BORDER),
+                        shape = panelShape,
+                        color = lobbySurface,
+                        border = BorderStroke(1.dp, lobbyBorder),
                     ) {
                         Column(
                             modifier = Modifier.fillMaxSize().padding(14.dp),
@@ -517,7 +525,7 @@ fun KailleraRoomLobbyScreen(
                                 )
                                 Text(
                                     text = "JOGADORES (${roomPlayers.size})",
-                                    color = LOBBY_TEXT_PRIMARY,
+                                    color = lobbyTextPrimary,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Black,
                                 )
@@ -525,7 +533,7 @@ fun KailleraRoomLobbyScreen(
                             if (roomPlayers.isEmpty()) {
                                 Text(
                                     text = "Conectando ao servidor...",
-                                    color = LOBBY_TEXT_SECONDARY,
+                                    color = lobbyTextSecondary,
                                     fontSize = 12.sp,
                                 )
                             } else {
@@ -535,17 +543,17 @@ fun KailleraRoomLobbyScreen(
                                 ) {
                                     itemsIndexed(roomPlayers) { idx, player ->
                                         Surface(
-                                            shape = RoundedCornerShape(12.dp),
+                                            shape = itemShape,
                                             color =
                                                 if (player.isSelf) {
-                                                    visuals.accent.copy(alpha = 0.18f)
+                                                    visuals.accent.copy(alpha = 0.16f)
                                                 } else {
-                                                    LOBBY_SURFACE_ELEVATED
+                                                    lobbyElevated
                                                 },
                                             border =
                                                 BorderStroke(
                                                     1.dp,
-                                                    if (player.isSelf) visuals.accent.copy(alpha = 0.55f) else LOBBY_BORDER,
+                                                    if (player.isSelf) visuals.accent.copy(alpha = 0.55f) else lobbyBorder,
                                                 ),
                                         ) {
                                             Row(
@@ -556,7 +564,7 @@ fun KailleraRoomLobbyScreen(
                                                 Column(modifier = Modifier.weight(1f)) {
                                                     Text(
                                                         text = player.username + if (player.isSelf) " (Você)" else "",
-                                                        color = LOBBY_TEXT_PRIMARY,
+                                                        color = lobbyTextPrimary,
                                                         fontSize = 13.sp,
                                                         fontWeight = FontWeight.Bold,
                                                         maxLines = 1,
@@ -564,13 +572,13 @@ fun KailleraRoomLobbyScreen(
                                                     )
                                                     Text(
                                                         text = "Jogador ${idx + 1}",
-                                                        color = LOBBY_TEXT_SECONDARY,
+                                                        color = lobbyTextSecondary,
                                                         fontSize = 11.sp,
                                                     )
                                                 }
                                                 Text(
                                                     text = if (player.pingMs > 0) "${player.pingMs} ms" else "Online",
-                                                    color = Color(0xFF4ADE80),
+                                                    color = if (visuals.isLight) Color(0xFF15803D) else Color(0xFF4ADE80),
                                                     fontSize = 11.sp,
                                                     fontWeight = FontWeight.Bold,
                                                 )
@@ -586,7 +594,7 @@ fun KailleraRoomLobbyScreen(
                                     } else {
                                         "O jogo abrirá automaticamente assim que o anfitrião apertar Iniciar."
                                     },
-                                color = LOBBY_TEXT_SECONDARY,
+                                color = lobbyTextSecondary,
                                 fontSize = 11.sp,
                                 lineHeight = 15.sp,
                             )
@@ -596,9 +604,9 @@ fun KailleraRoomLobbyScreen(
                     // Column 2: Live Room Chat (0x08)
                     Surface(
                         modifier = Modifier.weight(0.42f).fillMaxHeight(),
-                        shape = RoundedCornerShape(16.dp),
-                        color = LOBBY_SURFACE,
-                        border = BorderStroke(1.dp, LOBBY_BORDER),
+                        shape = panelShape,
+                        color = lobbySurface,
+                        border = BorderStroke(1.dp, lobbyBorder),
                     ) {
                         Column(
                             modifier = Modifier.fillMaxSize().padding(14.dp),
@@ -616,7 +624,7 @@ fun KailleraRoomLobbyScreen(
                                 )
                                 Text(
                                     text = "CHAT DA SALA",
-                                    color = LOBBY_TEXT_PRIMARY,
+                                    color = lobbyTextPrimary,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Black,
                                 )
@@ -641,7 +649,7 @@ fun KailleraRoomLobbyScreen(
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 items(chatMessages, key = { it.id }) { msg ->
-                                    RoomLobbyChatRow(msg = msg, timeFormatter = timeFormatter, accent = visuals.accent)
+                                    RoomLobbyChatRow(msg = msg, timeFormatter = timeFormatter, visuals = visuals)
                                 }
                             }
                         }
@@ -650,8 +658,8 @@ fun KailleraRoomLobbyScreen(
                     // Column 3: Quick Phrases (ONLY list controlled by Left Analog / D-Pad)
                     Surface(
                         modifier = Modifier.weight(0.28f).fillMaxHeight(),
-                        shape = RoundedCornerShape(16.dp),
-                        color = LOBBY_SURFACE,
+                        shape = panelShape,
+                        color = lobbySurface,
                         border = BorderStroke(1.dp, visuals.accent.copy(alpha = 0.45f)),
                     ) {
                         Column(
@@ -672,28 +680,28 @@ fun KailleraRoomLobbyScreen(
                                 itemsIndexed(ROOM_LOBBY_QUICK_PHRASES) { idx, phrase ->
                                     val selected = idx == selectedPhraseIndex
                                     Surface(
-                                        shape = RoundedCornerShape(10.dp),
+                                        shape = itemShape,
                                         color =
                                             if (selected) {
-                                                visuals.accent.copy(alpha = 0.28f)
+                                                visuals.accent.copy(alpha = if (visuals.isLight) 0.18f else 0.28f)
                                             } else {
-                                                LOBBY_SURFACE_ELEVATED
+                                                lobbyElevated
                                             },
                                         border =
                                             BorderStroke(
                                                 width = if (selected) 1.5.dp else 1.dp,
-                                                color = if (selected) visuals.accent else LOBBY_BORDER,
+                                                color = if (selected) visuals.accent else lobbyBorder,
                                             ),
                                         modifier =
                                             Modifier
                                                 .fillMaxWidth()
                                                 .then(if (selected) Modifier.focusRequester(phraseFocus) else Modifier)
                                                 .onFocusChanged { if (it.isFocused) selectedPhraseIndex = idx }
-                                                .lobbyAction(enabled = roomReady && failureReason == null) { selectedPhraseIndex = idx; sendQuickPhrase(idx) },
+                                                .lobbyAction(enabled = roomReady && failureReason == null, focusColor = focusOutline) { selectedPhraseIndex = idx; sendQuickPhrase(idx) },
                                     ) {
                                         Text(
                                             text = phrase,
-                                            color = if (selected) LOBBY_TEXT_PRIMARY else LOBBY_TEXT_SECONDARY,
+                                            color = if (selected) lobbyTextPrimary else lobbyTextSecondary,
                                             fontSize = 12.sp,
                                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                             maxLines = 1,
@@ -709,9 +717,9 @@ fun KailleraRoomLobbyScreen(
 
                 // Footer Shortcuts Bar
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = LOBBY_SURFACE_ELEVATED,
-                    border = BorderStroke(1.dp, LOBBY_BORDER),
+                    shape = panelShape,
+                    color = lobbySurface,
+                    border = BorderStroke(1.dp, lobbyBorder),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
@@ -719,11 +727,11 @@ fun KailleraRoomLobbyScreen(
                         horizontalArrangement = Arrangement.spacedBy(18.dp),
                     ) {
                         if (sessionConfig.isHost) {
-                            RoomLobbyShortcutHint(GamepadGlyph.START, "Iniciar Partida")
+                            RoomLobbyShortcutHint(GamepadGlyph.START, "Iniciar Partida", lobbyTextPrimary)
                         }
-                        RoomLobbyShortcutHint(GamepadGlyph.A, "Enviar Frase")
-                        RoomLobbyShortcutHint(GamepadGlyph.X, "Digitar Mensagem")
-                        RoomLobbyShortcutHint(GamepadGlyph.B, "Sair · Segure OK: ações")
+                        RoomLobbyShortcutHint(GamepadGlyph.A, "Enviar Frase", lobbyTextPrimary)
+                        RoomLobbyShortcutHint(GamepadGlyph.X, "Digitar Mensagem", lobbyTextPrimary)
+                        RoomLobbyShortcutHint(GamepadGlyph.B, "Sair · Segure OK: ações", lobbyTextPrimary)
                     }
                 }
             }
@@ -741,15 +749,15 @@ fun KailleraRoomLobbyScreen(
                 ) {
                     Surface(
                         shape = CircleShape,
-                        color = LOBBY_SURFACE_ELEVATED,
-                        border = BorderStroke(1.dp, LOBBY_BORDER),
-                        modifier = Modifier.size(40.dp).lobbyAction(enabled = true) { leaveRoom() },
+                        color = lobbySurface,
+                        border = BorderStroke(1.dp, lobbyBorder),
+                        modifier = Modifier.size(40.dp).lobbyAction(enabled = true, focusColor = focusOutline) { leaveRoom() },
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Default.ArrowBack,
                                 contentDescription = "Sair da sala",
-                                tint = LOBBY_TEXT_PRIMARY,
+                                tint = lobbyTextPrimary,
                                 modifier = Modifier.size(20.dp),
                             )
                         }
@@ -757,7 +765,7 @@ fun KailleraRoomLobbyScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = game.title,
-                            color = LOBBY_TEXT_PRIMARY,
+                            color = lobbyTextPrimary,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Black,
                             maxLines = 1,
@@ -765,7 +773,7 @@ fun KailleraRoomLobbyScreen(
                         )
                         Text(
                             text = displayedStatus,
-                            color = if (failureReason != null) Color(0xFFFF6B6B) else LOBBY_TEXT_SECONDARY,
+                            color = if (failureReason != null) Color(0xFFDC2626) else lobbyTextSecondary,
                             fontSize = 12.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -773,7 +781,7 @@ fun KailleraRoomLobbyScreen(
                     }
                 }
 
-                ModalActionButton("Ações da sala", false, accent = visuals.accent, onClick = { showLobbyActions = true })
+                ModalActionButton("Ações da sala", false, accent = visuals.accent, visuals = visuals, onClick = { showLobbyActions = true })
                 // Players Strip
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -781,9 +789,9 @@ fun KailleraRoomLobbyScreen(
                 ) {
                     itemsIndexed(roomPlayers) { idx, player ->
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (player.isSelf) visuals.accent.copy(alpha = 0.22f) else LOBBY_SURFACE_ELEVATED,
-                            border = BorderStroke(1.dp, if (player.isSelf) visuals.accent else LOBBY_BORDER),
+                            shape = itemShape,
+                            color = if (player.isSelf) visuals.accent.copy(alpha = 0.20f) else lobbySurface,
+                            border = BorderStroke(1.dp, if (player.isSelf) visuals.accent else lobbyBorder),
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -798,7 +806,7 @@ fun KailleraRoomLobbyScreen(
                                 )
                                 Text(
                                     text = player.username,
-                                    color = LOBBY_TEXT_PRIMARY,
+                                    color = lobbyTextPrimary,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
                                 )
@@ -810,9 +818,9 @@ fun KailleraRoomLobbyScreen(
                 // Room Chat Feed
                 Surface(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    color = LOBBY_SURFACE,
-                    border = BorderStroke(1.dp, LOBBY_BORDER),
+                    shape = panelShape,
+                    color = lobbySurface,
+                    border = BorderStroke(1.dp, lobbyBorder),
                 ) {
                     LazyColumn(
                         state = chatListState,
@@ -834,7 +842,7 @@ fun KailleraRoomLobbyScreen(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         items(chatMessages, key = { it.id }) { msg ->
-                            RoomLobbyChatRow(msg = msg, timeFormatter = timeFormatter, accent = visuals.accent)
+                            RoomLobbyChatRow(msg = msg, timeFormatter = timeFormatter, visuals = visuals)
                         }
                     }
                 }
@@ -843,16 +851,16 @@ fun KailleraRoomLobbyScreen(
                 LazyRow(state = phraseListState, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     itemsIndexed(ROOM_LOBBY_QUICK_PHRASES) { idx, phrase ->
                         Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = LOBBY_SURFACE_ELEVATED,
-                            border = BorderStroke(1.dp, LOBBY_BORDER),
+                            shape = RoundedCornerShape(50),
+                            color = lobbySurface,
+                            border = BorderStroke(1.dp, lobbyBorder),
                             modifier = Modifier.then(if (idx == selectedPhraseIndex) Modifier.focusRequester(phraseFocus) else Modifier)
                                 .onFocusChanged { if (it.isFocused) selectedPhraseIndex = idx }
-                                .lobbyAction(enabled = roomReady && failureReason == null) { selectedPhraseIndex = idx; sendQuickPhrase(idx) },
+                                .lobbyAction(enabled = roomReady && failureReason == null, focusColor = focusOutline) { selectedPhraseIndex = idx; sendQuickPhrase(idx) },
                         ) {
                             Text(
                                 text = phrase,
-                                color = LOBBY_TEXT_PRIMARY,
+                                color = lobbyTextPrimary,
                                 fontSize = 12.sp,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                             )
@@ -869,7 +877,7 @@ fun KailleraRoomLobbyScreen(
                     OutlinedTextField(
                         value = draftMessage,
                         onValueChange = { draftMessage = it.take(120) },
-                        placeholder = { Text("Mensagem na sala...", color = LOBBY_TEXT_SECONDARY, fontSize = 13.sp) },
+                        placeholder = { Text("Mensagem na sala...", color = visuals.textMuted, fontSize = 13.sp) },
                         singleLine = true,
                         modifier = Modifier.weight(1f).onFocusChanged { editingMessage = it.isFocused },
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
@@ -885,19 +893,19 @@ fun KailleraRoomLobbyScreen(
                             ),
                         colors =
                             OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = LOBBY_TEXT_PRIMARY,
-                                unfocusedTextColor = LOBBY_TEXT_PRIMARY,
+                                focusedTextColor = lobbyTextPrimary,
+                                unfocusedTextColor = lobbyTextPrimary,
                                 focusedBorderColor = visuals.accent,
-                                unfocusedBorderColor = LOBBY_BORDER,
+                                unfocusedBorderColor = lobbyBorder,
                             ),
                     )
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = itemShape,
                         color = visuals.accent,
                         modifier =
                             Modifier
                                 .size(48.dp)
-                                .lobbyAction(enabled = true) {
+                                .lobbyAction(enabled = true, focusColor = focusOutline) {
                                     val clean = draftMessage.trim()
                                     if (clean.isNotEmpty() && roomReady) {
                                         session.sendChatMessage(clean)
@@ -909,7 +917,7 @@ fun KailleraRoomLobbyScreen(
                             Icon(
                                 imageVector = Icons.Default.Send,
                                 contentDescription = "Enviar",
-                                tint = Color.White,
+                                tint = visuals.accentContrast,
                                 modifier = Modifier.size(20.dp),
                             )
                         }
@@ -918,25 +926,31 @@ fun KailleraRoomLobbyScreen(
 
                 // Primary Start Button (Host) or Waiting Indicator (Guest)
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = panelShape,
                     color =
                         when {
-                            failureReason != null -> Color(0xFF4A1818)
+                            failureReason != null -> if (visuals.isLight) Color(0xFFFEE2E2) else Color(0xFF4A1818)
                             sessionConfig.isHost && roomReady -> Color(0xFF16A34A)
-                            else -> LOBBY_SURFACE_ELEVATED
+                            else -> lobbySurface
                         },
-                    border = BorderStroke(1.dp, if (sessionConfig.isHost && roomReady) Color(0xFF4ADE80) else LOBBY_BORDER),
+                    border = BorderStroke(1.dp, if (sessionConfig.isHost && roomReady) Color(0xFF4ADE80) else lobbyBorder),
                     modifier =
                         Modifier
                             .fillMaxWidth()
                             .let { mod ->
                                 if (sessionConfig.isHost && roomReady && failureReason == null) {
-                                    mod.lobbyAction(enabled = true) { triggerHostStart() }
+                                    mod.lobbyAction(enabled = true, focusColor = focusOutline) { triggerHostStart() }
                                 } else {
                                     mod
                                 }
                             },
                 ) {
+                    val mobileStartTextColor =
+                        when {
+                            failureReason != null && visuals.isLight -> Color(0xFF991B1B)
+                            sessionConfig.isHost && roomReady -> Color.White
+                            else -> lobbyTextPrimary
+                        }
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp, horizontal = 16.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -946,7 +960,7 @@ fun KailleraRoomLobbyScreen(
                             Icon(
                                 imageVector = Icons.Default.PlayArrow,
                                 contentDescription = null,
-                                tint = Color.White,
+                                tint = mobileStartTextColor,
                                 modifier = Modifier.size(22.dp),
                             )
                             Spacer(modifier = Modifier.width(8.dp))
@@ -959,7 +973,7 @@ fun KailleraRoomLobbyScreen(
                                         roomReady -> "INICIAR PARTIDA (${roomPlayers.size} NA SALA)"
                                         else -> "CONECTANDO AO SERVIDOR..."
                                     },
-                                color = Color.White,
+                                color = mobileStartTextColor,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Black,
                             )
@@ -971,7 +985,7 @@ fun KailleraRoomLobbyScreen(
                                     } else {
                                         "Aguardando o anfitrião iniciar (${roomPlayers.size} na sala)..."
                                     },
-                                color = LOBBY_TEXT_PRIMARY,
+                                color = mobileStartTextColor,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
                             )
@@ -984,7 +998,7 @@ fun KailleraRoomLobbyScreen(
 
     if (showComposeDialog) {
         KailleraRoomChatComposeDialog(
-            accent = visuals.accent,
+            visuals = visuals,
             onSend = { text ->
                 session.sendChatMessage(text)
                 showComposeDialog = false
@@ -999,7 +1013,7 @@ fun KailleraRoomLobbyScreen(
 private fun RoomLobbyChatRow(
     msg: MultiplayerChatMessage,
     timeFormatter: SimpleDateFormat,
-    accent: Color,
+    visuals: HubThemeVisuals,
 ) {
     val time = remember(msg.timestampMs) { timeFormatter.format(Date(msg.timestampMs)) }
     Row(
@@ -1008,7 +1022,7 @@ private fun RoomLobbyChatRow(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(8.dp))
                 .background(
-                    if (msg.isSystem) accent.copy(alpha = 0.14f) else LOBBY_SURFACE_ELEVATED.copy(alpha = 0.65f),
+                    if (msg.isSystem) visuals.accent.copy(alpha = 0.14f) else visuals.surfaceBg.copy(alpha = 0.72f),
                 )
                 .padding(horizontal = 10.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1016,12 +1030,12 @@ private fun RoomLobbyChatRow(
     ) {
         Text(
             text = time,
-            color = LOBBY_TEXT_SECONDARY,
+            color = visuals.textMuted,
             fontSize = 11.sp,
         )
         Text(
             text = if (msg.isSystem) msg.text else "${msg.sender}: ${msg.text}",
-            color = if (msg.isSystem) accent else LOBBY_TEXT_PRIMARY,
+            color = if (msg.isSystem) visuals.accent else visuals.textPrimary,
             fontSize = 12.sp,
             fontWeight = if (msg.isSystem) FontWeight.SemiBold else FontWeight.Normal,
             modifier = Modifier.weight(1f),
@@ -1033,6 +1047,7 @@ private fun RoomLobbyChatRow(
 private fun RoomLobbyShortcutHint(
     glyph: GamepadGlyph,
     label: String,
+    textColor: Color = Color.White,
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -1041,7 +1056,7 @@ private fun RoomLobbyShortcutHint(
         GamepadButtonIcon(glyph = glyph, size = 18.dp)
         Text(
             text = label,
-            color = LOBBY_TEXT_PRIMARY,
+            color = textColor,
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
         )
@@ -1050,12 +1065,14 @@ private fun RoomLobbyShortcutHint(
 
 @Composable
 private fun KailleraRoomChatComposeDialog(
-    accent: Color,
+    visuals: HubThemeVisuals,
     onSend: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var text by remember { mutableStateOf("") }
     val fieldFocus = remember { FocusRequester() }
+    val focusOutline = if (visuals.isLight) visuals.accent else Color.White
+    val dialogShape = RoundedCornerShape(visuals.cornerRadiusDp.coerceIn(6, 20).dp)
     LaunchedEffect(Unit) { runCatching { fieldFocus.requestFocus() } }
 
     fun submit() {
@@ -1077,9 +1094,9 @@ private fun KailleraRoomChatComposeDialog(
         ) {
             Surface(
                 modifier = Modifier.fillMaxWidth().widthIn(max = 520.dp),
-                shape = RoundedCornerShape(18.dp),
-                color = LOBBY_SURFACE_ELEVATED,
-                border = BorderStroke(1.5.dp, accent.copy(alpha = 0.65f)),
+                shape = dialogShape,
+                color = if (visuals.isLight) visuals.surfaceBg else Color(0xF5111827),
+                border = BorderStroke(1.5.dp, visuals.accent.copy(alpha = 0.65f)),
             ) {
                 Column(
                     modifier =
@@ -1093,7 +1110,7 @@ private fun KailleraRoomChatComposeDialog(
                 ) {
                     Text(
                         text = "Enviar mensagem na sala",
-                        color = LOBBY_TEXT_PRIMARY,
+                        color = visuals.textPrimary,
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Black,
                     )
@@ -1101,16 +1118,16 @@ private fun KailleraRoomChatComposeDialog(
                         value = text,
                         onValueChange = { text = it.take(120) },
                         singleLine = true,
-                        placeholder = { Text("Digite sua mensagem...", color = LOBBY_TEXT_SECONDARY) },
+                        placeholder = { Text("Digite sua mensagem...", color = visuals.textMuted) },
                         modifier = Modifier.fillMaxWidth().focusRequester(fieldFocus),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                         keyboardActions = KeyboardActions(onSend = { submit() }),
                         colors =
                             OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = LOBBY_TEXT_PRIMARY,
-                                unfocusedTextColor = LOBBY_TEXT_PRIMARY,
-                                focusedBorderColor = accent,
-                                unfocusedBorderColor = LOBBY_BORDER,
+                                focusedTextColor = visuals.textPrimary,
+                                unfocusedTextColor = visuals.textPrimary,
+                                focusedBorderColor = visuals.accent,
+                                unfocusedBorderColor = visuals.cardBorder,
                             ),
                     )
                     Row(
@@ -1118,16 +1135,16 @@ private fun KailleraRoomChatComposeDialog(
                         horizontalArrangement = Arrangement.End,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        ModalActionButton("CANCELAR", false, accent = accent, onClick = onDismiss)
+                        ModalActionButton("CANCELAR", false, accent = visuals.accent, visuals = visuals, onClick = onDismiss)
                         Spacer(modifier = Modifier.width(10.dp))
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = accent,
-                            modifier = Modifier.lobbyAction(enabled = true) { submit() },
+                            shape = RoundedCornerShape(visuals.cornerRadiusDp.coerceIn(4, 12).dp),
+                            color = visuals.accent,
+                            modifier = Modifier.lobbyAction(enabled = true, focusColor = focusOutline) { submit() },
                         ) {
                             Text(
                                 text = "Enviar (START)",
-                                color = Color.White,
+                                color = visuals.accentContrast,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Black,
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
@@ -1142,10 +1159,14 @@ private fun KailleraRoomChatComposeDialog(
 
 
 @Composable
-private fun Modifier.lobbyAction(enabled: Boolean, onClick: () -> Unit): Modifier {
+private fun Modifier.lobbyAction(
+    enabled: Boolean,
+    focusColor: Color = Color.White,
+    onClick: () -> Unit,
+): Modifier {
     var focused by remember { mutableStateOf(false) }
     return onFocusChanged { focused = it.isFocused }
-        .border(if (focused) 2.dp else 0.dp, Color.White, RoundedCornerShape(10.dp))
+        .border(if (focused) 2.dp else 0.dp, if (focused) focusColor else Color.Transparent, RoundedCornerShape(10.dp))
         .multiplayerConfirmKeys(KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
             KeyEvent.KEYCODE_NUMPAD_ENTER, enabled = enabled, onConfirm = onClick)
         .clickable(enabled = enabled, onClick = onClick)
@@ -1159,17 +1180,24 @@ private fun MultiplayerLobbyActions(
     onDismiss: () -> Unit,
 ) {
     val first = remember { FocusRequester() }
+    val dialogShape = RoundedCornerShape(visuals.cornerRadiusDp.coerceIn(6, 20).dp)
     LaunchedEffect(Unit) { first.requestFocus() }
     Dialog(onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth().background(LOBBY_BG_MID).verticalScroll(rememberScrollState()).padding(20.dp)
-            .multiplayerConfirmKeys(KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BACK, onConfirm = onDismiss),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(message, color = Color.White, fontSize = 16.sp)
-            actions.forEachIndexed { index, (label, action) ->
-                ModalActionButton(label, index == 0, accent = visuals.accent,
-                    focusRequester = if (index == 0) first else null, onClick = action)
+        Surface(
+            shape = dialogShape,
+            color = if (visuals.isLight) visuals.surfaceBg else Color(0xF5111827),
+            border = BorderStroke(1.2.dp, visuals.cardBorder),
+        ) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp)
+                .multiplayerConfirmKeys(KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BACK, onConfirm = onDismiss),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(message, color = visuals.textPrimary, fontSize = 16.sp)
+                actions.forEachIndexed { index, (label, action) ->
+                    ModalActionButton(label, index == 0, accent = visuals.accent, visuals = visuals,
+                        focusRequester = if (index == 0) first else null, onClick = action)
+                }
+                ModalActionButton("Fechar", false, accent = visuals.accent, visuals = visuals, onClick = onDismiss)
             }
-            ModalActionButton("Fechar", false, accent = visuals.accent, onClick = onDismiss)
         }
     }
 }

@@ -206,6 +206,8 @@
         <item>Lado B</item>
         <item>Palco de Aço</item>
         <item>Vitrine 3D</item>
+        <item>Zyper OS Claro</item>
+        <item>Zyper OS Escuro</item>
     </string-array>
 
     <string-array name="pref_key_performance_profile_names">
